@@ -208,6 +208,17 @@ env:
   # across pythia_pipeline_stage.yml and run_horizon_scanner.yml; unset
   # (or "v1") restores the v1 wording.
   PYTHIA_PRIOR_ANCHOR_BLOCK_VERSION: "v2"
+  # Anchored pool (Dec 2026, pythia/tools/anchored_pool.py): write
+  # ensemble_anchored_v1 / track2_anchored_v1 for ACE/FATALITIES beside the
+  # existing aggregates, w x member mean + (1-w) x reference pool. Scored,
+  # read by nothing downstream. "0" writes nothing. Keep in lockstep.
+  PYTHIA_ANCHORED_POOL: "1"
+  # Paired prompt lanes (Dec 2026, forecaster/prompt_lanes.py): the same
+  # model answers each ACE/FATALITIES SPD question again under a variant
+  # prompt; written as <model>__lane_<variant>, never pooled. Empty = none.
+  # Keep in lockstep across both workflows.
+  PYTHIA_PROMPT_LANES: "ace_v2a,ace_v2b"
+  PYTHIA_PROMPT_LANES_MAX_USD: "5"
   # A new version of a model line is shown its predecessors' calibration
   # notes until it has twenty questions of its own; half the questions
   # (hashed on the question id) get no advice at all, so the advice can be

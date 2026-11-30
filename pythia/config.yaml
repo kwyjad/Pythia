@@ -98,6 +98,19 @@ llm:
     # shrinking prior; that prior fades as Argon builds its own record.
     gemini_pro:   [gemini-3-pro-preview, gemini-3.1-pro-preview, gemini-4-argon]
     gemini_flash: [gemini-3-flash-preview, gemini-3.5-flash, gemini-3.6-flash, gemini-3.8-flash]
+  # Documented knowledge cutoffs, for the hindcast harness
+  # (pythia/tools/hindcast.py, Dec 2026). Each entry is copied from the
+  # provider's own documentation, with the URL it was read from. A model
+  # with no entry is NOT eligible for hindcasting: a question-horizon is
+  # eligible only if its target month starts at least one month after the
+  # cutoff. Google and OpenAI pages could not be read when this was written
+  # (2026-11-30); add their models only from their own documentation.
+  knowledge_cutoffs:
+    claude-opus-5-5:
+      cutoff: "2026-06"
+      label: "Reliable knowledge cutoff (training data cutoff also Jun 2026)"
+      source: "https://platform.claude.com/docs/en/about-claude/models/overview"
+      read_on: "2026-11-30"
 
   # Active profile: "prod" (frontier).
   # Override via PYTHIA_LLM_PROFILE env var.

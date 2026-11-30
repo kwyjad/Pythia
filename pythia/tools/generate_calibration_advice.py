@@ -123,6 +123,10 @@ from pythia.tools._db_utils import (
 #: skill can be measured. They are not models: ranking them as the best or
 #: worst member, or writing advice addressed to them, is advice nobody reads.
 EXT_MODEL_PREFIX = "__ext_"
+#: Prompt lanes (``<model>__lane_<variant>``, Dec 2026): paired shadows,
+#: scored and never advised. LIKE pattern with ``\\`` as the escape.
+LANE_MARKER = "__lane_"
+LANE_LIKE = "%\\_\\_lane\\_%"
 
 
 def _latest_run_clause(conn: Any, table: str, alias: str) -> str:
@@ -522,6 +526,7 @@ def _compute_per_model_brier(
           AND upper(q.metric) = ?
           AND COALESCE(q.is_test, FALSE) = FALSE
           AND COALESCE(s.model_name, '') NOT LIKE '{EXT_MODEL_PREFIX}%'
+          AND COALESCE(s.model_name, '') NOT LIKE '{LANE_LIKE}' ESCAPE '\\'
           {_latest_run_clause(conn, "scores", "s")}{_scored(conn, "s")}
         GROUP BY mn
         ORDER BY avg_brier ASC
@@ -545,7 +550,7 @@ def _compute_per_model_brier(
         # Aggregates are stored under explicit model names
         # (ensemble_mean_v2 etc.); '__ensemble__' covers legacy NULL-model
         # rows in old DBs.
-        if name.endswith(DERIVED_MODEL_SUFFIXES):
+        if name.endswith(DERIVED_MODEL_SUFFIXES) or LANE_MARKER in name:
             continue
         if name == "__ensemble__" or name in AGGREGATE_MODEL_NAMES:
             agg_briers[name] = brier
@@ -636,6 +641,7 @@ def _compute_month_position_bias(
           AND fr.model_name IS NOT NULL
           AND fr.model_name NOT IN ({excluded_sql})
           AND fr.model_name NOT LIKE '{EXT_MODEL_PREFIX}%'
+          AND fr.model_name NOT LIKE '{LANE_LIKE}' ESCAPE '\\'
         GROUP BY fr.month_index, fr.bucket_index
         ORDER BY fr.month_index, fr.bucket_index
     """
@@ -954,7 +960,8 @@ def _compute_advice_impact(
           AND upper(q.metric) = ?
           AND COALESCE(q.is_test, FALSE) = FALSE
           AND s.model_name IS NOT NULL
-          AND s.model_name NOT LIKE '{EXT_MODEL_PREFIX}%'{_latest_run_clause(conn, "scores", "s")}{_scored(conn, "s")}
+          AND s.model_name NOT LIKE '{EXT_MODEL_PREFIX}%'
+          AND s.model_name NOT LIKE '{LANE_LIKE}' ESCAPE '\\'{_latest_run_clause(conn, "scores", "s")}{_scored(conn, "s")}
         GROUP BY s.model_name
     """
     try:

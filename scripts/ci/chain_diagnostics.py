@@ -591,6 +591,20 @@ class Writer:
         if dispatch == "refused":
             self.issue("publish_dispatch_failed", "blocking",
                        "Calibration could not dispatch Publish: this cycle's scores are not released")
+        # The experiments register (docs/experiments_register.yml): one warning
+        # per experiment overdue for a decision, running with no data, or an
+        # arm nobody registered.
+        try:
+            from scripts.ai_bundle import experiment_followup as _ef
+
+            if self.con is not None:
+                rows = _ef.followup_rows(self.con, _ef.load_register())
+                write_csv(out / "experiment_followup.csv", _ef.FOLLOWUP_COLUMNS,
+                          [[r.get(c) for c in _ef.FOLLOWUP_COLUMNS] for r in rows])
+                for iss in _ef.cycle_issues(rows):
+                    self.issue(iss["id"], "degraded", iss["title"], evidence=iss["detail"])
+        except Exception as exc:  # noqa: BLE001
+            self.missing["experiment_followup"] = f"{type(exc).__name__}: {exc}"
 
     def crisiswatch(self) -> None:
         cw = crisiswatch_state(REPO_ROOT, self.diagnostics_dir, env=self.env)
@@ -824,7 +838,8 @@ class Writer:
                 "GROUP BY model_name ORDER BY model_name", [fc])
             members = {str(m): int(n) for m, n in rows
                        if not str(m).startswith(("ensemble_", "track2_", "sibyl"))
-                       and not str(m).endswith(("__raw", "__recal"))}
+                       and not str(m).endswith(("__raw", "__recal"))
+                       and "__lane_" not in str(m)}
             section["member_questions_ok"] = members
             if members and min(members.values()) < max(members.values()):
                 short = {m: n for m, n in members.items() if n < max(members.values())}

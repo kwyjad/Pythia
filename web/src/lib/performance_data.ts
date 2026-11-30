@@ -63,6 +63,8 @@ export function isIndividualForecaster(name: string | null | undefined): boolean
   if (n.startsWith("ensemble") || n.startsWith("track2_")) return false;
   if (n === "sibyl" || n.startsWith("__ext_")) return false;
   if (n.endsWith("__raw") || n.endsWith("__recal")) return false;
+  // Prompt lanes (Dec 2026): the same model under a variant prompt, a shadow.
+  if (n.includes("__lane_")) return false;
   return true;
 }
 

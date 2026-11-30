@@ -110,6 +110,36 @@ Even in moderate conflicts, there is always some probability of a major escalati
 - Overreacting to a single dramatic event when it is an outlier against a stable base rate.\
 """
 
+# The ``ace_v2b`` prompt lane's guidance (Dec 2026, forecaster/prompt_lanes.py).
+# Shown only in that lane; production keeps _ACE_FATALITIES above. On the
+# resolved questions of the November 2026 round the reference distribution
+# outscored every forecaster that departed from it, and the deleted lines
+# (escalation over levels, tails rarely zero, VIEWS as an anchor) were the
+# advice pulling members away from it.
+_ACE_FATALITIES_V2 = """\
+HAZARD-SPECIFIC REASONING GUIDANCE: ARMED CONFLICT — FATALITIES
+
+This question asks about conflict fatalities as recorded by ACLED, summed over ALL \
+ACLED event types (battles, explosions/remote violence, violence against civilians, \
+riots), which is the series it resolves on.
+
+Key reasoning principles for conflict fatalities:
+- Next month's count usually lands in the same bucket as recent months. On resolved \
+questions the reference distribution has outscored every forecaster that departed \
+from it.
+- The BASE-RATE DISTRIBUTION already holds the tail risk the record supports. Add mass \
+to a tail only for a named, dated development that the latest ACLED month does not \
+already contain.
+- Most reporting on a long-running conflict describes the level ACLED has already \
+counted. That is evidence the level persists. It is not evidence of a rise.
+- A proposed truce, a round of talks or a threat is weak evidence in either direction \
+until something operational follows.
+- Give the same distribution for all six months unless a dated event falls inside \
+the window.
+- VIEWS (if provided) predicts state-based deaths, a narrower series than the one this \
+question resolves on, so only its direction of change is usable.\
+"""
+
 # ---------------------------------------------------------------------------
 # Armed Conflict — People Affected / Displacement (ACE / PA)
 # ---------------------------------------------------------------------------

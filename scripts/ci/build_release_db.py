@@ -101,6 +101,9 @@ EXCLUDED_TABLES = frozenset(
         # and documents its trials read, kept for audit in the canonical DB
         # and never republished. No API route reads it.
         "sibyl_evidence",
+        # Hindcast forecasts (Dec 2026, pythia/tools/hindcast.py): re-asked
+        # past prompts, never a forecast of record; kept out of the release.
+        "hindcast_forecasts",
     }
 )
 

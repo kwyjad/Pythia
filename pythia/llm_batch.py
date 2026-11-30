@@ -70,7 +70,7 @@ LOGGER = logging.getLogger(__name__)
 # NOTE: no "scenario" family — scenarios run sequentially after the SPD
 # aggregation and are never batched; a declared-but-unused family here
 # would read as coverage that does not exist.
-FAMILIES = ("spd_v2", "binary_v2", "track2_spd", "hs_rc", "hs_triage")
+FAMILIES = ("spd_v2", "binary_v2", "track2_spd", "hs_rc", "hs_triage", "spd_lane", "hindcast")
 
 # Compact family slugs for custom ids (Anthropic: ^[A-Za-z0-9_-]{1,64}$).
 _FAMILY_SLUGS = {
@@ -81,13 +81,21 @@ _FAMILY_SLUGS = {
     "hs_triage": "hstr",
     # The regime-change shadow arm (horizon_scanner/rc_shadow.py).
     "hs_rc_shadow": "hsrs",
+    # Paired prompt lanes (forecaster/prompt_lanes.py, Dec 2026).
+    "spd_lane": "spdl",
+    # The hindcast harness (pythia/tools/hindcast.py, Dec 2026): never part
+    # of a pipeline; its own pipeline id scopes every request.
+    "hindcast": "hcst",
 }
 
 # Families no stage waits on: the poller leaves them out of the batch state it
 # gates on, and drain_pending skips them, so a slow shadow batch can never
 # delay a production stage. Their owner collects them when they are done
 # (rc_shadow.collect_shadow) and cancels what the last stage finds running.
-NON_BLOCKING_FAMILIES = frozenset({"hs_rc_shadow"})
+# The prompt lanes (``spd_lane``) are non-blocking too: the forecaster's
+# collect stage writes the lanes whose batch has ended and records the rest
+# as unfinished, never falling back to a synchronous call for them.
+NON_BLOCKING_FAMILIES = frozenset({"hs_rc_shadow", "spd_lane"})
 _SLUG_TO_FAMILY = {v: k for k, v in _FAMILY_SLUGS.items()}
 
 _CUSTOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -193,7 +201,7 @@ def make_custom_id(
     slug = _FAMILY_SLUGS.get(family)
     if slug is None:
         raise ValueError(f"unknown batch family: {family}")
-    if family in ("spd_v2", "binary_v2", "track2_spd"):
+    if family in ("spd_v2", "binary_v2", "track2_spd", "spd_lane", "hindcast"):
         if not question_id:
             raise ValueError(f"{family} custom id requires question_id")
         qhash = hashlib.sha1(str(question_id).encode("utf-8")).hexdigest()[:10]

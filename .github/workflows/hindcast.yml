@@ -1,0 +1,153 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+---
+# Hindcast harness (pythia/tools/hindcast.py, Dec 2026): send past resolved
+# questions' SPD prompts, as they were sent, to a model today, once unchanged
+# (the control) and once per prompt variant, and compare the variants with the
+# control, paired. Writes hindcast_forecasts in a COPY of the canonical DB and
+# never uploads it back, so it is not a canonical producer and is not in the
+# pythia-resolver-db concurrency group. Hindcast evidence can choose which
+# lanes run live; it cannot promote a prompt on its own.
+name: Hindcast
+
+on:
+  workflow_dispatch:
+    inputs:
+      variants:
+        description: "Comma-separated variants (forecaster/prompt_lanes.py)"
+        required: false
+        default: "ace_v2a,ace_v2b"
+        type: string
+      models:
+        description: "Comma-separated model ids; only those with a documented cutoff are eligible"
+        required: false
+        default: "claude-opus-5-5"
+        type: string
+      max_usd:
+        description: "Spend cap in USD"
+        required: false
+        default: "10"
+        type: string
+      mode:
+        description: "batch (default, half price) or sync"
+        required: false
+        default: "batch"
+        type: choice
+        options: [batch, sync]
+      dry_run:
+        description: "Plan and report eligibility only; call no model"
+        required: false
+        default: false
+        type: boolean
+      db_run_id:
+        description: "Optional: force the canonical DB from a specific Actions run ID"
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    paths:
+      - "pythia/tools/hindcast.py"
+      - "forecaster/prompt_lanes.py"
+      - ".github/workflows/hindcast.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  hindcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          pip install -r python_library_requirements.txt
+          pip install "duckdb>=1.4,<2"
+
+      - name: Download canonical resolver DB
+        uses: ./.github/actions/download-canonical-db
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          force-run-id: ${{ inputs.db_run_id }}
+
+      - name: Run the hindcast
+        env:
+          # A pull request only plans (no key, no spend).
+          ANTHROPIC_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.OPENAI_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.GEMINI_API_KEY || '' }}
+          IN_VARIANTS: ${{ inputs.variants || 'ace_v2a,ace_v2b' }}
+          IN_MODELS: ${{ inputs.models || 'claude-opus-5-5' }}
+          IN_MAX_USD: ${{ inputs.max_usd || '10' }}
+          IN_MODE: ${{ inputs.mode || 'batch' }}
+          IN_DRY: ${{ (github.event_name != 'workflow_dispatch' || inputs.dry_run == true || inputs.dry_run == 'true') && '1' || '0' }}
+          PYTHIA_BATCH_API_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          rm -f data/resolver.duckdb.wal
+          extra=()
+          if [ "${IN_DRY}" = "1" ]; then extra+=(--dry-run); fi
+          python -m pythia.tools.hindcast --db-url "data/resolver.duckdb" \
+            --variants "${IN_VARIANTS}" --models "${IN_MODELS}" \
+            --max-usd "${IN_MAX_USD}" --mode "${IN_MODE}" \
+            --out-dir diagnostics/hindcast "${extra[@]}"
+
+      - name: Summarise
+        if: always()
+        run: |
+          f=diagnostics/hindcast/hindcast_summary.csv
+          {
+            echo "## Hindcast"
+            if [ -f diagnostics/hindcast/hindcast_report.json ]; then
+              echo '```json'; cat diagnostics/hindcast/hindcast_report.json; echo '```'
+            fi
+            if [ -f "$f" ]; then echo '```'; cat "$f"; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hindcast-${{ github.run_id }}
+          path: diagnostics/hindcast/
+          if-no-files-found: warn
+          retention-days: 14
+
+      # The summary is kept in Drive beside the chains (Fred_archive/hindcast/),
+      # because an artifact expires in 14 days. Skipped with a notice when the
+      # archive's rclone secret is absent.
+      - name: Install rclone
+        if: always() && github.event_name == 'workflow_dispatch'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone >/dev/null
+
+      - name: Archive the summary to Drive
+        if: always() && github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RCLONE_CONF_B64:-}" ]; then
+            echo "::notice title=Hindcast not archived::RCLONE_CONF_B64 is not set; the summary is in the artifact only."
+            exit 0
+          fi
+          mkdir -p "${RUNNER_TEMP}/rclone"
+          printf '%s' "${RCLONE_CONF_B64}" | base64 -d > "${RUNNER_TEMP}/rclone/rclone.conf"
+          chmod 600 "${RUNNER_TEMP}/rclone/rclone.conf"
+          export RCLONE_CONFIG="${RUNNER_TEMP}/rclone/rclone.conf"
+          dest="pythia_drive:Fred_archive/hindcast/$(date -u +%Y-%m-%d)__gh${RUN_ID}/"
+          rclone copy --checksum diagnostics/hindcast/ "${dest}"
+          rm -rf "${RUNNER_TEMP}/rclone"

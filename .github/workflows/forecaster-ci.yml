@@ -45,6 +45,10 @@ on:
       - "pythia/config.yaml"
       - "python_library_requirements.txt"
       - "scripts/ai_bundle/**"
+      # Batch 1 of the conflict forecasting work (Dec 2026): the experiments
+      # register, the anchored pool, the prompt lanes and the hindcast.
+      - "docs/experiments_register.yml"
+      - "pythia/forecast_names.py"
       - "pythia/llm_batch.py"
       - "pythia/secret_scrub.py"
       - "pythia/model_costs.json"
@@ -429,6 +433,21 @@ jobs:
             forecaster/tests/test_family_advice_prompt.py \
             forecaster/tests/test_member_calibration_advice.py \
             pythia/tests/test_stale_member_advice_cleanup.py
+
+      - name: Run anchored pool, prompt lane and hindcast tests
+        run: |
+          # Batch 1 (Dec 2026): ensemble_anchored_v1 / track2_anchored_v1 and
+          # their weights (PYTHIA_ANCHORED_POOL), the paired prompt lanes
+          # (PYTHIA_PROMPT_LANES; production prompts byte-identical, every
+          # section anchor found, lanes never members), and the hindcast
+          # harness (cutoffs, no search, pairing, the leak flag). The
+          # experiments register's guard and follow-up run in the
+          # scripts/ai_bundle/tests/ step.
+          pytest -vv \
+            pythia/tests/test_anchored_pool.py \
+            pythia/tests/test_hindcast.py \
+            forecaster/tests/test_prompt_lanes.py \
+            forecaster/tests/test_lanes_and_anchored_e2e.py
 
       - name: Run conflict prior-anchor tests
         run: |

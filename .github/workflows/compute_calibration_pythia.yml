@@ -213,6 +213,17 @@ jobs:
         run: |
           python -m pythia.tools.family_recalibration --db-url "${RESOLVER_DB_URL}"
 
+      # The anchored pool's per-horizon weights (Dec 2026, pythia/tools/
+      # anchored_pool.py): the share given to the member mean against the
+      # reference pool in ensemble_anchored_v1 / track2_anchored_v1. Read by
+      # the forecaster at the next run; with no row it uses 0.25. Non-fatal.
+      - name: Fit anchored pool weights
+        continue-on-error: true
+        run: |
+          mkdir -p diagnostics
+          python -m pythia.tools.anchored_pool fit --db-url "${RESOLVER_DB_URL}" \
+            --report-json diagnostics/anchored_pool_fit.json
+
       # stage_health windows its cost rollup on this — llm_calls accumulates
       # in the travelling DB, so without a start marker the interpreter step
       # below could only be costed as "the DB's cumulative spend".

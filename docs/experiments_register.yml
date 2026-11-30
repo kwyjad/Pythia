@@ -1,0 +1,359 @@
+# Pythia / Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+#
+# The experiments register (Dec 2026). One entry per experiment: what it
+# tests, how it is judged and when. The scored bundle reads this file every
+# scoring round (scripts/ai_bundle/experiment_followup.py) and writes
+# experiment_followup.csv plus `experiments_followup` in
+# monthly_report_inputs.json; the cycle summary warns on every entry that is
+# overdue, unregistered or running with no data. A CI test
+# (scripts/ai_bundle/tests/test_experiment_followup.py) fails when an arm
+# column of the scored bundle or an experiment flag set in a production
+# workflow has no entry here.
+#
+# Fields
+#   id, title, status (planned | running | decide | decided | abandoned)
+#   hypothesis (one sentence), origin (report and section)
+#   scope {hazard, metric, track}, unit (question | paired question | member forecast)
+#   arms: the values compared, and where they are marked (column or model_name)
+#   flag {name, production}; first_run {date, run_id}
+#   metric (rps | brier), comparison (which arm minus which)
+#   stopping_rule {min_n_per_arm, early {n, rule}, review_by, proposed}
+#   decision {owner, date, outcome, commit}
+#   evidence: live | hindcast | both (hindcast alone never promotes a prompt)
+#   measure: how the follow-up counts arms and computes the difference
+#     kind arm_column     - unpaired: the primary aggregate's score per question by arm
+#     kind paired_models  - paired: model a minus model b on the same (question, horizon)
+#     kind paired_suffix  - paired: every member <m><suffix_a> minus <m><suffix_b>
+#     kind lane           - paired: <model>__lane_<variant> minus <model>
+#     kind count_sql      - arm counts only; the difference is judged in the named file
+#
+# Rounds are monthly scoring rounds. "rps" is the score stored as `crps`.
+
+schema_version: 1
+
+# Arm columns of the scored bundle (error_attribution.ROLLUP_SPLIT_KEYS) and
+# workflow flags that are NOT experiments, with the reason. The CI guard
+# accepts a key listed here in place of an entry.
+not_experiments:
+  lineup_id: "Which models answered. Changes with a model swap, not by assignment."
+  input_partial_month: "A data defect stamped on forecasts made before the complete-month rule; not assigned."
+  base_rate_block_version: "Prompt version of the prior block (v1, v2; v3_refpool in the ace_v2a/ace_v2b lanes). A rollout record, not an arm; the lanes carry the comparison."
+  rc_guidance: "Prompt version of the RC guidance a member saw; the arm itself is rc_shift_arm."
+  PYTHIA_RC_SHIFT_GUIDANCE: "Turns the shift guidance on for everyone; off in production while the split test runs."
+  PYTHIA_PROMPT_LANES_MAX_USD: "Spend cap for the lanes, not an arm."
+  PYTHIA_RC_SHADOW_MAX_USD: "Spend cap for the RC shadow arm, not an arm."
+  PYTHIA_ADVICE_FAMILY_CARRYOVER: "How advice is rendered in the advice arm; part of calibration_advice_arm's treatment."
+
+experiments:
+
+  - id: calibration_advice_arm
+    title: Calibration advice shown to forecasting members
+    status: running
+    hypothesis: Showing members their calibration findings lowers the primary aggregate's RPS.
+    origin: CLAUDE.md, Per-horizon architecture, Calibration (2026-09-30)
+    scope: {hazard: all, metric: SPD metrics, track: both}
+    unit: question
+    arms: {column: advice_arm, values: [advice, no_advice], ignore: [advice_empty]}
+    flag: {name: PYTHIA_ADVICE_EXPERIMENT_SHARE, production: "0.5"}
+    first_run: {date: "2026-10-01", run_id: fc_1790831584}
+    metric: rps
+    comparison: advice minus no_advice
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 25, rule: interval_one_side}
+      review_by: "2027-04-15"
+      proposed: true
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: arm_column, column: advice_arm, a: advice, b: no_advice, score_family: spd}
+
+  - id: rc_shift_guidance_arm
+    title: RC shift guidance against the legacy widen-on-flag wording (Track 1)
+    status: running
+    hypothesis: Telling members to move the distribution in the flagged direction, not widen it, lowers Track 1 RPS.
+    origin: CLAUDE.md, Regime Change scoring, split test (2026-10-05)
+    scope: {hazard: all, metric: SPD metrics, track: 1}
+    unit: question
+    arms: {column: rc_shift_arm, values: [shift, control]}
+    flag: {name: PYTHIA_RC_SHIFT_SHARE, production: "0.5"}
+    first_run: {date: "2026-10-13", run_id: fc_1791866322}
+    metric: rps
+    comparison: shift minus control
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 25, rule: interval_one_side}
+      review_by: "2027-04-15"
+      proposed: true
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: arm_column, column: rc_shift_arm, a: shift, b: control, score_family: spd, track: 1}
+
+  - id: adversarial_withheld_arm
+    title: Adversarial counter-evidence block withheld from member prompts
+    status: running
+    hypothesis: Withholding the block does not make RPS worse, and improves ACE.
+    origin: November 2026 performance report (calibration run 43008755005), update attribution
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: question
+    arms: {column: adversarial_arm, values: [withheld, shown], ignore: ["n/a"]}
+    flag: {name: PYTHIA_ADVERSARIAL_WITHHELD_SHARE, production: "0.5"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: withheld minus shown
+    stopping_rule:
+      min_n_per_arm: 40
+      early: null
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Written rule: judge at 40 resolved ACE/FATALITIES questions per arm; below zero withhold for all, above zero show for all, straddling zero the block's cost decides. review_by is proposed."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: arm_column, column: adversarial_arm, a: withheld, b: shown, score_family: spd, hazard: ACE, metric: FATALITIES}
+
+  - id: family_recalibration
+    title: Per-family recalibration of Track 1 members (applied, shadowed, absent)
+    status: running
+    hypothesis: The fitted factors lower each corrected member's RPS against its uncorrected forecast.
+    origin: CLAUDE.md, Calibration, family recalibration (2026-09-30)
+    scope: {hazard: all, metric: SPD metrics, track: 1}
+    unit: member forecast
+    arms: {model_suffix: ["", "__raw"], note: "applied groups: <m> against <m>__raw; shadowed groups: <m>__recal against <m>; absent groups write neither"}
+    flag: {name: PYTHIA_FAMILY_RECALIBRATION_MODE, production: apply}
+    first_run: {date: "2026-10-13", run_id: fc_1791866322}
+    metric: rps
+    comparison: corrected minus uncorrected
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 25, rule: interval_one_side}
+      review_by: "2027-03-15"
+      proposed: true
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_suffix, suffix_a: "", suffix_b: "__raw", score_family: spd}
+
+  - id: sibyl_pack_paired
+    title: Sibyl structured-data pack, paired within each question (lane A with the pack, lane B without)
+    status: running
+    hypothesis: The trial shown the pipeline's structured feeds scores better than the trial not shown them.
+    origin: CLAUDE.md, Sibyl, structured-data starting pack (2026-10-14)
+    scope: {hazard: Sibyl classes, metric: Sibyl classes, track: n/a}
+    unit: paired question
+    arms: {column: sibyl_forecasts.pack_arm, values: [paired]}
+    flag: {name: SIBYL_PACK_ENABLED, production: "1"}
+    first_run: {date: "2026-11-13", run_id: fc_1794543371}
+    metric: brier
+    comparison: pack trial minus no-pack trial
+    stopping_rule:
+      min_n_per_arm: 20
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: "Written gates: immediate measures from 5 paired questions, Brier from 10 (SIBYL_PACK_PAIRED_MIN_QUESTIONS_*). The decision count is proposed."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "sibyl_calibration_advice findings.pack (/v1/sibyl/summary 'pack')"
+      sql: |
+        SELECT 'paired' AS arm, COUNT(DISTINCT sf.question_id)
+        FROM sibyl_forecasts sf JOIN resolutions r ON r.question_id = sf.question_id
+        WHERE sf.status = 'ok' AND sf.pack_arm = 'paired' AND COALESCE(sf.evidence_ok, TRUE)
+      stamped_sql: "SELECT COUNT(*) FROM sibyl_forecasts WHERE pack_arm = 'paired'"
+
+  - id: sibyl_controls
+    title: Sibyl control questions (no regime-change flag, ACE/FATALITIES)
+    status: running
+    hypothesis: Sibyl's gain over its reference holds on questions the HS did not flag, not only on flagged ones.
+    origin: CLAUDE.md, Sibyl, lanes and controls (2026-10-03, reshaped 2026-10-14)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: sibyl_forecasts.selection_pass, values: [control, floor|fill]}
+    flag: {name: SIBYL_N_CONTROL, production: "2"}
+    first_run: {date: "2026-10-13", run_id: fc_1791866322}
+    metric: brier
+    comparison: Sibyl minus reference on controls, against the same on picks
+    stopping_rule:
+      min_n_per_arm: 20
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "sibyl_calibration_advice findings.by_selection"
+      sql: |
+        SELECT CASE WHEN sf.selection_pass = 'control' THEN 'control' ELSE 'pick' END AS arm,
+               COUNT(DISTINCT sf.question_id)
+        FROM sibyl_forecasts sf JOIN resolutions r ON r.question_id = sf.question_id
+        WHERE sf.status = 'ok' AND COALESCE(sf.evidence_ok, TRUE)
+          AND sf.selection_pass IS NOT NULL
+        GROUP BY 1
+      stamped_sql: "SELECT COUNT(*) FROM sibyl_forecasts WHERE selection_pass = 'control'"
+
+  - id: rc_shadow_arm
+    title: RC shadow arm (GPT-6.1 Sol on the byte-identical pass-1 RC prompt)
+    status: running
+    hypothesis: The shadow model's RC levels recall resolved pattern breaks at least as well as production's.
+    origin: CLAUDE.md, Regime Change scoring, RC shadow arm (December 2026)
+    scope: {hazard: all, metric: all, track: n/a}
+    unit: question
+    arms: {table: hs_rc_shadow, values: [shadow, production]}
+    flag: {name: PYTHIA_RC_SHADOW_ENABLED, production: "on by default"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: recall
+    comparison: shadow recall minus production recall (rc_recall_check)
+    stopping_rule:
+      min_n_per_arm: 2
+      early: null
+      review_by: "2027-02-15"
+      proposed: false
+      note: "Written rule: promotion is the owner's decision after two live months. The count here is live months with a recall-check row."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "rc_recall_check table and the rc-recall-check artifact"
+      sql: |
+        SELECT 'live_months' AS arm, COUNT(DISTINCT hs_run_id)
+        FROM hs_rc_shadow WHERE NOT COALESCE(is_replay, FALSE) AND status = 'ok'
+      stamped_sql: "SELECT COUNT(*) FROM hs_rc_shadow WHERE NOT COALESCE(is_replay, FALSE)"
+
+  - id: sibyl_gpt_sol_shadow
+    title: Sibyl shadow arm, GPT Sol trial in place of Claude lane C
+    status: running
+    hypothesis: A second model family's trial in Sibyl's pool scores no worse than Claude's.
+    origin: CLAUDE.md, Sibyl, shadow arm (2026-10-03, Part 7)
+    scope: {hazard: Sibyl classes, metric: Sibyl classes, track: n/a}
+    unit: paired question
+    arms: {model_name: [__ext_sibyl_shadow, sibyl]}
+    flag: {name: SIBYL_SHADOW_MODEL, production: gpt}
+    first_run: {date: "2026-10-13", run_id: fc_1791866322}
+    metric: brier
+    comparison: __ext_sibyl_shadow minus sibyl
+    stopping_rule:
+      min_n_per_arm: 20
+      early: null
+      review_by: "2027-04-30"
+      proposed: false
+      note: "Written: 'not yet' below 20 questions (SIBYL_SHADOW_MIN_QUESTIONS); the arm runs until SIBYL_SHADOW_UNTIL (2027-04)."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: paired_models
+      a: __ext_sibyl_shadow
+      b: sibyl
+      score_type: brier
+      b_any_run: true
+      stamped_sql: "SELECT COUNT(*) FROM sibyl_forecasts WHERE shadow_json IS NOT NULL"
+
+  - id: anchored_pool_t1
+    title: Anchored pool against BayesMC, ACE/FATALITIES Track 1
+    status: running
+    hypothesis: Pooling the member mean with the reference pool lowers Track 1 RPS against ensemble_bayesmc_v2.
+    origin: November 2026 scoring round (calibration run 43008755005, digest of 27 November)
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_v1, ensemble_bayesmc_v2]}
+    flag: {name: PYTHIA_ANCHORED_POOL, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_v1 minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-03-15"
+      proposed: false
+      note: "Live (not backfilled) pairs only. If it holds, the proposed decision is to make it the primary aggregate for ACE/FATALITIES."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_v1, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
+
+  - id: anchored_pool_t2
+    title: Anchored pool against track2_flash, ACE/FATALITIES Track 2
+    status: running
+    hypothesis: Pooling the Track 2 model's forecast with the reference pool lowers Track 2 RPS.
+    origin: November 2026 scoring round (calibration run 43008755005, digest of 27 November)
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_v1, track2_flash]}
+    flag: {name: PYTHIA_ANCHORED_POOL, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: track2_anchored_v1 minus track2_flash
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-03-15"
+      proposed: false
+      note: "Live pairs only. If it holds, the proposed decision is to make it the Track 2 aggregate for ACE/FATALITIES."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: track2_anchored_v1, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
+
+  - id: ace_v2a_flash
+    title: Prompt lane ace_v2a (reference-pool anchor only), flash model
+    status: running
+    hypothesis: Showing the reference pool as the Step 1 prior lowers the flash model's RPS on the same question.
+    origin: November 2026 scoring round; batch 1, Part C
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_v2a", "<flash>"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "ace_v2a,ace_v2b"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's production forecast
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-04-15"
+      proposed: false
+      note: "If the lane wins, the proposed decision is to promote its prompt to the production members as a new prompt version. Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_v2a, provider: google, score_type: crps}
+
+  - id: ace_v2b_flash
+    title: Prompt lane ace_v2b (anchor swap plus rewritten guidance, method and trend), flash model
+    status: running
+    hypothesis: The rewritten conflict prompt lowers the flash model's RPS on the same question.
+    origin: November 2026 scoring round; batch 1, Part C
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_v2b", "<flash>"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "ace_v2a,ace_v2b"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's production forecast
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-04-15"
+      proposed: false
+      note: "If the lane wins, the proposed decision is to promote its prompt to the production members. Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_v2b_opus
+    title: Prompt lane ace_v2b on the ensemble's Claude member, Track 1
+    status: running
+    hypothesis: The rewritten conflict prompt also lowers a strong member's RPS, not only the flash model's.
+    origin: November 2026 scoring round; batch 1, Part C
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_v2b", "<claude>"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "ace_v2a,ace_v2b"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's production forecast
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-04-15"
+      proposed: false
+      note: "The Opus lane is dropped first when PYTHIA_PROMPT_LANES_MAX_USD binds; the dropped questions are listed in diagnostics/prompt_lanes__<run>.json."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_v2b, provider: anthropic, score_type: crps}
