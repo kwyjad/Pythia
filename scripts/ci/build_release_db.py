@@ -104,6 +104,12 @@ EXCLUDED_TABLES = frozenset(
         # Hindcast forecasts (Dec 2026, pythia/tools/hindcast.py): re-asked
         # past prompts, never a forecast of record; kept out of the release.
         "hindcast_forecasts",
+        # ACLED by event day and the partial month in progress (Dec 2026,
+        # pythia/tools/acled_nowcast.py): finer than the monthly totals the
+        # release carries, and read by no API route.
+        "acled_daily_fatalities",
+        "acled_partial_month_snapshots",
+        "acled_partial_snapshot_runs",
     }
 )
 

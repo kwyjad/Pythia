@@ -465,7 +465,10 @@ def performance_scores(
 CLIMATOLOGY_MODEL = "__ext_climatology"
 
 #: The ensemble aggregates a headline or a time series is drawn for.
-_ENSEMBLE_AGG_SQL = "a.model_name LIKE 'ensemble%'"
+_ENSEMBLE_AGG_SQL = (
+    "a.model_name LIKE 'ensemble%' "
+    "AND a.model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\'"
+)
 
 #: External references, Sibyl's own scored variants excluded (they are
 #: measurements of Sibyl, shown in its section, not benchmarks).
@@ -664,7 +667,9 @@ def performance_timeseries(
                    MEDIAN(a.value) AS median_value
             FROM sc a
             WHERE a.month IS NOT NULL
-              AND (a.model_name LIKE 'ensemble%' OR a.model_name = 'track2_flash'
+              AND ((a.model_name LIKE 'ensemble%'
+                    AND a.model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\')
+                   OR a.model_name = 'track2_flash'
                    OR ({_REFERENCE_SQL.replace("b.", "a.")}))
             GROUP BY a.month, a.score_family, a.score_type, a.model_name
             ORDER BY a.month, a.score_family, a.score_type, a.model_name

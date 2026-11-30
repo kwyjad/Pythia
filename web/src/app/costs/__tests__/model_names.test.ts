@@ -57,6 +57,9 @@ describe("formatModelName", () => {
     expect(formatModelName("claude-opus-5-5__recal")).toBe(
       "Claude Opus 5.5 (recalibrated, shadow)",
     );
+    expect(formatModelName("gpt-6-sol__recal_rel")).toBe(
+      "GPT-6 Sol (recalibrated around the anchor, shadow)",
+    );
   });
 
   it("leaves genuinely unmapped values untouched", () => {

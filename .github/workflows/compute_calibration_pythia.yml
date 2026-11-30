@@ -224,6 +224,42 @@ jobs:
           python -m pythia.tools.anchored_pool fit --db-url "${RESOLVER_DB_URL}" \
             --report-json diagnostics/anchored_pool_fit.json
 
+      # Conflict batch 2 (Dec 2026): tables only, read by no prompt and no
+      # published forecast. What the RC flag has been worth (rc_transition),
+      # recalibration around the anchor (relative_recalibration, applied in
+      # shadow by the forecast pipeline), what a CrisisWatch tag has meant
+      # (signal_hit_rates), and what VIEWS and conflictforecast.org's
+      # direction has been worth (outside_forecast_hit_rates). Each non-fatal.
+      - name: Fit the RC flag's worth (rc_transition)
+        continue-on-error: true
+        run: |
+          mkdir -p diagnostics
+          python -m pythia.tools.rc_transition fit --db-url "${RESOLVER_DB_URL}" \
+            --report-json diagnostics/rc_transition_fit.json
+
+      - name: Fit relative recalibration (shadow)
+        continue-on-error: true
+        env:
+          PYTHIA_CONFIG_YAML: "pythia/config.yaml"
+        run: |
+          mkdir -p diagnostics
+          python -m pythia.tools.relative_recalibration fit --db-url "${RESOLVER_DB_URL}" \
+            --report-json diagnostics/relative_recalibration_fit.json
+
+      - name: CrisisWatch signal hit rates
+        continue-on-error: true
+        run: |
+          mkdir -p diagnostics
+          python -m pythia.tools.signal_hit_rates --db-url "${RESOLVER_DB_URL}" \
+            --report-json diagnostics/signal_hit_rates.json
+
+      - name: Outside forecast hit rates
+        continue-on-error: true
+        run: |
+          mkdir -p diagnostics
+          python -m pythia.tools.outside_forecasts --db-url "${RESOLVER_DB_URL}" \
+            --report-json diagnostics/outside_forecast_hit_rates.json
+
       # stage_health windows its cost rollup on this — llm_calls accumulates
       # in the travelling DB, so without a start marker the interpreter step
       # below could only be costed as "the DB's cumulative spend".

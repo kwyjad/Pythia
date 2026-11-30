@@ -136,6 +136,12 @@ jobs:
       # Keep in lockstep across both workflows.
       PYTHIA_PROMPT_LANES: "ace_v2a,ace_v2b"
       PYTHIA_PROMPT_LANES_MAX_USD: "5"
+      # Relative recalibration (Dec 2026, conflict batch 2 Part D,
+      # pythia/tools/relative_recalibration.py): ACE/FATALITIES members corrected
+      # around the modal bucket of the anchor they were shown, written as
+      # <model>__recal_rel and ensemble_anchored_v1__recal_rel. Shadow only:
+      # scored, never pooled. "off" writes nothing. Keep in lockstep.
+      PYTHIA_RELATIVE_RECALIBRATION_MODE: "shadow"
       # A new version of a model line is shown its predecessors' calibration
       # notes until it has twenty questions of its own; half the questions
       # (hashed on the question id) get no advice at all, so the advice can be
@@ -919,6 +925,18 @@ jobs:
             echo "WARNING: Forecaster run id not detected in output."
           fi
           echo "=== Forecaster (Pythia mode) completed ==="
+
+      - name: Relative recalibration shadow rows
+        continue-on-error: true
+        env:
+          PYTHIA_DB_URL: ${{ env.RESOLVER_DB_URL }}
+        run: |
+          set +e
+          if [ -n "${FORECASTER_RUN_ID:-}" ]; then
+            python -m pythia.tools.relative_recalibration write-shadow \
+              --db-url "${PYTHIA_DB_URL}" --run-id "${FORECASTER_RUN_ID}"
+          fi
+          exit 0
 
       - name: Evaluate SPD aggregations (Brier + log score)
         if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_spd_eval == 'true' && env.HS_QUESTION_COUNT != '0' }}

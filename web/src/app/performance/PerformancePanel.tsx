@@ -155,7 +155,8 @@ const VIEW_LABELS: { key: ViewMode; label: string }[] = [
 const isEnsembleModel = (name: string | null): boolean => {
   if (name == null) return true;
   const lower = name.toLowerCase();
-  return lower.startsWith("ensemble");
+  // A relative-recalibration shadow copy is not an ensemble anyone selects.
+  return lower.startsWith("ensemble") && !lower.endsWith("__recal_rel");
 };
 
 /** Check if a model_name represents an external benchmark (not a Pythia model). */
@@ -182,9 +183,7 @@ const pickDefaultEnsemble = (models: string[]): string | null => {
     m.toLowerCase().includes("ensemble_bayesmc"),
   );
   if (bayesmc) return bayesmc;
-  const anyEnsemble = models.find((m) =>
-    m.toLowerCase().startsWith("ensemble"),
-  );
+  const anyEnsemble = models.find((m) => isEnsembleModel(m));
   if (anyEnsemble) return anyEnsemble;
   return models[0] ?? null;
 };

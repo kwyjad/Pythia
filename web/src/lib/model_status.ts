@@ -56,7 +56,8 @@ export function buildStatusContext(activeModels: ActiveModel[] | null | undefine
   return { active, supersededBy, knowsActive: list.length > 0 };
 }
 
-const isEnsembleName = (key: string): boolean => key.toLowerCase().startsWith("ensemble");
+const isEnsembleName = (key: string): boolean =>
+  key.toLowerCase().startsWith("ensemble") && !key.toLowerCase().endsWith("__recal_rel");
 
 export function statusOf(key: string, ctx: StatusContext): StatusInfo {
   if (ctx.active.has(key)) return { status: "active" };

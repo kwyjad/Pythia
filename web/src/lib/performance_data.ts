@@ -47,8 +47,12 @@ export const RANGE_LABELS: Record<RangeKey, string> = {
 // Model classification
 // ---------------------------------------------------------------------------
 
-export const isEnsembleAggregate = (name: string | null | undefined): boolean =>
-  (name ?? "").toLowerCase().startsWith("ensemble");
+// "ensemble_anchored_v1__recal_rel" (Dec 2026) is a shadow copy, not an
+// aggregate anyone selects.
+export const isEnsembleAggregate = (name: string | null | undefined): boolean => {
+  const n = (name ?? "").toLowerCase();
+  return n.startsWith("ensemble") && !n.endsWith("__recal_rel");
+};
 
 export const isExternalReference = (name: string | null | undefined): boolean => {
   const n = name ?? "";

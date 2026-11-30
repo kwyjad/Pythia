@@ -27,6 +27,9 @@
 #     kind paired_suffix  - paired: every member <m><suffix_a> minus <m><suffix_b>
 #     kind lane           - paired: <model>__lane_<variant> minus <model>
 #     kind count_sql      - arm counts only; the difference is judged in the named file
+#     window_from (any kind) - only questions whose window starts on or after
+#                              this month: live pairs for a reference that is
+#                              scored retroactively on every resolved question
 #
 # Rounds are monthly scoring rounds. "rps" is the score stored as `crps`.
 
@@ -357,3 +360,219 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  # --- Conflict forecasting batch 2 (Dec 2026): statistics on stored data ---
+
+  - id: ref_pool_v2_reference
+    title: Reference pool v2 (12-month shares + banded count bootstrap) against the reference pool
+    status: running
+    hypothesis: Moving the count rather than the bucket, conditioned on the level's size band, gives a better conflict-death baseline than the reference pool.
+    origin: Conflict batch 2, Part A (pythia/tools/conflict_backtest.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_ref_pool_v2, __ext_ref_pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: rps
+    comparison: __ext_ref_pool_v2 minus __ext_ref_pool
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-04-15"
+      proposed: true
+      note: >-
+        Backtest at production timing (2021-03 to 2026-04, 14,141 country-forecasts):
+        -0.0003 RPS [-0.0005, -0.0002] over all countries, -0.0011 [-0.0014, -0.0008]
+        over countries with conflict now, better at every horizon. The live count
+        starts with windows from 2027-01 (the backtest overlaps earlier outcomes).
+        If it holds, the proposal is ensemble_anchored_v2 on this pool beside v1;
+        ensemble_anchored_v1 is not changed.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: paired_models, a: __ext_ref_pool_v2, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES, window_from: "2027-01"}
+
+  - id: nowcast_pool_reference
+    title: Reference pool with a nowcast of the ACLED month in progress
+    status: running
+    hypothesis: Reading the month in progress as a second level, weighted by the share of it covered, improves the reference pool, most where the count later rose a bucket.
+    origin: Conflict batch 2, Part B (pythia/tools/acled_nowcast.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_nowcast_pool, __ext_ref_pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: rps
+    comparison: __ext_nowcast_pool minus __ext_ref_pool
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-09-15"
+      proposed: true
+      note: >-
+        No backtest is possible: the database held no event dates or ACLED
+        timestamps before Dec 2026. Partial-month snapshots are stored from the
+        Resolver Update of 11 Dec 2026; the first scored pairs are the January
+        2027 windows. Report separately the months whose count rose a bucket.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: __ext_nowcast_pool, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
+
+  - id: rc_conditional_reference
+    title: Reference pool tilted by what the production RC flag has been worth
+    status: running
+    hypothesis: Tilting the reference pool by the fitted, shrunk move distribution of the question's RC flag lowers RPS against the untilted pool.
+    origin: Conflict batch 2, Part C (pythia/tools/rc_transition.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_rc_conditional, __ext_ref_pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: rps
+    comparison: __ext_rc_conditional minus __ext_ref_pool
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: >-
+        Each question's tilt is fitted on outcomes known before its forecast, so
+        retroactive scores are honest. On 27 Nov 2026 an upward flag was followed
+        by an upward move in 14.4% of 97 cases against 13.0% expected
+        (+1.5 points, 90% interval -3.4 to +8.3): the flag does not yet separate
+        outcomes, and the shrinkage keeps the tilt near zero.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: __ext_rc_conditional, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
+
+  - id: rc_conditional_shadow_vs_production
+    title: What the RC shadow scanner's flags are worth against the production scanner's
+    status: planned
+    hypothesis: Flags from the shadow scanner (GPT-6.1 Sol) separate conflict-death outcomes better than the production scanner's.
+    origin: Conflict batch 2, Part C (rc_transition source shadow)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_rc_conditional_shadow, __ext_rc_conditional]}
+    flag: {name: PYTHIA_RC_SHADOW_ENABLED, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: __ext_rc_conditional_shadow minus __ext_rc_conditional
+    stopping_rule:
+      min_n_per_arm: 40
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+      note: "Replay rows (is_replay) are left out. Read with the rc_transition table's separation intervals for both sources."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: __ext_rc_conditional_shadow, b: __ext_rc_conditional, score_type: crps, hazard: ACE, metric: FATALITIES}
+
+  - id: relative_recalibration_members
+    title: Member forecasts recalibrated around the anchor's modal bucket (shadow)
+    status: running
+    hypothesis: Correcting each member by class relative to the anchor's mode lowers its RPS.
+    origin: Conflict batch 2, Part D (pythia/tools/relative_recalibration.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: member forecast
+    arms: {model_name: ["<model>", "<model>__recal_rel"]}
+    flag: {name: PYTHIA_RELATIVE_RECALIBRATION_MODE, production: shadow}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: uncorrected member minus <member>__recal_rel (POSITIVE favours the correction)
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 25, rule: interval_one_side}
+      review_by: "2027-04-15"
+      proposed: true
+      note: >-
+        Leave-one-month-out on the 27 Nov 2026 DB (pre-anchor-prompt forecasts,
+        62 questions): RPS uncorrected 0.0764, per-bucket fit 0.0721, relative
+        0.0630, sharpening exponent 0.0759. The measure pairs every model with its
+        __recal_rel row, ensemble_anchored_v1 included; the next entry isolates it.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_suffix, suffix_a: "", suffix_b: "__recal_rel", score_type: crps, hazard: ACE, metric: FATALITIES}
+
+  - id: anchored_recal_rel
+    title: Anchored aggregate built from relatively recalibrated members, against the anchored aggregate
+    status: running
+    hypothesis: The two fixes add up - the anchored aggregate built from corrected members beats the one built from raw members.
+    origin: Conflict batch 2, Part D
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_v1__recal_rel, ensemble_anchored_v1]}
+    flag: {name: PYTHIA_RELATIVE_RECALIBRATION_MODE, production: shadow}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_v1__recal_rel minus ensemble_anchored_v1
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-04-15"
+      proposed: true
+      note: "The __recal_rel aggregate uses an equal-weight member mean; ensemble_anchored_v1 the calibration-weighted one."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_v1__recal_rel, b: ensemble_anchored_v1, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
+
+  - id: crisiswatch_signal_hit_rates
+    title: What a CrisisWatch tag has meant for conflict deaths (table only)
+    status: running
+    hypothesis: A deteriorated arrow or a conflict-risk alert is followed by an upward bucket move more often than an untagged country-month in the same size band.
+    origin: Conflict batch 2, Part E (pythia/tools/signal_hit_rates.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: signal_hit_rates.tag, values: [arrow:deteriorated, alert:conflict_risk, untagged]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: brier
+    comparison: share moving up when tagged minus share when untagged, same band and months ahead
+    stopping_rule:
+      min_n_per_arm: 40
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        On 27 Nov 2026 the DB held 13 editions (2025-09 to 2026-10, May 2026
+        missing). The Wayback backfill now reaches five years back. No prompt
+        reads the table; batch 3 decides whether one does.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "signal_hit_rates (newest as_of_month)"
+      sql: |
+        SELECT tag AS arm, SUM(n) FROM signal_hit_rates
+        WHERE as_of_month = (SELECT MAX(as_of_month) FROM signal_hit_rates) AND months_ahead = 2
+        GROUP BY 1
+      stamped_sql: "SELECT COUNT(*) FROM signal_hit_rates"
+
+  - id: outside_forecasts_relative
+    title: Direction of VIEWS and conflictforecast.org, read against themselves (table only)
+    status: running
+    hypothesis: A rise in VIEWS's own forecast, or in conflictforecast.org's risk or intensity, is followed by an upward ACLED bucket move more often than the unconditional rate.
+    origin: Conflict batch 2, Part F (pythia/tools/outside_forecasts.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: outside_forecast_hit_rates.signal, values: [up, down]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: brier
+    comparison: hit share minus unconditional share, per source and signal
+    stopping_rule:
+      min_n_per_arm: 100
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        On 27 Nov 2026 (four VIEWS and five conflictforecast.org vintages) no
+        signal separated outcomes. format_conflict_forecasts_relative exists for
+        a batch 3 lane; production keeps the present formatter.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "outside_forecast_hit_rates (newest as_of_month)"
+      sql: |
+        SELECT source || ':' || signal AS arm, n FROM outside_forecast_hit_rates
+        WHERE as_of_month = (SELECT MAX(as_of_month) FROM outside_forecast_hit_rates)
+      stamped_sql: "SELECT COUNT(*) FROM outside_forecast_hit_rates"
