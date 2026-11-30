@@ -450,6 +450,30 @@ def load_resolutions(con) -> Dict[str, Dict[int, float]]:
     return out
 
 
+def lower_bound_keys(con) -> set:
+    """{(question_id, horizon_m)} whose resolution is only a LOWER BOUND and
+    is scored censored (pythia/tools/scoring_class.py: an ACE/PA DTM rise, a
+    FL/TC IDMC displacement count). Such a month is scored under the
+    censored types, never as the exact answer, and never fitted on."""
+    from pythia.tools.scoring_class import CENSORED_HAZARD_METRICS, has_lower_bound_column  # noqa: PLC0415
+
+    if not has_lower_bound_column(con) or not _cols(con, "questions"):
+        return set()
+    pairs = ", ".join(f"('{h}', '{m}')" for h, m in sorted(CENSORED_HAZARD_METRICS))
+    try:
+        rows = con.execute(
+            f"""
+            SELECT r.question_id, r.horizon_m FROM resolutions r
+            JOIN questions q ON q.question_id = r.question_id
+            WHERE COALESCE(r.is_lower_bound, FALSE)
+              AND (upper(q.hazard_code), upper(q.metric)) IN ({pairs})
+            """
+        ).fetchall()
+    except Exception:  # noqa: BLE001
+        return set()
+    return {(str(q), int(h)) for q, h in rows}
+
+
 def indicative_keys(con) -> set:
     """{(question_id, horizon_m)} whose resolution is an indicative ACE/PA
     month (pythia/tools/scoring_class.py): scored, never fitted on."""
@@ -496,6 +520,7 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
     from pythia.db.schema import ensure_sibyl_measurement_tables  # noqa: PLC0415
     from pythia.tools.score_baselines import (  # noqa: PLC0415
         _audit,
+        _score_rows,
         _write_scores,
         ensure_baseline_tables,
     )
@@ -506,7 +531,7 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     counters = {"scored_raw": 0, "scored_ref": 0, "scored_shadow": 0, "shadow_trial_rows": 0,
                 "two_part_rows": 0, "skipped_no_vector": 0, "scored_variants": 0,
-                "lane_rows": 0}
+                "lane_rows": 0, "lower_bound_censored": 0, "lower_bound_bucket_0_skipped": 0}
     forecasts = load_forecasts(con)
     if not forecasts:
         counters["pool_weight"] = _write_weight(con, as_of_month, fit_pool_weight({}))
@@ -514,6 +539,7 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
     resolved = load_resolutions(con)
     covered = covered_months(con)
     indicative = indicative_keys(con)
+    lower = lower_bound_keys(con)
     cases: Dict[str, List[Tuple[List[float], List[float], int]]] = {}
 
     for f in forecasts:
@@ -536,6 +562,20 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
             j = _bucket(value, metric)
             if j is None:
                 continue
+            # A lower-bound month is scored censored ("at least bucket j"),
+            # like the models it is paired with; a bound in bucket 0 states
+            # nothing and is not scored. It feeds no exact-scale table (lanes,
+            # single trials) and no fit (the pool weight).
+            lb = (qid, h) in lower
+            if lb and j == 0:
+                counters["lower_bound_bucket_0_skipped"] += 1
+                continue
+            if lb:
+                counters["lower_bound_censored"] += 1
+
+            def rows(vec):
+                return sorted(_score_rows([float(x) for x in vec], j, lb))
+
             raw = f["raw"].get(h)
             ref = f["ref"].get(h)
             if raw is not None:
@@ -543,7 +583,7 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
                 if j < len(raw_f):
                     _write_scores(con, question_id=qid, horizon_m=h, metric=metric,
                                   model_name=RAW_MODEL_NAME,
-                                  score_rows=sorted(score_vector(raw_f, j).items()),
+                                  score_rows=rows(raw_f),
                                   is_test=f["is_test"], now=now)
                     _audit(con, qid, h, RAW_MODEL_NAME, metric, raw_f, "sibyl_raw_pool",
                            value, j, now)
@@ -553,7 +593,7 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
             if ref is not None and j < len(ref):
                 _write_scores(con, question_id=qid, horizon_m=h, metric=metric,
                               model_name=REF_MODEL_NAME,
-                              score_rows=sorted(score_vector(ref, j).items()),
+                              score_rows=rows(ref),
                               is_test=f["is_test"], now=now)
                 _audit(con, qid, h, REF_MODEL_NAME, metric, ref, "sibyl_reference",
                        value, j, now)
@@ -562,22 +602,23 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
             if shadow is not None and j < len(shadow):
                 _write_scores(con, question_id=qid, horizon_m=h, metric=metric,
                               model_name=SHADOW_MODEL_NAME,
-                              score_rows=sorted(score_vector(shadow, j).items()),
+                              score_rows=rows(shadow),
                               is_test=f["is_test"], now=now)
                 _audit(con, qid, h, SHADOW_MODEL_NAME, metric, shadow, "sibyl_shadow",
                        value, j, now)
                 counters["scored_shadow"] += 1
-            counters["shadow_trial_rows"] += _write_shadow_trials(con, f, h, j, value, now)
+            if not lb:
+                counters["shadow_trial_rows"] += _write_shadow_trials(con, f, h, j, value, now)
             for name, vecs in variants.items():
                 vec = vecs.get(h)
                 if vec is None or j >= len(vec):
                     continue
                 _write_scores(con, question_id=qid, horizon_m=h, metric=metric,
-                              model_name=name, score_rows=sorted(score_vector(vec, j).items()),
+                              model_name=name, score_rows=rows(vec),
                               is_test=f["is_test"], now=now)
                 _audit(con, qid, h, name, metric, vec, "sibyl_variant", value, j, now)
                 counters["scored_variants"] += 1
-            for series, vecs in lanes.items():
+            for series, vecs in ({} if lb else lanes).items():
                 vec = vecs.get(h)
                 if vec is None or j >= len(vec):
                     continue
@@ -594,11 +635,13 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
                     )
                 counters["lane_rows"] += 1
             if (raw is not None and ref is not None and len(raw) == len(ref) and not f["is_test"]
-                    and (qid, h) not in indicative):
+                    and (qid, h) not in indicative and not lb):
                 cases.setdefault(qid, []).append((ref, raw, j))
 
         if f["hazard_code"] in TWO_PART_HAZARDS:
-            counters["two_part_rows"] += _write_two_part(con, f, res, covered, now)
+            counters["two_part_rows"] += _write_two_part(
+                con, f, res, covered, now,
+                lower_bound_horizons={h for (q, h) in lower if q == qid})
 
     fit = fit_pool_weight(cases)
     counters["pool_weight"] = _write_weight(con, as_of_month, fit)
@@ -628,7 +671,11 @@ def _write_shadow_trials(con, f: Dict[str, Any], h: int, j: int, value: float, n
     return n
 
 
-def _write_two_part(con, f: Dict[str, Any], res: Dict[int, float], covered, now) -> int:
+def _write_two_part(con, f: Dict[str, Any], res: Dict[int, float], covered, now,
+                    lower_bound_horizons=frozenset()) -> int:
+    """A lower-bound month (a displacement count > 0) proves the event
+    occurred, so its occurrence score stands; its conditional scores would
+    treat the floor as the answer and are not written."""
     months = covered.get((f["hazard_code"], f["metric"]), set())
     series = {"sibyl": f["final"], "sibyl_raw": {m: floored(v) for m, v in f["raw"].items()},
               "sibyl_ref": f["ref"]}
@@ -641,6 +688,8 @@ def _write_two_part(con, f: Dict[str, Any], res: Dict[int, float], covered, now)
                 continue  # the resolver has not reached this month
             record_exists, j = False, None
         else:
+            if h in lower_bound_horizons and not value > 0:
+                continue  # a bound of zero states nothing
             j = _bucket(value, f["metric"])
             record_exists = value > 0
         for name, vecs in series.items():
@@ -648,6 +697,8 @@ def _write_two_part(con, f: Dict[str, Any], res: Dict[int, float], covered, now)
             if not vec:
                 continue
             for st, v in two_part_scores(vec, record_exists, j).items():
+                if h in lower_bound_horizons and st != "occurrence_brier":
+                    continue
                 con.execute(
                     """
                     INSERT INTO sibyl_variant_scores

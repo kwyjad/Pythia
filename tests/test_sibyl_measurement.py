@@ -320,3 +320,35 @@ def test_evidence_row_caps_the_document_and_hashes_its_full_text(monkeypatch):
     assert row["doc_text"] == "x" * 10 and row["doc_chars"] == 25
     assert row["sha256"] == hashlib.sha256(b"x" * 25).hexdigest()
     assert row["shown_text"] == "extracted" and row["lane"] is None
+
+
+def test_a_flood_displacement_floor_is_scored_censored(tmp_path, monkeypatch):
+    """An FL month answered by an IDMC displacement count is a lower bound
+    (owner decision 2026-11-30): Sibyl's variants are scored on "at least
+    this bucket", never as the exact answer, the conditional two-part scores
+    and exact-scale lanes are not written, and the occurrence score stands."""
+    seed_db(tmp_path, monkeypatch)
+    from pythia.db.schema import connect
+    from pythia.tools.scoring_class import CENSORED_SCORE_TYPES, migrate_resolutions_is_lower_bound
+
+    con = connect(read_only=False)
+    try:
+        _seed_forecasts(con)
+        con.execute("ALTER TABLE resolutions ADD COLUMN IF NOT EXISTS source_desc TEXT")
+        con.execute(
+            "UPDATE resolutions SET source_desc = 'haz_resolutions:idmc_idu:displaced_lower_bound' "
+            "WHERE question_id = ? AND horizon_m = 1", [FL_A])
+        migrate_resolutions_is_lower_bound(con)
+        assert (FL_A, 1) in sv.lower_bound_keys(con)
+        counters = sv.score_variants(con, as_of_month="2026-10")
+        assert counters["lower_bound_censored"] == 1
+        types = {st for (st,) in con.execute(
+            "SELECT DISTINCT score_type FROM scores WHERE question_id = ? AND horizon_m = 1 "
+            "AND model_name = '__ext_sibyl_raw'", [FL_A]).fetchall()}
+        assert types == set(CENSORED_SCORE_TYPES)
+        two = {(s, st) for s, st in con.execute(
+            "SELECT series, score_type FROM sibyl_variant_scores "
+            "WHERE question_id = ? AND horizon_m = 1", [FL_A]).fetchall()}
+        assert two and {st for _, st in two} == {"occurrence_brier"}
+    finally:
+        con.close()
