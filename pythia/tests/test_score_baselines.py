@@ -153,10 +153,13 @@ class TestScoreBaselinesEndToEnd:
         # + 1 binary horizon x 2 models x 1 type = 12 + 3 + 2 = 17, plus the
         # ACE/FATALITIES persistence reference: 2 horizons x 3 types = 23,
         # plus the level-and-volatility reference: 2 horizons x 3 types = 29,
-        # plus __ext_conflictology12 and __ext_ref_pool (Oct 2026): 2 x 2 x 3 = 41.
-        assert n == 41
-        # Audit: one row per (question, horizon, model) actually scored = 15.
-        assert audit == 15
+        # plus __ext_conflictology12 and __ext_ref_pool (Oct 2026): 2 x 2 x 3 = 41,
+        # plus __ext_count_bootstrap and __ext_ref_pool_v2 (Dec 2026, 2 x 2 x 3)
+        # and __ext_count_bootstrap_banded on the one horizon with a same-band
+        # pair (1 x 3) = 56. No RC flag table and no nowcast: no row for those.
+        assert n == 56
+        # Audit: one row per (question, horizon, model) actually scored = 20.
+        assert audit == 20
 
     def test_excluded_from_calibration_softmax_filter(self):
         # The calibration query filters model_name NOT LIKE '__ext_%' — pin

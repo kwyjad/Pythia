@@ -628,3 +628,112 @@ def format_conflict_forecasts_for_research(
         )
 
     return "\n".join(parts) if len(parts) > 1 else ""
+
+
+# ---------------------------------------------------------------------------
+# Outside forecasts in their own terms (Dec 2026, conflict batch 2 Part F)
+# ---------------------------------------------------------------------------
+
+#: A source whose newest vintage is older than this is left out of the
+#: relative block altogether.
+RELATIVE_MAX_AGE_DAYS = 90
+
+
+def _worth_line(rates: dict, source: str, label: str) -> str:
+    """One line saying what a source's direction has been worth in the backtest
+    (``pythia.tools.outside_forecasts``), or that it has not been measured."""
+    parts = []
+    for sig in ("up", "down"):
+        r = rates.get((source, sig))
+        if not r or not r.get("n"):
+            continue
+        parts.append(
+            f"when it pointed {sig}, conflict deaths moved {sig} a bucket in "
+            f"{100 * (r['hit'] or 0):.0f}% of {r['n']} cases against {100 * (r['uncond'] or 0):.0f}% "
+            f"of all cases"
+        )
+    if not parts:
+        return f"  What it has been worth: not yet measured for {label}."
+    verdicts = {(rates.get((source, s)) or {}).get("verdict") for s in ("up", "down")}
+    tail = (" No evidence yet that the direction adds anything."
+            if verdicts <= {"no_evidence", None} else "")
+    return f"  What it has been worth: {'; '.join(parts)}.{tail}"
+
+
+def format_conflict_forecasts_relative(
+    iso3: str,
+    *,
+    con: Any = None,
+    db_url: Optional[str] = None,
+    today: Optional[date] = None,
+) -> str:
+    """The outside forecasts read against themselves, for a prompt lane.
+
+    VIEWS: each lead's forecast as a ratio to VIEWS's own forecast for the
+    three months before the issue (direction, not deaths: VIEWS counts
+    state-based deaths and the question resolves on ACLED's all-event total).
+    conflictforecast.org: risk and intensity as a percentile of the country's
+    own stored history and the change from the previous issue. One line per
+    source on what it has been worth in the backtest. Nothing for a source
+    older than ``RELATIVE_MAX_AGE_DAYS``; ACLED CAST is left out while its
+    vintage is stale. Production keeps ``format_conflict_forecasts_for_prompt``;
+    nothing calls this yet. Returns '' when nothing qualifies. Never raises.
+    """
+    try:
+        from pythia.tools.outside_forecasts import (
+            CF_METRICS,
+            cf_relative,
+            cf_series,
+            latest_hit_rates,
+            views_ratios,
+            views_vintages,
+        )
+
+        own = con is None
+        if own:
+            import duckdb  # noqa: PLC0415
+
+            url = db_url or _db_url()
+            path = url[len("duckdb:///"):] if url.startswith("duckdb:///") else url
+            con = duckdb.connect(path, read_only=True)
+        try:
+            today = today or date.today()
+            rates = latest_hit_rates(con)
+            parts: list[str] = []
+            vint = views_vintages(con, iso3).get(iso3.upper(), {})
+            if vint:
+                issue = max(vint)
+                age = (today - date(int(issue[:4]), int(issue[5:7]), 1)).days
+                ratios = views_ratios(vint, issue) if age <= RELATIVE_MAX_AGE_DAYS else {}
+                if ratios:
+                    parts.append(f"VIEWS (issued {issue}), forecast against its own forecast for the "
+                                 "three months before, by lead:")
+                    parts.append("  " + " | ".join(f"M{k}: x{v:.2f}" for k, v in sorted(ratios.items())))
+                    parts.append(_worth_line(rates, "VIEWS", "VIEWS"))
+            for metric, label in zip(CF_METRICS, ("armed-conflict risk", "violence intensity")):
+                ser = cf_series(con, metric, iso3).get(iso3.upper(), {})
+                if not ser:
+                    continue
+                issue = max(ser)
+                age = (today - date(int(issue[:4]), int(issue[5:7]), 1)).days
+                if age > RELATIVE_MAX_AGE_DAYS:
+                    continue
+                rel = cf_relative(ser, issue)
+                if rel.get("percentile") is None:
+                    continue
+                change = rel.get("change")
+                ch = "no earlier issue" if change is None else f"{change:+.3f} since the previous issue"
+                parts.append(
+                    f"conflictforecast.org {label} (issued {issue}): at the {rel['percentile']:.0f}th "
+                    f"percentile of this country's {rel['n_history']} stored issues; {ch}."
+                )
+                parts.append(_worth_line(rates, metric, f"conflictforecast.org {label}"))
+            if not parts:
+                return ""
+            return "\n".join(["OUTSIDE CONFLICT FORECASTS, READ AGAINST THEMSELVES:"] + parts)
+        finally:
+            if own:
+                con.close()
+    except Exception as exc:  # noqa: BLE001
+        log.debug("relative conflict forecast block unavailable for %s: %s", iso3, exc)
+        return ""

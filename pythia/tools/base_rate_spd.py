@@ -2046,3 +2046,219 @@ def conflict_change_context(
         if len(pooled) >= CONFLICT_CHANGE_MIN_POOLED else None,
     }
     return out
+
+
+# ---------------------------------------------------------------------------
+# Count-based references (Dec 2026, conflict batch 2 Part A)
+# ---------------------------------------------------------------------------
+
+#: A country at 480 deaths and one at 120 sit in the same bucket and get the
+#: same bucket-move reference, though the first is one bad week from the next
+#: bucket. These references move the COUNT instead: every change in
+#: ``log1p(count)`` over the same gap as separates the level from the target
+#: month, applied to the level and mapped to buckets afterwards.
+COUNT_BOOTSTRAP_MODEL_SOURCE = "count_bootstrap:acled_monthly_fatalities"
+COUNT_BOOTSTRAP_BANDED_MODEL_SOURCE = "count_bootstrap_banded:acled_monthly_fatalities"
+#: Size bands for the banded version, as FATALITIES bucket groups: zero,
+#: 1-<25, 25-<500, 500 and above. A quiet country must not inherit the swings
+#: of a war, and a war must not inherit the jump out of zero.
+COUNT_SIZE_BANDS: Tuple[Tuple[int, ...], ...] = ((0,), (1, 2), (3, 4), (5, 6))
+
+
+def count_size_band(value: float) -> Optional[int]:
+    """The ``COUNT_SIZE_BANDS`` index of a monthly count (None if unbucketable)."""
+    j = _bucket_index_for_value(value, "FATALITIES")
+    if j is None:
+        return None
+    for i, members in enumerate(COUNT_SIZE_BANDS):
+        if j in members:
+            return i
+    return len(COUNT_SIZE_BANDS) - 1
+
+
+def _log_count_changes(
+    series: Dict[str, float], gap: int, band: Optional[int] = None
+) -> List[float]:
+    """``log1p(later) - log1p(earlier)`` for every pair ``gap`` months apart;
+    with ``band`` only pairs whose START month sits in that size band."""
+    import math
+
+    out: List[float] = []
+    for ym, v in series.items():
+        later = _add_months(ym, gap)
+        if later not in series:
+            continue
+        if band is not None and count_size_band(v) != band:
+            continue
+        out.append(math.log1p(max(float(series[later]), 0.0)) - math.log1p(max(float(v), 0.0)))
+    return out
+
+
+def count_vector_from_changes(level_value: float, changes: Sequence[float], k: int) -> List[float]:
+    """Bucket vector of ``expm1(log1p(level) + change)`` over ``changes``,
+    floored at ``LEVEL_VOLATILITY_FLOOR`` and renormalised (pure)."""
+    import math
+
+    counts = [0.0] * k
+    base = math.log1p(max(float(level_value), 0.0))
+    for d in changes:
+        v = max(math.expm1(base + float(d)), 0.0)
+        # A count is a whole number of deaths: round before bucketing, so a
+        # level of 1 moved by a tiny change is still 1, never 0.97.
+        j = _bucket_index_for_value(float(round(v)), "FATALITIES")
+        if j is not None:
+            counts[min(j, k - 1)] += 1.0
+    total = sum(counts)
+    if total <= 0:
+        return []
+    probs = [max(c / total, LEVEL_VOLATILITY_FLOOR) for c in counts]
+    z = sum(probs)
+    return [p / z for p in probs]
+
+
+def _count_reference_spds(
+    con,
+    iso3: str,
+    as_of: Any,
+    horizons: Sequence[int],
+    known_at: Any,
+    *,
+    banded: bool,
+    level_override: Optional[Tuple[str, float]] = None,
+) -> Tuple[Dict[int, List[float]], str, Dict[str, Any]]:
+    k = n_buckets_for("FATALITIES")
+    if not k:
+        return {}, NO_BASE_RATE_SOURCE, {"reason": "no FATALITIES buckets"}
+    state, why = _acled_level(con, iso3, as_of, known_at)
+    if state is None:
+        return {}, NO_BASE_RATE_SOURCE, why
+    iso, window_ym, by_iso, live = state["iso"], state["window_ym"], state["by_iso"], state["live"]
+    level_ym = state["level_ym"]
+    level_value = by_iso[iso].get(level_ym, 0.0)
+    if level_override is not None:
+        level_ym, level_value = level_override[0], float(level_override[1])
+    window = _window_months(_add_months(state["level_ym"], 1), CONFLICT_WINDOW_MONTHS)
+    series = _filled(by_iso[iso], window, live)
+    median_bucket = _bucket_index_for_value(_median(list(series.values())), "FATALITIES")
+    band = count_size_band(level_value) if banded else None
+    band_series: Optional[List[Dict[str, float]]] = None
+    out: Dict[int, List[float]] = {}
+    per_h: Dict[str, Any] = {}
+    for h in horizons:
+        target = _add_months(window_ym, int(h) - 1)
+        gap = _month_diff(level_ym, target)
+        if gap < 1:
+            continue
+        changes = _log_count_changes(series, gap, band)
+        n_own = len(changes)
+        pooled = False
+        if n_own < LEVEL_VOLATILITY_MIN_PAIRS:
+            if band_series is None:
+                band_series = []
+                for other, obs in by_iso.items():
+                    if other == iso:
+                        continue
+                    s2 = _filled(obs, window, live)
+                    if s2 and _bucket_index_for_value(
+                        _median(list(s2.values())), "FATALITIES"
+                    ) == median_bucket:
+                        band_series.append(s2)
+            for s2 in band_series:
+                changes.extend(_log_count_changes(s2, gap, band))
+            pooled = True
+        vec = count_vector_from_changes(level_value, changes, k)
+        if not vec:
+            continue
+        out[int(h)] = vec
+        per_h[str(int(h))] = {"gap_months": gap, "n_pairs": len(changes),
+                              "n_own_pairs": n_own, "pooled": pooled}
+    if not out:
+        return {}, NO_BASE_RATE_SOURCE, {"reason": "no month pairs to measure count changes from"}
+    detail = {
+        "score_family": "spd",
+        "method": "count_bootstrap_banded" if banded else "count_bootstrap",
+        "level_month": level_ym,
+        "level_value": level_value,
+        "size_band": band,
+        "known_at": state["when"].isoformat(),
+        "activity_band": median_bucket,
+        "horizons": per_h,
+    }
+    src = COUNT_BOOTSTRAP_BANDED_MODEL_SOURCE if banded else COUNT_BOOTSTRAP_MODEL_SOURCE
+    return out, src, detail
+
+
+def count_bootstrap_spds(
+    con, iso3: str, as_of: Any, horizons: Sequence[int] = (1, 2, 3, 4, 5, 6),
+    known_at: Any = None,
+) -> Tuple[Dict[int, List[float]], str, Dict[str, Any]]:
+    """Level (``_acled_level``) moved by every change in ``log1p(count)`` over
+    the same gap in the country's last ``CONFLICT_WINDOW_MONTHS`` complete
+    months; below ``LEVEL_VOLATILITY_MIN_PAIRS`` changes, pooled with the
+    countries in the same activity band. Floored and renormalised."""
+    return _count_reference_spds(con, iso3, as_of, horizons, known_at, banded=False)
+
+
+def count_bootstrap_banded_spds(
+    con, iso3: str, as_of: Any, horizons: Sequence[int] = (1, 2, 3, 4, 5, 6),
+    known_at: Any = None,
+) -> Tuple[Dict[int, List[float]], str, Dict[str, Any]]:
+    """:func:`count_bootstrap_spds` with changes taken only from pairs whose
+    start month sits in the level's size band (``COUNT_SIZE_BANDS``)."""
+    return _count_reference_spds(con, iso3, as_of, horizons, known_at, banded=True)
+
+
+def pool_vectors(a: Sequence[float], b: Sequence[float], w: float) -> List[float]:
+    """``w`` x a + (1 - w) x b, renormalised (pure)."""
+    mixed = [w * float(x) + (1.0 - w) * float(y) for x, y in zip(a, b)]
+    z = sum(mixed)
+    return [x / z for x in mixed] if z > 0 else list(a)
+
+
+#: The reference pool's second version (Part A, Dec 2026): 0.75 x the
+#: 12-month shares + 0.25 x the size-banded count bootstrap. In the
+#: production-timing backtest over 14,141 country-forecasts (2021-03 to
+#: 2026-04, ``pythia.tools.conflict_backtest``) it scored mean RPS 0.0259
+#: against 0.0264 for the reference pool, better at every horizon with the
+#: 90% country-resampling interval clear of zero. Scored only, as
+#: ``__ext_ref_pool_v2``; ``ensemble_anchored_v1`` keeps the first pool.
+REFERENCE_POOL_V2_WEIGHT_CONFLICTOLOGY = 0.75
+REFERENCE_POOL_V2_MODEL_SOURCE = "ref_pool_v2:conflictology12_0.75+count_bootstrap_banded_0.25"
+
+
+def reference_pool_v2_spds(
+    con,
+    iso3: str,
+    as_of: Any,
+    horizons: Sequence[int] = (1, 2, 3, 4, 5, 6),
+    known_at: Any = None,
+    weight: float = REFERENCE_POOL_V2_WEIGHT_CONFLICTOLOGY,
+) -> Tuple[Dict[int, List[float]], str, Dict[str, Any]]:
+    """Per horizon: ``weight`` x conflictology + the rest x the banded count
+    bootstrap; the 12-month vector stands alone where the bootstrap is missing."""
+    c12, _src, c_detail = conflictology_spds(con, iso3, as_of, horizons, known_at)
+    if not c12:
+        return {}, NO_BASE_RATE_SOURCE, c_detail
+    cb, _cs, cb_detail = count_bootstrap_banded_spds(con, iso3, as_of, horizons, known_at)
+    out: Dict[int, List[float]] = {}
+    alone: List[int] = []
+    for h in horizons:
+        h = int(h)
+        b = cb.get(h)
+        if not b or len(b) != len(c12[h]):
+            out[h] = list(c12[h])
+            alone.append(h)
+            continue
+        out[h] = pool_vectors(c12[h], b, weight)
+    return out, REFERENCE_POOL_V2_MODEL_SOURCE, {
+        "score_family": "spd",
+        "method": "pool_conflictology12_count_bootstrap_banded",
+        "weight_conflictology": weight,
+        "conflictology": c_detail,
+        "count_bootstrap_banded": cb_detail,
+        "horizons_without_bootstrap": alone,
+        "level_month": c_detail.get("level_month"),
+        "level_value": c_detail.get("level_value"),
+        "known_at": c_detail.get("known_at"),
+        "horizons": cb_detail.get("horizons", {}),
+    }

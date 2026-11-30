@@ -43,7 +43,7 @@ MIN_QUESTIONS = 20
 MIN_DISTINCT_QUESTIONS_PER_MODEL = 20
 MIN_QUESTIONS_PER_MODEL = MIN_DISTINCT_QUESTIONS_PER_MODEL  # legacy name
 #: Suffixes of family-recalibration rows: scored, never advised as models.
-DERIVED_MODEL_SUFFIXES = ("__raw", "__recal")
+DERIVED_MODEL_SUFFIXES = ("__raw", "__recal", "__recal_rel")
 #: Prefix of the family advice rows (``family:<family>``).
 FAMILY_ADVICE_PREFIX = "family:"
 MAX_ADVICE_CHARS = 3800

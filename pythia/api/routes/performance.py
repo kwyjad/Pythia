@@ -307,7 +307,7 @@ def performance_scores(
           q.hazard_code,
           UPPER(q.metric) AS metric,
           CASE WHEN UPPER(q.metric) = 'EVENT_OCCURRENCE' THEN 'binary' ELSE 'spd' END AS score_family,
-              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\') AS recalibration_copy,
+              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal\\_rel' ESCAPE '\\') AS recalibration_copy,
           s.score_type,
           s.model_name,
           {_agg}
@@ -359,7 +359,7 @@ def performance_scores(
               q.hazard_code,
               UPPER(q.metric) AS metric,
               CASE WHEN UPPER(q.metric) = 'EVENT_OCCURRENCE' THEN 'binary' ELSE 'spd' END AS score_family,
-              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\') AS recalibration_copy,
+              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal\\_rel' ESCAPE '\\') AS recalibration_copy,
               s.score_type,
               s.model_name,
               {_agg}
@@ -386,7 +386,7 @@ def performance_scores(
               q.hazard_code,
               UPPER(q.metric) AS metric,
               CASE WHEN UPPER(q.metric) = 'EVENT_OCCURRENCE' THEN 'binary' ELSE 'spd' END AS score_family,
-              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\') AS recalibration_copy,
+              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal\\_rel' ESCAPE '\\') AS recalibration_copy,
               s.score_type,
               s.model_name,
               {_agg}
@@ -409,7 +409,7 @@ def performance_scores(
               q.hazard_code,
               UPPER(q.metric) AS metric,
               CASE WHEN UPPER(q.metric) = 'EVENT_OCCURRENCE' THEN 'binary' ELSE 'spd' END AS score_family,
-              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\') AS recalibration_copy,
+              (COALESCE(s.model_name, '') LIKE '%\\_\\_raw' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal' ESCAPE '\\' OR COALESCE(s.model_name, '') LIKE '%\\_\\_recal\\_rel' ESCAPE '\\') AS recalibration_copy,
               s.score_type,
               s.model_name,
               {_agg}

@@ -1679,6 +1679,17 @@ class ACLEDClient:
                     )
                     return result
 
+        # Deaths per country and event DAY, kept for the nowcast of the month
+        # in progress (pythia/tools/acled_nowcast.py). Diagnostics only: a
+        # failure here never costs the monthly aggregate.
+        try:
+            daily = frame.assign(event_day=frame["event_date"].dt.normalize())
+            self.daily_fatalities = (
+                daily.groupby(["iso3", "event_day"], as_index=False)["fatalities"].sum()
+            )
+        except Exception:  # pragma: no cover - diagnostics only
+            self.daily_fatalities = None
+
         frame["month"] = (
             frame["event_date"].dt.to_period("M").dt.to_timestamp(how="start")
         )

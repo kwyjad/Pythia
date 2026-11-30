@@ -838,7 +838,7 @@ class Writer:
                 "GROUP BY model_name ORDER BY model_name", [fc])
             members = {str(m): int(n) for m, n in rows
                        if not str(m).startswith(("ensemble_", "track2_", "sibyl"))
-                       and not str(m).endswith(("__raw", "__recal"))
+                       and not str(m).endswith(("__raw", "__recal", "__recal_rel"))
                        and "__lane_" not in str(m)}
             section["member_questions_ok"] = members
             if members and min(members.values()) < max(members.values()):

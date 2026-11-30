@@ -464,6 +464,8 @@ def correction_label(model: str, has_raw_sibling: bool) -> str:
     m = str(model or "")
     if m.endswith("__raw"):
         return "raw"
+    if m.endswith("__recal_rel"):
+        return "shadow_corrected_relative"
     if m.endswith("__recal"):
         return "shadow_corrected"
     if has_raw_sibling:
@@ -602,7 +604,8 @@ def build_context(con, bundle_qids: Sequence[str], include_test: bool = False) -
     fr = table_exists(con, "forecasts_raw")
     member_where = (
         " AND model_name NOT LIKE '%\\_\\_raw' ESCAPE '\\' "
-        "AND model_name NOT LIKE '%\\_\\_recal' ESCAPE '\\'"
+        "AND model_name NOT LIKE '%\\_\\_recal' ESCAPE '\\' "
+        "AND model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\'"
     )
     if fr:
         for col in ("base_rate_block_version", "rc_guidance", "rc_shift_arm", "advice_arm",
@@ -825,7 +828,7 @@ def _traces(con, ctx: Context, qids: Sequence[str]) -> dict[tuple[str, str], dic
 
 def _is_member(model: str) -> bool:
     m = str(model or "")
-    if m.startswith("__ext_") or m.endswith(("__raw", "__recal")) or "__lane_" in m:
+    if m.startswith("__ext_") or m.endswith(("__raw", "__recal", "__recal_rel")) or "__lane_" in m:
         return False
     return m == "track2_flash" or m not in AGGREGATES
 
@@ -1590,7 +1593,7 @@ def _forecaster_kind(model: str) -> str:
         return "sibyl"
     if model in AGGREGATES:
         return "aggregate"
-    if model.endswith(("__raw", "__recal")):
+    if model.endswith(("__raw", "__recal", "__recal_rel")):
         return "member_copy"
     if "__lane_" in model:
         return "prompt_lane"

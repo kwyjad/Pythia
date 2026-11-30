@@ -63,7 +63,9 @@ TABLE = "family_recalibration"
 RAW_SUFFIX = "__raw"
 #: Suffix of the corrected member row stored in SHADOW mode.
 RECAL_SUFFIX = "__recal"
-DERIVED_SUFFIXES = (RAW_SUFFIX, RECAL_SUFFIX)
+#: The relative-recalibration shadow (``pythia/tools/relative_recalibration.py``).
+RECAL_REL_SUFFIX = "__recal_rel"
+DERIVED_SUFFIXES = (RAW_SUFFIX, RECAL_SUFFIX, RECAL_REL_SUFFIX)
 
 PRIOR_PSEUDO_QUESTIONS = 20.0
 SPD_FACTOR_MIN = 0.5
@@ -297,6 +299,7 @@ def _member_rows(con) -> List[Tuple]:
           AND fr.bucket_index IS NOT NULL
           AND fr.model_name NOT LIKE '\\_\\_ext\\_%' ESCAPE '\\'
           AND fr.model_name NOT LIKE '%\\_\\_recal' ESCAPE '\\'
+          AND fr.model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\'
           AND fr.model_name NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\'{latest}{scored}
     """
     return con.execute(sql).fetchall()

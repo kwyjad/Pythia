@@ -1934,7 +1934,8 @@ def _load_recalibration_health(
         rows = con.execute(
             """
             SELECT upper(q.hazard_code), upper(q.metric),
-                   CASE WHEN fr.model_name LIKE '%\\_\\_recal' ESCAPE '\\' THEN 'copy_recal'
+                   CASE WHEN fr.model_name LIKE '%\\_\\_recal\\_rel' ESCAPE '\\' THEN 'copy_recal_rel'
+                        WHEN fr.model_name LIKE '%\\_\\_recal' ESCAPE '\\' THEN 'copy_recal'
                         WHEN fr.model_name LIKE '%\\_\\_raw' ESCAPE '\\' THEN 'copy_raw'
                         ELSE COALESCE(json_extract_string(fr.recalibration_json, '$.mode'), 'unrecorded')
                    END AS mode,

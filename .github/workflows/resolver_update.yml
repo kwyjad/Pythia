@@ -1234,15 +1234,24 @@ jobs:
         timeout-minutes: 25
         if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'crisiswatch') }}
         continue-on-error: true
+        env:
+          # Since Dec 2026 (conflict batch 2 Part E) the walk reaches five
+          # years back, so the CrisisWatch signal hit rates rest on more than
+          # a year of editions. missing_editions lists the newest first, so
+          # the last twelve months keep their priority; the walk's own budgets
+          # (40 downloads, 20 minutes) bound every run, and an edition the
+          # archive cannot supply stops being asked after three fruitless runs.
+          PYTHIA_CRISISWATCH_BACKFILL_MONTHS: "60"
         run: |
           set -euo pipefail
           MISSING=$(python -c "
+          import os
           from horizon_scanner.crisiswatch import missing_editions
-          print(','.join(missing_editions(12)))
+          print(','.join(missing_editions(int(os.environ.get('PYTHIA_CRISISWATCH_BACKFILL_MONTHS', '12')))))
           " 2>/dev/null | tail -1 || true)
           MISSING="${MISSING:-}"
           if [ -z "$MISSING" ]; then
-            echo "[crisiswatch] no missing editions in the last 12 months"
+            echo "[crisiswatch] no missing editions in the backfill window"
             exit 0
           fi
           echo "[crisiswatch] backfilling editions: ${MISSING}"
