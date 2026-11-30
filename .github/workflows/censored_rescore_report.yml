@@ -4,7 +4,7 @@
 # See the LICENSE file in the project root for details.
 
 ---
-# Read-only: ACE/PA lower-bound outcomes, exact scores stored now beside the
+# Read-only: PA lower-bound outcomes (ACE, FL, TC), exact scores stored now beside the
 # censored scores compute_scores writes (scripts/ci/censored_rescore_report.py,
 # Nov 2026). Opens the canonical DB read-only and writes nothing back, so it is
 # not in the pythia-resolver-db concurrency group.
@@ -22,6 +22,7 @@ on:
     paths:
       - "scripts/ci/censored_rescore_report.py"
       - "pythia/tools/compute_scores.py"
+      - "pythia/tools/scoring_class.py"
       - ".github/workflows/censored_rescore_report.yml"
 
 permissions:
