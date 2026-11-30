@@ -528,3 +528,16 @@ def test_blind_report_pairs_against_the_full_prompt():
     assert 0 < rep["pool_minus_full"]["mean"] < rep["text_minus_full"]["mean"]
     assert rep["numbers_minus_full"]["n_pairs"] == 5
     assert rep["error_corr_blind_lanes"]["n"] == 5
+
+
+def test_a_call_with_tokens_and_no_price_is_priced_from_its_tokens():
+    # A batch replay or a call_chat_ms result carries tokens and no cost_usd;
+    # read as free, the 30 Nov 2026 hindcast stored $0 on every row.
+    from forecaster.prompt_variants import usage_cost
+
+    u = {"prompt_tokens": 10_000, "completion_tokens": 2_000}
+    priced = usage_cost("claude-opus-5-5", u)
+    assert priced > 0
+    assert usage_cost("claude-opus-5-5", {**u, "service_tier": "batch"}) == pytest.approx(priced / 2)
+    assert usage_cost("claude-opus-5-5", {**u, "cost_usd": 0.5}) == 0.5
+    assert usage_cost("claude-opus-5-5", None) == 0.0

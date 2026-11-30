@@ -124,7 +124,11 @@ jobs:
           name: hindcast-${{ github.run_id }}
           path: diagnostics/hindcast/
           if-no-files-found: warn
-          retention-days: 14
+          # 45 days, not the diagnostics' 14: the forecast's lane selection
+          # reads the newest summary (fetch_hindcast_summary.py), and a
+          # hindcast dispatched on the 30th must still be there on the 13th.
+          # It holds probabilities and scores, no credential or source text.
+          retention-days: 45
 
       # The summary is kept in Drive beside the chains (Fred_archive/hindcast/),
       # because an artifact expires in 14 days. Skipped with a notice when the
