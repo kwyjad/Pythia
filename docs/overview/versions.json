@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-11-30-4",
+    "label": "Before conflict batch 3: five prompt variants tried in hindcast, then live by rule"
+  },
+  {
     "date": "2026-11-30-3",
     "label": "Before conflict batch 2: count references, nowcast, RC flag value, relative recalibration, CrisisWatch and outside-forecast hit rates"
   },

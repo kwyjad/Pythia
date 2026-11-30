@@ -67,10 +67,15 @@ BATCH_FAMILY = "hindcast"
 SUMMARY_FILE = "hindcast_summary.csv"
 SUMMARY_COLUMNS = [
     "variant", "model", "track", "n_eligible_pairs", "n_questions", "rps_diff_vs_control",
-    "lo90", "hi90", "mass_on_anchor_modal", "entropy", "share_no_update",
+    "lo90", "hi90", "rps_diff_vs_v2b", "v2b_lo90", "v2b_hi90", "n_pairs_vs_v2b",
+    "mass_on_anchor_modal", "entropy", "share_no_update", "share_updates_citing_group_a",
+    "mean_cost_usd", "n_calls",
     "control_minus_live", "control_live_lo90", "control_live_hi90", "n_live_pairs", "live_models",
     "leak_flag",
 ]
+#: The variant every batch 3 variant is also compared with, paired.
+V2B = "ace_v2b"
+DATING_CHECK_FILE = "dating_check.csv"
 ROWS_FILE = "hindcast_forecasts.csv"
 TRACK2_LIVE_NAME = "track2_flash"
 NO_SEARCH_ENV = {
@@ -268,25 +273,73 @@ def eligible_horizons(src: Source, cutoff_ym: Optional[str]) -> List[int]:
 # Prompts
 # ---------------------------------------------------------------------------
 
-def variant_prompt(con, src: Source, variant: str) -> Tuple[Optional[str], Dict[str, Any]]:
+def variant_prompt(con, src: Source, variant: str,
+                   dated: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[str], Dict[str, Any]]:
     """The prompt for ``variant`` built from the SENT prompt; ``(None, report)``
-    when the variant cannot be built (no reference pool as of that date)."""
+    when the variant cannot be built (no reference pool as of that date).
+    The report carries the variant's data under ``_data`` (the move-call
+    lane composes its answer against the anchor in it)."""
     if variant == CONTROL:
         return src.prompt, {"variant": CONTROL, "applied": [], "missing": []}
-    from forecaster.prompt_lanes import build_variant_prompt, variant_data
+    from forecaster.prompt_lanes import attach_dating, build_variant_prompt, variant_data
 
     keys = [_ym_add(src.window_ym, i) for i in range(6)]
     data = variant_data(con, iso3=src.iso3, window_ym=src.window_ym, known_at=src.forecast_date,
                         forecast_keys=keys, variant=variant)
     if not data.get("anchor_block"):
         return None, {"variant": variant, "reason": data.get("anchor_reason")}
+    if variant == "ace_dated":
+        if dated is None:
+            return None, {"variant": variant, "reason": "evidence not dated"}
+        attach_dating(data, dated)
     _p, text, report = build_variant_prompt("", src.prompt, variant, data)
+    report["_data"] = {k: data.get(k) for k in ("anchor_spds", "level_ym", "dated_lane_ids")}
     return text, report
+
+
+def date_source(con, src: Source, *, call=None) -> Tuple[Optional[List[Dict[str, Any]]], Dict[str, Any]]:
+    """Date the evidence items of one sent prompt (``ace_dated``): stored
+    result first, else one cheap call. Never raises."""
+    from forecaster.prompt_variants import date_items, extract_items, load_stored_dating, store_dating
+
+    try:
+        have = load_stored_dating(con, context="hindcast", question_id=src.question_id,
+                                  source_call_id=src.call_id)
+        if have is not None:
+            return have, {"status": "cached", "cost_usd": 0.0}
+        items = extract_items(src.prompt)
+        dated, meta = asyncio.run(date_items(items, src.forecast_date.isoformat(), call=call))
+        store_dating(con, context="hindcast", run_id=src.run_id, question_id=src.question_id,
+                     level_ym="", items=dated, model_id=str(meta.get("model_id") or ""),
+                     cost_usd=float(meta.get("cost_usd") or 0.0), status=str(meta.get("status") or "ok"),
+                     source_call_id=src.call_id)
+        return ([{**it, "question_id": src.question_id} for it in dated],
+                {k: meta.get(k) for k in ("status", "cost_usd", "model_id", "error")})
+    except Exception as exc:  # noqa: BLE001
+        return None, {"status": "error", "error": str(exc), "cost_usd": 0.0}
 
 
 # ---------------------------------------------------------------------------
 # Parsing and scoring
 # ---------------------------------------------------------------------------
+
+def parse_answer(text: str, window_ym: str, k: int, variant: str,
+                 data: Optional[Dict[str, Any]] = None) -> Tuple[Dict[int, List[float]], Optional[dict]]:
+    """``({horizon: probs}, trace)`` for any variant: a move-call answer is
+    composed against the anchor (the same function the live lane uses);
+    every other answer is parsed as an SPD."""
+    from forecaster.prompt_variants import cited_groups, compose_lane_answer, response_kind
+
+    if response_kind(variant) == "move_call":
+        keys = [_ym_add(window_ym, i) for i in range(6)]
+        anchor = {int(h): v for h, v in ((data or {}).get("anchor_spds") or {}).items()}
+        spds, trace = compose_lane_answer(text, anchor, keys)
+        return {i + 1: spds[key] for i, key in enumerate(keys) if key in spds}, trace
+    probs, trace = parse_probs(text, window_ym, k)
+    if variant == "ace_dated" and isinstance(trace, dict):
+        trace = {**trace, "lane_check": cited_groups(trace)}
+    return probs, trace
+
 
 def parse_probs(text: str, window_ym: str, k: int) -> Tuple[Dict[int, List[float]], Optional[dict]]:
     """``({horizon: probs}, reasoning_trace)`` from a model answer."""
@@ -355,6 +408,21 @@ class Job:
         raw = f"{self.src.question_id}|{self.src.call_id}|{self.model_id}|{self.variant}"
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
+    @property
+    def data(self) -> Dict[str, Any]:
+        return dict(self.applied.get("_data") or {})
+
+    def spec(self):
+        """The model spec, at one thinking level lower for a ``lower`` variant."""
+        ms = _model_spec(self.model_id)
+        from forecaster.prompt_variants import VARIANTS, lower_thinking
+
+        if (VARIANTS.get(self.variant) or {}).get("thinking") == "lower":
+            low = lower_thinking(ms)
+            if low:
+                ms = replace(ms, thinking=low)
+        return ms
+
 
 def _model_spec(model_id: str):
     from forecaster.providers import ModelSpec
@@ -363,8 +431,21 @@ def _model_spec(model_id: str):
         if ms.model_id == model_id:
             return replace(ms, purpose="spd_v2", shadow=True)
     provider = "anthropic" if "claude" in model_id else ("google" if "gemini" in model_id else "openai")
+    # A member absent from DEFAULT_ENSEMBLE (no API key in this process) still
+    # takes its configured thinking level, so the hindcast asks the model the
+    # way production does and the lower-effort sub-arm has a level to step from.
+    thinking = None
+    try:
+        from pythia.llm_profiles import get_ensemble_resolved
+
+        for e in get_ensemble_resolved():
+            if e.get("model_id") == model_id:
+                thinking = e.get("thinking")
+                break
+    except Exception:  # noqa: BLE001
+        thinking = None
     return ModelSpec(name=model_id, provider=provider, model_id=model_id, weight=1.0, active=True,
-                     purpose="spd_v2")
+                     purpose="spd_v2", thinking=thinking)
 
 
 def _ensemble_specs():
@@ -387,10 +468,19 @@ def _done_keys(con, run_id: str) -> set:
 
 
 def plan(con, *, variants: Sequence[str], models: Sequence[str], hazard: str, metric: str,
-         max_questions: Optional[int] = None) -> Tuple[List[Job], Dict[str, Any]]:
-    """The jobs to run and a report of eligibility per model."""
+         max_questions: Optional[int] = None, date_evidence: bool = True,
+         dating_call=None) -> Tuple[List[Job], Dict[str, Any]]:
+    """The jobs to run and a report of eligibility per model.
+
+    ``ace_dated`` needs each source's evidence dated first (one cheap call
+    per source, ``date_evidence``); with it off (a dry run) the variant is
+    reported unbuildable rather than called on an undated prompt."""
+    from forecaster.prompt_variants import VARIANTS, lower_thinking
+
     cutoffs = knowledge_cutoffs()
-    report: Dict[str, Any] = {"models": {}, "variants": list(variants)}
+    report: Dict[str, Any] = {"models": {}, "variants": list(variants),
+                              "dating": {"sources": 0, "cost_usd": 0.0, "failed": 0, "items": []}}
+    dated_by_src: Dict[str, Optional[List[Dict[str, Any]]]] = {}
     jobs: List[Job] = []
     arms = [CONTROL] + [v for v in variants if v != CONTROL]
     for model_id in models:
@@ -414,10 +504,31 @@ def plan(con, *, variants: Sequence[str], models: Sequence[str], hazard: str, me
                 break
             mrep["eligible_question_horizons"] += len(hs)
             ms = _model_spec(model_id)
+            dated = None
+            if "ace_dated" in arms and date_evidence:
+                if src.call_id not in dated_by_src:
+                    d, meta = date_source(con, src, call=dating_call)
+                    dated_by_src[src.call_id] = d
+                    report["dating"]["sources"] += 1
+                    report["dating"]["cost_usd"] += float(meta.get("cost_usd") or 0.0)
+                    if meta.get("status") == "error" or d is None:
+                        report["dating"]["failed"] += 1
+                    elif d:
+                        report["dating"]["items"].extend(d)
+                dated = dated_by_src[src.call_id]
             for v in arms:
-                text, rep = variant_prompt(con, src, v)
+                if (VARIANTS.get(v) or {}).get("thinking") == "lower" and not lower_thinking(ms):
+                    sk = mrep.setdefault("skipped", {})
+                    sk[f"{v}: no lower thinking level"] = sk.get(f"{v}: no lower thinking level", 0) + 1
+                    continue
+                # Only ace_dated takes the dated items (the three-argument
+                # form is the test seam every other variant keeps).
+                text, rep = (variant_prompt(con, src, v, dated=dated) if v == "ace_dated"
+                             else variant_prompt(con, src, v))
                 if text is None:
                     mrep["variant_unbuildable"] += 1
+                    mrep.setdefault("unbuildable_by_variant", {}).setdefault(v, 0)
+                    mrep["unbuildable_by_variant"][v] += 1
                     continue
                 jobs.append(Job(src=src, model_id=model_id, provider=ms.provider, variant=v,
                                 prompt=text, horizons=hs, cutoff=cut, applied=rep))
@@ -435,6 +546,19 @@ def _cost(model_id: str, prompt: str, out_tokens: int = 4000, batch: bool = True
         return float(estimate_cost_usd(model_id, u) or 0.0)
     except Exception:  # noqa: BLE001
         return 0.0
+
+
+def _applied_record(job: Job, trace: Optional[dict]) -> Dict[str, Any]:
+    """What was replaced, plus the trace checks a summary reads (the dated
+    lane's cited groups, the move-call flag); never the anchor vectors."""
+    rec = {k: v for k, v in job.applied.items() if k != "_data"}
+    if isinstance(trace, dict):
+        if trace.get("lane_check"):
+            rec["lane_check"] = trace["lane_check"]
+        mc = trace.get("move_call")
+        if isinstance(mc, dict):
+            rec["move_call"] = {k: mc.get(k) for k in ("month_1", "month_3", "point_outside_most_likely_class")}
+    return rec
 
 
 def _write_result(con, run_id: str, job: Job, probs: Dict[int, List[float]], trace: Optional[dict],
@@ -469,7 +593,7 @@ def _write_result(con, run_id: str, job: Job, probs: Dict[int, List[float]], tra
             [run_id, job.src.question_id, h, job.model_id, job.variant,
              json.dumps(probs.get(h)) if h in probs else None, job.src.call_id, job.src.run_id,
              job.src.model_id, job.src.forecast_date, job.cutoff, h in job.horizons,
-             cost if h == 1 else 0.0, no_update, anchor_modal, json.dumps(job.applied),
+             cost if h == 1 else 0.0, no_update, anchor_modal, json.dumps(_applied_record(job, trace)),
              os.getenv("PYTHIA_TEST_MODE", "0") in ("1", "true", "yes")],
         )
 
@@ -483,13 +607,13 @@ async def _run_sync(jobs: Sequence[Job], *, call: Callable, con, run_id: str, k:
         if spent + est > max_usd:
             stats["stopped_by_cap"] += 1
             continue
-        text, usage, error = await call(_model_spec(job.model_id), job.prompt)
+        text, usage, error = await call(job.spec(), job.prompt)
         cost = float((usage or {}).get("cost_usd") or est)
         spent += cost
         if error or not text:
             stats["failed"] += 1
             continue
-        probs, trace = parse_probs(text, job.src.window_ym, k)
+        probs, trace = parse_answer(text, job.src.window_ym, k, job.variant, job.data)
         if not probs:
             stats["failed"] += 1
             continue
@@ -523,7 +647,7 @@ def _run_batch(jobs: Sequence[Job], *, con, run_id: str, k: int, max_usd: float,
         if spent + est > max_usd:
             continue
         spent += est
-        body = build_body_for_spec(_model_spec(job.model_id), job.prompt, 0.2)
+        body = build_body_for_spec(job.spec(), job.prompt, 0.2)
         llm_batch.enqueue_request(
             con, family=BATCH_FAMILY, provider=job.provider, model_id=job.model_id,
             request_body=body, prompt_text=job.prompt, question_id=job.key, model_key="h",
@@ -550,7 +674,7 @@ def _run_batch(jobs: Sequence[Job], *, con, run_id: str, k: int, max_usd: float,
         if not hit or hit.get("status", "succeeded") != "succeeded":
             stats["failed"] += 1
             continue
-        probs, trace = parse_probs(hit.get("text") or "", job.src.window_ym, k)
+        probs, trace = parse_answer(hit.get("text") or "", job.src.window_ym, k, job.variant, job.data)
         if not probs:
             stats["failed"] += 1
             continue
@@ -594,27 +718,35 @@ def export_rows(con, path: Path, run_id: Optional[str] = None) -> int:
 
 
 def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
-    """Per (variant, model, track): variant minus control, paired; and the
-    control against the original live forecast of the same model and run."""
+    """Per (variant, model, track), and per (variant, model) over both tracks
+    (``track`` "all"): variant minus control, paired; variant minus
+    ``ace_v2b``, paired, for every batch 3 variant; and the control against
+    the original live forecast of the same model and run."""
     if not _table_exists(con, TABLE):
         return []
     from pythia.tools.base_rate_spd import _bucket_index_for_value
 
     rows = con.execute(
         f"""SELECT h.question_id, h.horizon_m, h.model_id, h.variant, h.probs_json, h.source_run_id,
-                   h.no_update, h.anchor_modal, q.track, r.value, h.source_model_id
+                   h.no_update, h.anchor_modal, q.track, r.value, h.source_model_id, h.cost_usd,
+                   h.applied_json
             FROM {TABLE} h JOIN questions q ON q.question_id = h.question_id
             JOIN resolutions r ON r.question_id = h.question_id AND r.horizon_m = h.horizon_m
             WHERE h.eligible AND h.probs_json IS NOT NULL"""
     ).fetchall()
     cell: Dict[Tuple, Dict[str, Any]] = {}
-    for qid, h, model, variant, pj, src_run, nu, am, track, v, src_model in rows:
+    for qid, h, model, variant, pj, src_run, nu, am, track, v, src_model, cost, aj in rows:
         j = _bucket_index_for_value(float(v), metric)
         if j is None:
             continue
         p = json.loads(pj)
+        try:
+            ap = json.loads(aj or "{}")
+        except ValueError:
+            ap = {}
         cell.setdefault((qid, h, model, src_run, track, src_model), {})[variant] = {
-            "rps": rps(p, j), "p": p, "nu": nu, "am": am}
+            "rps": rps(p, j), "p": p, "nu": nu, "am": am, "cost": float(cost or 0.0),
+            "check": (ap or {}).get("lane_check")}
     live: Dict[Tuple, float] = {}
     if _table_exists(con, "scores"):
         for qid, h, model, run, val in con.execute(
@@ -626,30 +758,44 @@ def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
         ctrl = per.get(CONTROL)
         if not ctrl:
             continue
+        v2b = per.get(V2B)
         for variant, d in per.items():
             if variant == CONTROL:
                 continue
-            g = groups.setdefault((variant, model, track),
-                                  {"diff": {}, "live": {}, "modal": [], "ent": [], "nu": [], "live_models": set()})
-            g["diff"].setdefault(qid, []).append(d["rps"] - ctrl["rps"])
-            if d["am"] is not None and d["am"] < len(d["p"]):
-                g["modal"].append(d["p"][d["am"]])
-            g["ent"].append(_entropy(d["p"]))
-            if d["nu"] is not None:
-                g["nu"].append(1.0 if d["nu"] else 0.0)
-            # The live forecast is the one the SENT prompt produced: the
-            # model that answered it (its uncorrected copy where recalibration
-            # stored one), or track2_flash on Track 2. It is usually an older
-            # model than the hindcast's, so a gap mixes a model change with
-            # any leak; the summary names the live models beside it.
-            lv, lname = _live_score(live, qid, h, run, src_model, track)
-            if lv is not None:
-                g["live"].setdefault(qid, []).append(ctrl["rps"] - lv)
-                g["live_models"].add(lname)
+            for tk in (track, "all"):
+                g = groups.setdefault((variant, model, tk),
+                                      {"diff": {}, "v2b": {}, "live": {}, "modal": [], "ent": [], "nu": [],
+                                       "live_models": set(), "cost": [], "cite_a": [0, 0]})
+                g["diff"].setdefault(qid, []).append(d["rps"] - ctrl["rps"])
+                if v2b and variant != V2B:
+                    g["v2b"].setdefault(qid, []).append(d["rps"] - v2b["rps"])
+                if d["am"] is not None and d["am"] < len(d["p"]):
+                    g["modal"].append(d["p"][d["am"]])
+                g["ent"].append(_entropy(d["p"]))
+                if d["nu"] is not None:
+                    g["nu"].append(1.0 if d["nu"] else 0.0)
+                if h == 1 or d["cost"]:
+                    if d["cost"]:
+                        g["cost"].append(d["cost"])
+                chk = d.get("check") or {}
+                if h == 1 and chk.get("groups") is not None:
+                    g["cite_a"][0] += sum(1 for x in chk["groups"] if x == "A")
+                    g["cite_a"][1] += len(chk["groups"])
+                # The live forecast is the one the SENT prompt produced: the
+                # model that answered it (its uncorrected copy where
+                # recalibration stored one), or track2_flash on Track 2. It is
+                # usually an older model than the hindcast's, so a gap mixes a
+                # model change with any leak; the summary names the live
+                # models beside it.
+                lv, lname = _live_score(live, qid, h, run, src_model, track)
+                if lv is not None:
+                    g["live"].setdefault(qid, []).append(ctrl["rps"] - lv)
+                    g["live_models"].add(lname)
     out = []
     mean = lambda xs: (sum(xs) / len(xs)) if xs else None  # noqa: E731
     for (variant, model, track), g in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
         d, lo, hi = _ci(g["diff"])
+        b, blo, bhi = _ci(g["v2b"]) if g["v2b"] else (None, None, None)
         cl, cllo, clhi = _ci(g["live"]) if g["live"] else (None, None, None)
         leak = bool(cl is not None and clhi is not None and clhi < 0)
         out.append({
@@ -657,13 +803,48 @@ def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
             "n_eligible_pairs": sum(len(v) for v in g["diff"].values()),
             "n_questions": len(g["diff"]),
             "rps_diff_vs_control": d, "lo90": lo, "hi90": hi,
+            "rps_diff_vs_v2b": b, "v2b_lo90": blo, "v2b_hi90": bhi,
+            "n_pairs_vs_v2b": sum(len(v) for v in g["v2b"].values()),
             "mass_on_anchor_modal": mean(g["modal"]), "entropy": mean(g["ent"]),
             "share_no_update": mean(g["nu"]),
+            "share_updates_citing_group_a": (g["cite_a"][0] / g["cite_a"][1]) if g["cite_a"][1] else None,
+            "mean_cost_usd": mean(g["cost"]), "n_calls": len(g["cost"]),
             "control_minus_live": cl, "control_live_lo90": cllo, "control_live_hi90": clhi,
             "n_live_pairs": sum(len(v) for v in g["live"].values()),
             "live_models": ";".join(sorted(g["live_models"])),
             "leak_flag": "possibly leaked: control beats the live forecast beyond its interval" if leak else "",
         })
+    return out
+
+
+def blind_summary(con, *, metric: str = "FATALITIES") -> Dict[str, Any]:
+    """Per model: what the text adds (``prompt_variants.blind_report``) on the
+    hindcast rows. The pair of full-prompt answers here is the control and
+    ``ace_v2b`` of the same model, which a live run cannot give; the live
+    follow-up pairs two production members instead."""
+    if not _table_exists(con, TABLE):
+        return {}
+    from forecaster.prompt_variants import BLIND_NUMBERS, BLIND_TEXT, FULL, blind_report
+    from pythia.tools.base_rate_spd import _bucket_index_for_value
+
+    rows = con.execute(
+        f"""SELECT h.model_id, h.question_id, h.horizon_m, h.variant, h.probs_json, r.value
+            FROM {TABLE} h JOIN resolutions r ON r.question_id = h.question_id AND r.horizon_m = h.horizon_m
+            WHERE h.eligible AND h.probs_json IS NOT NULL
+              AND h.variant IN (?, ?, ?, ?)""",
+        [BLIND_NUMBERS, BLIND_TEXT, FULL, CONTROL],
+    ).fetchall()
+    by_model: Dict[str, Dict[Tuple[str, int], Dict[str, Any]]] = {}
+    for model, qid, h, variant, pj, v in rows:
+        j = _bucket_index_for_value(float(v), metric)
+        if j is None:
+            continue
+        by_model.setdefault(model, {}).setdefault((qid, int(h)), {})[variant] = (json.loads(pj), j)
+    out = {}
+    for model, cells in by_model.items():
+        pairs = {k: (a[CONTROL][0], a[FULL][0], a[FULL][1]) for k, a in cells.items()
+                 if CONTROL in a and FULL in a}
+        out[model] = blind_report(cells, pairs)
     return out
 
 
@@ -676,10 +857,40 @@ def write_summary(rows: Sequence[Dict[str, Any]], path: Path) -> None:
             w.writerow({k: r.get(k) for k in SUMMARY_COLUMNS})
 
 
+def resolve_variants(raw: str) -> List[str]:
+    """``all`` or a comma-separated list of known lane ids. ``ace_v2b`` is
+    always run when a batch 3 variant is: every batch 3 variant is compared
+    with it, paired."""
+    from forecaster.prompt_lanes import BATCH3_LANES, LANE_IDS
+
+    parts = [v.strip() for v in (raw or "").split(",") if v.strip()]
+    if not parts or "all" in parts:
+        return list(LANE_IDS)
+    out = [v for v in parts if v in LANE_IDS or v == CONTROL]
+    if any(v in BATCH3_LANES for v in out) and V2B not in out:
+        out.insert(0, V2B)
+    return out
+
+
+def _write_rows_csv(path: Path, rows: Sequence[Dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cols: List[str] = []
+    for r in rows:
+        for k in r:
+            if k not in cols:
+                cols.append(k)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols)
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Hindcast prompt variants on past resolved questions.")
     ap.add_argument("--db-url", default=os.getenv("PYTHIA_DB_URL", ""))
-    ap.add_argument("--variants", default="ace_v2a,ace_v2b")
+    ap.add_argument("--variants", default="all",
+                    help="comma-separated, or 'all' (every lane in forecaster/prompt_lanes.py)")
     ap.add_argument("--models", default="claude-opus-5-5")
     ap.add_argument("--hazard", default="ACE")
     ap.add_argument("--metric", default="FATALITIES")
@@ -704,26 +915,40 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     con = connect(read_only=False)
     try:
-        variants = [v.strip() for v in args.variants.split(",") if v.strip()]
+        variants = resolve_variants(args.variants)
         models = [m.strip() for m in args.models.split(",") if m.strip()]
         jobs, report = plan(con, variants=variants, models=models, hazard=args.hazard,
-                            metric=args.metric, max_questions=args.max_questions)
+                            metric=args.metric, max_questions=args.max_questions,
+                            date_evidence=not args.dry_run)
+        dating_items = report["dating"].pop("items", [])
+        if dating_items:
+            from forecaster.prompt_variants import check_sample
+
+            chk = check_sample(dating_items, 50)
+            report["dating"]["items"] = len(dating_items)
+            report["dating"]["check"] = {k: v for k, v in chk.items() if k != "rows"}
+            _write_rows_csv(out / DATING_CHECK_FILE, chk["rows"])
         run_id = "hc_" + datetime.now().strftime("%Y%m%dT%H%M%S")
         report.update({"hindcast_run_id": run_id, "jobs": len(jobs),
                        "estimated_usd": round(sum(_cost(j.model_id, j.prompt, batch=args.mode == "batch") for j in jobs), 2)})
         print(json.dumps(report, indent=2, default=str))
         if not args.dry_run and jobs:
             k = n_buckets_for(args.metric)
+            budget = max(0.0, args.max_usd - float(report["dating"].get("cost_usd") or 0.0))
             if args.mode == "batch":
-                stats = _run_batch(jobs, con=con, run_id=run_id, k=k, max_usd=args.max_usd,
+                stats = _run_batch(jobs, con=con, run_id=run_id, k=k, max_usd=budget,
                                    wait_hours=args.wait_hours)
             else:
                 stats = asyncio.run(_run_sync(jobs, call=_default_call, con=con, run_id=run_id, k=k,
-                                              max_usd=args.max_usd))
+                                              max_usd=budget))
             report["run"] = stats
             print(json.dumps(stats, indent=2))
         rows = summarize(con, metric=args.metric)
         write_summary(rows, out / SUMMARY_FILE)
+        try:
+            report["blind_lanes"] = blind_summary(con, metric=args.metric)
+        except Exception as exc:  # noqa: BLE001
+            report["blind_lanes"] = {"error": str(exc)}
         export_rows(con, out / ROWS_FILE, None if args.dry_run else run_id)
         (out / "hindcast_report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
         n_pairs = max([r["n_eligible_pairs"] for r in rows] or [0])

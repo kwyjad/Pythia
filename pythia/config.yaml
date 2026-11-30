@@ -199,6 +199,10 @@ llm:
         # Returns at most 500 words of verbatim figures from a long document
         # the agent fetched; Haiku-class for the same reason as above.
         sibyl_extraction: anthropic:claude-haiku-4-5-20251001
+        # --- Prompt lane ace_dated (forecaster/prompt_variants.py, Dec 2026) ---
+        # Dates each evidence item and quotes the words it relied on, one
+        # call per ACE/FATALITIES question; a transcription task, Haiku-class.
+        evidence_dating:  anthropic:claude-haiku-4-5-20251001
         # --- Interpreter (plain-language report, interpreter/run.py) ---
         # One Opus-class call per cycle; PYTHIA_INTERPRETER_MODEL_ID
         # overrides. The call site requests explicit thinking depth via

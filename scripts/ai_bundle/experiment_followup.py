@@ -39,6 +39,8 @@ from scripts.ai_bundle.common import write_csv
 REGISTER_PATH = Path(__file__).resolve().parents[2] / "docs" / "experiments_register.yml"
 FOLLOWUP_FILE = "experiment_followup.csv"
 LANES_FILE = "prompt_lanes.csv"
+BLIND_FILE = "blind_lanes.csv"
+BLIND_COLUMNS = ["base_model", "comparison", "mean", "lo90", "hi90", "n_pairs", "n_questions", "corr", "n"]
 NEXT_ACTIONS = ("wait", "decide_now", "overdue", "unregistered", "no_data", "none")
 #: Columns on the forecast tables that mark an experiment arm.
 ARM_COLUMNS = ("advice_arm", "rc_shift_arm", "adversarial_arm", "prompt_variant")
@@ -47,7 +49,7 @@ FOLLOWUP_COLUMNS = [
     "id", "status", "next_action", "rule_says", "metric", "comparison", "arm_a", "arm_b",
     "n_a", "n_b", "diff", "lo90", "hi90", "paired", "first_run", "rounds_since_first_run",
     "rounds_in_decide", "min_n_per_arm", "projected_round", "review_by", "stamped_rows",
-    "judged_in", "note",
+    "judged_in", "live_status", "note",
 ]
 
 
@@ -340,10 +342,14 @@ def _provider_of(name: str) -> str:
 
 
 def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
+    """Lane minus the same model's production forecast, or, with
+    ``vs_variant``, minus the same model's ``vs_variant`` lane (batch 3
+    variants are read against ace_v2b, ace_short_low against ace_short)."""
     scope, sparams = _scope_sql(m)
     sc = _score_col(m.get("score_type") or "crps")
     variant = str(m["variant"])
     marker = "__lane_" + variant
+    base_marker = ("__lane_" + str(m["vs_variant"])) if m.get("vs_variant") else ""
     rows = con.execute(
         f"""
         SELECT sa.question_id, sa.model_name, sa.value, sb.value
@@ -351,13 +357,13 @@ def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
         JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
              AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')
-             AND sb.model_name = replace(sa.model_name, ?, '')
+             AND sb.model_name = replace(sa.model_name, ?, ?)
         JOIN questions q ON q.question_id = sa.question_id
         JOIN resolutions r ON r.question_id = sa.question_id AND r.horizon_m = sa.horizon_m
         WHERE sa.score_type = ? AND sa.model_name LIKE ? ESCAPE '\\'
           AND NOT COALESCE(q.is_test, FALSE){scope}{_scored_clause(con)}
         """,
-        [marker, sc, _lane_like(variant), *sparams],
+        [marker, base_marker, sc, _lane_like(variant), *sparams],
     ).fetchall()
     prov = str(m.get("provider") or "")
     rows = [r for r in rows if not prov or _provider_of(str(r[1]).replace(marker, "")) == prov]
@@ -373,7 +379,8 @@ def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
                 f"SELECT COUNT(*) FROM forecasts_raw WHERE model_name IN ({','.join('?' for _ in names)})",
                 names,
             ).fetchone()[0]
-    return {"by_arm": {"lane": by_q, "production": by_q}, "paired_diffs": by_q,
+    other = str(m["vs_variant"]) if m.get("vs_variant") else "production"
+    return {"by_arm": {"lane": by_q, other: by_q}, "paired_diffs": by_q,
             "stamped": int(stamped or 0), "paired": True}
 
 
@@ -533,7 +540,7 @@ def _arm_labels(entry: Mapping[str, Any], res: Mapping[str, Any]) -> Tuple[str, 
     if m.get("kind") == "paired_suffix":
         return "corrected", "uncorrected"
     if m.get("kind") == "lane":
-        return "lane", "production"
+        return "lane", str(m.get("vs_variant") or "production")
     keys = sorted((res.get("counts") or {}).keys())
     return (keys[0] if keys else "a"), (keys[1] if len(keys) > 1 else "")
 
@@ -567,6 +574,8 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date) -> Dict[str, A
         "min_n_per_arm": min_n, "review_by": review_by,
         "judged_in": m.get("judged_in"),
     })
+    if m.get("kind") == "lane":
+        row["live_status"] = lane_live_status(con, str(m.get("variant")), str(m.get("provider") or ""))
     if status in ("decided", "abandoned"):
         row["next_action"] = "none"
         row["note"] = (entry.get("decision") or {}).get("outcome")
@@ -734,8 +743,53 @@ def followup_rows(con, register: Mapping[str, Any], *, today: Optional[date] = N
 # ---------------------------------------------------------------------------
 
 LANE_COLUMNS = ["variant", "base_model", "track", "n_questions", "n_pairs", "rps_diff", "lo90",
-                "hi90", "lane_mass_on_anchor_modal", "base_mass_on_anchor_modal",
-                "lane_entropy", "base_entropy", "lane_share_no_update", "base_share_no_update"]
+                "hi90", "n_pairs_vs_v2b", "rps_diff_vs_v2b", "v2b_lo90", "v2b_hi90",
+                "lane_mass_on_anchor_modal", "base_mass_on_anchor_modal",
+                "lane_entropy", "base_entropy", "lane_share_no_update", "base_share_no_update",
+                "share_updates_citing_group_a", "n_calls", "mean_cost_usd", "mean_latency_ms",
+                "live_status"]
+
+#: Every lane the code knows, so a variant with no rows still gets a line
+#: saying why (kept in step with forecaster.prompt_lanes.LANE_IDS by a test).
+KNOWN_LANES = ("ace_v2a", "ace_v2b", "ace_movecall", "ace_dated", "ace_hitrates", "ace_blind_numbers",
+               "ace_blind_text", "ace_short", "ace_short_low")
+
+
+def _latest_selection(con) -> Optional[Dict[str, Any]]:
+    if not _has_table(con, "prompt_lane_selection"):
+        return None
+    try:
+        row = con.execute(
+            "SELECT run_id, mode, lanes_json, opus_lanes_json, decisions_json FROM prompt_lane_selection "
+            "WHERE NOT COALESCE(is_test, FALSE) ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    except Exception:  # noqa: BLE001
+        return None
+    if not row:
+        return None
+    return {"run_id": row[0], "mode": row[1], "lanes": json.loads(row[2] or "[]"),
+            "opus_lanes": json.loads(row[3] or "[]"), "decisions": json.loads(row[4] or "{}")}
+
+
+def lane_live_status(con, variant: str, provider: str = "") -> str:
+    """Whether ``variant`` ran live in the newest production forecaster run
+    that chose lanes, and on which model; else why not."""
+    sel = _latest_selection(con)
+    if variant in ("ace_v2a", "ace_v2b"):
+        return "live (fixed lane)" if (not provider or provider == "google" or variant == "ace_v2b") else ""
+    if not sel:
+        return "not live: no forecaster run has chosen lanes yet (PYTHIA_PROMPT_LANES=auto)"
+    d = (sel.get("decisions") or {}).get(variant) or {}
+    on = d.get("live_on") or []
+    where = {"google": "flash", "anthropic": "Opus"}
+    if provider and provider in on:
+        return f"live on {where.get(provider, provider)} ({sel.get('mode')}, run {sel.get('run_id')})"
+    if not provider and on:
+        return "live on " + ", ".join(where.get(p, p) for p in on) + f" ({sel.get('mode')})"
+    why = d.get("reason") or "not chosen"
+    if provider and on and provider not in on:
+        why = f"runs on {', '.join(where.get(p, p) for p in on)} only; {why}"
+    return f"not live: {why} (run {sel.get('run_id')})"
 
 
 def _entropy(p: Sequence[float]) -> float:
@@ -766,7 +820,27 @@ def lane_rows(con) -> List[Dict[str, Any]]:
         groups.setdefault(k, {}).setdefault(str(qid), []).append(float(a) - float(b))
         keys_seen.setdefault(k, set()).add((str(run), str(qid)))
     if not groups:
-        return []
+        return _placeholder_lane_rows(con, set())
+    # Paired against the same model's ace_v2b lane.
+    vs_rows = con.execute(
+        r"""
+        SELECT sa.question_id, sa.model_name, q.track, sa.value, sb.value
+        FROM scores sa
+        JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
+             AND sb.score_type = sa.score_type
+             AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')
+             AND sb.model_name = split_part(sa.model_name, '__lane_', 1) || '__lane_ace_v2b'
+        JOIN questions q ON q.question_id = sa.question_id
+        WHERE sa.score_type = 'crps' AND sa.model_name LIKE '%\_\_lane\_%' ESCAPE '\'
+          AND sa.model_name NOT LIKE '%\_\_lane\_ace\_v2b' ESCAPE '\'
+          AND NOT COALESCE(q.is_test, FALSE)
+        """
+    ).fetchall()
+    vs_groups: Dict[Tuple[str, str, Any], Dict[str, List[float]]] = {}
+    for qid, name, track, a, b in vs_rows:
+        base, variant = str(name).split("__lane_", 1)
+        vs_groups.setdefault((variant, base, track), {}).setdefault(str(qid), []).append(float(a) - float(b))
+    calls = _lane_call_stats(con)
     # Shape: month-1 vectors and traces of every lane row and its base row.
     vecs = con.execute(
         r"""
@@ -804,17 +878,84 @@ def lane_rows(con) -> List[Dict[str, Any]]:
                 if nu is not None:
                     stats[side]["noupd"].append(1.0 if nu else 0.0)
         mean = lambda xs: (sum(xs) / len(xs)) if xs else None  # noqa: E731
+        vq = vs_groups.get((variant, base, track)) or {}
+        vd, vlo, vhi = _ci_paired(vq) if vq else (None, None, None)
+        cst = calls.get((variant, base)) or {}
+        cite = [0, 0]
+        for run, qid in keys_seen[(variant, base, track)]:
+            lane = shape.get((run, qid, f"{base}__lane_{variant}"))
+            chk = _lane_check(lane.get("trace")) if lane else None
+            if chk and chk.get("groups") is not None:
+                cite[0] += sum(1 for g in chk["groups"] if g == "A")
+                cite[1] += len(chk["groups"])
         out.append({
             "variant": variant, "base_model": base, "track": track,
             "n_questions": len(by_q), "n_pairs": sum(len(v) for v in by_q.values()),
             "rps_diff": d, "lo90": lo, "hi90": hi,
+            "n_pairs_vs_v2b": sum(len(v) for v in vq.values()) if vq else None,
+            "rps_diff_vs_v2b": vd, "v2b_lo90": vlo, "v2b_hi90": vhi,
+            "share_updates_citing_group_a": (cite[0] / cite[1]) if cite[1] else None,
+            "n_calls": cst.get("n"), "mean_cost_usd": cst.get("cost"), "mean_latency_ms": cst.get("ms"),
+            "live_status": lane_live_status(con, variant, _provider_of(base)),
             "lane_mass_on_anchor_modal": mean(stats["lane"]["modal"]),
             "base_mass_on_anchor_modal": mean(stats["base"]["modal"]),
             "lane_entropy": mean(stats["lane"]["ent"]), "base_entropy": mean(stats["base"]["ent"]),
             "lane_share_no_update": mean(stats["lane"]["noupd"]),
             "base_share_no_update": mean(stats["base"]["noupd"]),
         })
+    return out + _placeholder_lane_rows(con, {r["variant"] for r in out})
+
+
+def _placeholder_lane_rows(con, have: set) -> List[Dict[str, Any]]:
+    """One line for every known lane with no scored pair yet, saying whether
+    it runs live and, if not, why."""
+    out = []
+    calls = _lane_call_stats(con)
+    for v in KNOWN_LANES:
+        if v in have:
+            continue
+        base_calls = {b: c for (vv, b), c in calls.items() if vv == v}
+        row = {k: None for k in LANE_COLUMNS}
+        row.update({"variant": v, "n_questions": 0, "n_pairs": 0,
+                    "n_calls": sum(c.get("n") or 0 for c in base_calls.values()) or None,
+                    "live_status": lane_live_status(con, v)})
+        out.append(row)
     return out
+
+
+def _lane_call_stats(con) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """``{(variant, base model): {n, cost, ms}}``: mean cost and latency per
+    lane call, from ``llm_calls`` (``call_type = 'spd_lane_<variant>'``)."""
+    if not _has_table(con, "llm_calls"):
+        return {}
+    cols = _cols(con, "llm_calls")
+    if "call_type" not in cols or "model_name" not in cols:
+        return {}
+    ms = "AVG(NULLIF(elapsed_ms, 0))" if "elapsed_ms" in cols else "NULL"
+    try:
+        rows = con.execute(
+            f"""SELECT call_type, model_name, COUNT(*), AVG(cost_usd), {ms}
+                FROM llm_calls WHERE call_type LIKE 'spd\\_lane\\_%' ESCAPE '\\'
+                  AND NOT COALESCE(is_test, FALSE) AND (error_text IS NULL OR error_text = '')
+                GROUP BY 1, 2"""
+        ).fetchall()
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {}
+    for ct, name, n, c, lat in rows:
+        variant = str(ct)[len("spd_lane_"):]
+        base = str(name).split("__lane_", 1)[0]
+        out[(variant, base)] = {"n": int(n or 0), "cost": float(c) if c is not None else None,
+                                "ms": float(lat) if lat is not None else None}
+    return out
+
+
+def _lane_check(trace_json: Any) -> Optional[Dict[str, Any]]:
+    try:
+        t = json.loads(trace_json) if isinstance(trace_json, str) else trace_json
+    except Exception:  # noqa: BLE001
+        return None
+    return (t or {}).get("lane_check") if isinstance(t, dict) else None
 
 
 def _anchor_modal(trace_json: Any) -> Optional[int]:
@@ -866,7 +1007,73 @@ def emit(con, out_dir: Path, *, today: Optional[date] = None,
         result["lanes"] = lanes
     except Exception as exc:  # noqa: BLE001
         write_csv(out_dir / LANES_FILE, ["stub_reason"], [{"stub_reason": f"{type(exc).__name__}: {exc}"}])
+    try:
+        blind = blind_rows(con)
+        write_csv(out_dir / BLIND_FILE, BLIND_COLUMNS, blind)
+        result["blind"] = blind
+    except Exception as exc:  # noqa: BLE001
+        write_csv(out_dir / BLIND_FILE, ["stub_reason"], [{"stub_reason": f"{type(exc).__name__}: {exc}"}])
     return result
+
+
+def blind_rows(con) -> List[Dict[str, Any]]:
+    """What the text adds, live: per lane-carrying model, numbers-only,
+    text-only and their 50/50 pool against the same model's ace_v2b lane,
+    paired; the correlation of signed errors between the two blind lanes and
+    between that model and another production member on the same questions."""
+    if not _has_table(con, "forecasts_raw") or not _has_table(con, "resolutions"):
+        return []
+    from forecaster.prompt_variants import BLIND_NUMBERS, BLIND_TEXT, FULL, blind_report
+    from pythia.tools.base_rate_spd import _bucket_index_for_value
+
+    rows = con.execute(
+        r"""
+        SELECT fr.run_id, fr.question_id, fr.month_index, fr.model_name, fr.bucket_index, fr.probability, r.value
+        FROM forecasts_raw fr
+        JOIN questions q ON q.question_id = fr.question_id
+        JOIN resolutions r ON r.question_id = fr.question_id AND r.horizon_m = fr.month_index
+        WHERE upper(q.hazard_code) = 'ACE' AND upper(q.metric) = 'FATALITIES'
+          AND NOT COALESCE(q.is_test, FALSE) AND fr.probability IS NOT NULL
+        """
+    ).fetchall()
+    vec: Dict[Tuple[str, str, int, str], Dict[int, float]] = {}
+    outcome: Dict[Tuple[str, int], int] = {}
+    for run, qid, h, name, b, p, v in rows:
+        vec.setdefault((str(run), str(qid), int(h), str(name)), {})[int(b)] = float(p)
+        j = _bucket_index_for_value(float(v), "FATALITIES")
+        if j is not None:
+            outcome[(str(qid), int(h))] = j
+
+    def _v(d: Dict[int, float]) -> List[float]:
+        return [d.get(i, 0.0) for i in range(1, max(d) + 1)] if d else []
+
+    bases = {n.split("__lane_", 1)[0] for (_r, _q, _h, n) in vec if n.endswith("__lane_" + FULL)}
+    members = {n for (_r, _q, _h, n) in vec if "__" not in n and not n.startswith(("ensemble", "track2"))}
+    out: List[Dict[str, Any]] = []
+    for base in sorted(bases):
+        cells: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        pairs: Dict[Tuple[str, int], Any] = {}
+        other = next((m for m in sorted(members) if m != base), None)
+        for (run, qid, h, name), d in vec.items():
+            if (qid, h) not in outcome or not name.startswith(base + "__lane_"):
+                continue
+            arm = name.split("__lane_", 1)[1]
+            if arm in (FULL, BLIND_NUMBERS, BLIND_TEXT):
+                cells.setdefault((qid, h), {})[arm] = (_v(d), outcome[(qid, h)])
+            if arm == FULL and other and (run, qid, h, base) in vec and (run, qid, h, other) in vec:
+                pairs[(qid, h)] = (_v(vec[(run, qid, h, base)]), _v(vec[(run, qid, h, other)]), outcome[(qid, h)])
+        if not cells:
+            continue
+        rep = blind_report(cells, pairs)
+        for k in ("numbers_minus_full", "text_minus_full", "pool_minus_full"):
+            out.append({"base_model": base, "comparison": k, **rep[k]})
+        ec = rep["error_corr_blind_lanes"]
+        out.append({"base_model": base, "comparison": "error_corr_blind_lanes", "corr": ec["corr"], "n": ec["n"]})
+        if "error_corr_full_prompt_pair" in rep:
+            ep = rep["error_corr_full_prompt_pair"]
+            out.append({"base_model": base, "comparison": f"error_corr_members:{base}|{other}",
+                        "corr": ep["corr"], "n": ep["n"]})
+    return out
 
 
 def _fmt(x: Any, nd: int = 4) -> str:

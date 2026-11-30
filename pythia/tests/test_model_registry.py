@@ -50,6 +50,7 @@ CONSUMED_ROLES = [
     "crisiswatch",
     "hazard_extraction",
     "sibyl_extraction",
+    "evidence_dating",
     "interpreter",
 ]
 

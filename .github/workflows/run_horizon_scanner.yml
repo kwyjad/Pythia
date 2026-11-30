@@ -134,8 +134,11 @@ jobs:
       # model answers each ACE/FATALITIES SPD question again under a variant
       # prompt; written as <model>__lane_<variant>, never pooled. Empty = none.
       # Keep in lockstep across both workflows.
-      PYTHIA_PROMPT_LANES: "ace_v2a,ace_v2b"
-      PYTHIA_PROMPT_LANES_MAX_USD: "5"
+      # "auto" (Dec 2026, conflict batch 3): ace_v2a and ace_v2b, plus the
+      # batch 3 variants forecaster/lane_selection.py admits each run.
+      PYTHIA_PROMPT_LANES: "auto"
+      PYTHIA_PROMPT_LANES_MAX_USD: "8"
+      PYTHIA_HINDCAST_SUMMARY_PATH: "diagnostics/hindcast_latest/hindcast_summary.csv"
       # Relative recalibration (Dec 2026, conflict batch 2 Part D,
       # pythia/tools/relative_recalibration.py): ACE/FATALITIES members corrected
       # around the modal bucket of the anchor they were shown, written as
@@ -878,6 +881,13 @@ jobs:
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f diagnostics/forecaster_ensemble.txt ]; then
             cat diagnostics/forecaster_ensemble.txt >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Fetch the newest hindcast summary (prompt-lane selection)
+        # See pythia_pipeline_stage.yml: PYTHIA_PROMPT_LANES=auto reads it.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m scripts.ci.fetch_hindcast_summary --repo "${GITHUB_REPOSITORY}" --out-dir diagnostics/hindcast_latest
 
       - name: Run Forecaster (Pythia mode on HS questions)
         if: ${{ success() && env.HS_QUESTION_COUNT != '0' }}

@@ -303,7 +303,7 @@ experiments:
     scope: {hazard: ACE, metric: FATALITIES, track: both}
     unit: paired question
     arms: {model_name: ["<flash>__lane_ace_v2a", "<flash>"], column: forecasts_raw.prompt_variant}
-    flag: {name: PYTHIA_PROMPT_LANES, production: "ace_v2a,ace_v2b"}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
     first_run: {date: "2026-12-13", run_id: null}
     metric: rps
     comparison: lane minus the same model's production forecast
@@ -325,7 +325,7 @@ experiments:
     scope: {hazard: ACE, metric: FATALITIES, track: both}
     unit: paired question
     arms: {model_name: ["<flash>__lane_ace_v2b", "<flash>"], column: forecasts_raw.prompt_variant}
-    flag: {name: PYTHIA_PROMPT_LANES, production: "ace_v2a,ace_v2b"}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
     first_run: {date: "2026-12-13", run_id: null}
     metric: rps
     comparison: lane minus the same model's production forecast
@@ -347,7 +347,7 @@ experiments:
     scope: {hazard: ACE, metric: FATALITIES, track: 1}
     unit: paired question
     arms: {model_name: ["<claude>__lane_ace_v2b", "<claude>"], column: forecasts_raw.prompt_variant}
-    flag: {name: PYTHIA_PROMPT_LANES, production: "ace_v2a,ace_v2b"}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
     first_run: {date: "2026-12-13", run_id: null}
     metric: rps
     comparison: lane minus the same model's production forecast
@@ -360,6 +360,228 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  # --- Conflict forecasting batch 3 (Dec 2026): prompt variants, each built on ace_v2b ---
+
+  - id: ace_movecall_flash
+    title: Lane ace_movecall (a move call; the machine builds the buckets), flash model
+    status: running
+    hypothesis: Members read evidence well and write 42 calibrated probabilities badly; asking for one judgement relative to the anchor loses little and removes the noise.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_movecall", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Also reports the share of move calls whose point estimate falls outside the member's own most likely class. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_movecall, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_movecall_opus
+    title: Lane ace_movecall on the ensemble's Claude member, Track 1
+    status: running
+    hypothesis: The move call also helps a strong member, not only the flash model.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_movecall", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Runs on Opus when the hindcast cannot rank, or when its Opus evidence passes. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_movecall, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: ace_dated_flash
+    title: Lane ace_dated (evidence grouped by whether ACLED has counted it), flash model
+    status: running
+    hypothesis: Most evidence about a long-running war describes a level the last complete ACLED month already contains; separating it stops members treating it as news.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_dated", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Reports the share of updates that cite group A anyway, and the dating pass's error rate on a seeded sample of 50 items. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_dated, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_hitrates_flash
+    title: Lane ace_hitrates (what a CrisisWatch tag and an outside forecast have been worth), flash model
+    status: running
+    hypothesis: Members cannot weigh a CrisisWatch tag, an outside forecast or a counter-argument because nothing tells them what it has meant before.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_hitrates", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "The adversarial block stays as the question's own adversarial_arm has it, so this lane does not confound that experiment. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_hitrates, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_blind_numbers_flash
+    title: Lane ace_blind_numbers (counts, distribution and trend only), flash model
+    status: running
+    hypothesis: If a member given only numbers scores as well as one given everything, the evidence packs add nothing for most countries.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_blind_numbers", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Read with ace_blind_text: blind_lanes.csv carries numbers-only, text-only and their 50/50 pool against ace_v2b, and the error correlations. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_blind_numbers, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_blind_text_flash
+    title: Lane ace_blind_text (the evidence and the anchor's modal bucket, no counts), flash model
+    status: running
+    hypothesis: The text evidence alone, without the counts, shows how much the numbers carry.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_blind_text", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Read with ace_blind_numbers (blind_lanes.csv). Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_blind_text, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_short_flash
+    title: Lane ace_short (a three-step method), flash model
+    status: running
+    hypothesis: A seven-step method at high effort gives a member seven places to drift; three steps drift less.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_short", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Cost and latency per call are reported beside the scores (prompt_lanes.csv). Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_short, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_short_opus
+    title: Lane ace_short on the ensemble's Claude member, Track 1
+    status: running
+    hypothesis: The three-step method also helps a strong member.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_short", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Cost and latency per call are reported beside the scores. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_short, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: ace_short_low_flash
+    title: Lane ace_short_low (the three-step method one thinking level lower), flash model
+    status: running
+    hypothesis: One thinking level less costs nothing in skill under the three-step method.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_short_low", "<flash>__lane_ace_short"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_short lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "A sub-arm of ace_short: compared with ace_short on the same model, so only the thinking level differs. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_short_low, vs_variant: ace_short, provider: google, score_type: crps}
+
+  - id: ace_short_low_opus
+    title: Lane ace_short_low on the ensemble's Claude member, Track 1 (effort medium)
+    status: running
+    hypothesis: One effort level less costs nothing in skill under the three-step method.
+    origin: Conflict forecasting batch 3 (prompt variants), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_short_low", "<claude>__lane_ace_short"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_short lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "A sub-arm of ace_short, compared with it on the same model. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_short_low, vs_variant: ace_short, provider: anthropic, score_type: crps}
 
   # --- Conflict forecasting batch 2 (Dec 2026): statistics on stored data ---
 
