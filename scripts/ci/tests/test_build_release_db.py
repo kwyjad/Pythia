@@ -295,6 +295,8 @@ class TestLicensedAndInternalTables:
             "llm_batches", "llm_batch_requests", "ui_runs",
             # Third-party page text Sibyl's trials read (Oct 2026).
             "sibyl_evidence",
+            # Hindcast forecasts (Dec 2026): never a forecast of record.
+            "hindcast_forecasts",
         }
 
     def test_nothing_served_reads_the_sibyl_evidence_table(self):

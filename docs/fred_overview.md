@@ -45,6 +45,10 @@ Details in Sections 4 and 7.
 | Sibyl data pack | A trial given Fred's structured data against one without, on the same question | Within every Sibyl question | Ten scored questions |
 | Sibyl second model | Sibyl's pool with an extra GPT-6.1 Sol trial, never published | Every researched question | Twenty resolved questions; ends April 2027 |
 | Sibyl prior weight | How much of Sibyl's forecast comes from its mechanical prior | Fitted on all resolved Sibyl questions | Twenty resolved questions |
+| Anchored conflict forecast | A pooled forecast that starts from the reference distribution, against the current ensemble, for conflict deaths on each track | Every conflict-death question, from the December 2026 run; never published | Sixty paired questions, or forty if the result is already clear |
+| Rewritten conflict prompt | The same model answering the same conflict-death question under a rewritten prompt, against its normal answer | Every conflict-death question (Gemini 3.8 Flash; Claude Opus 5.5 on Track 1), from December 2026; never published | Sixty paired questions, or forty if the result is already clear |
+
+Every experiment is written into one register: what it tests, how it will be judged and by when. Each scoring round reports where each one stands, and one overdue for a decision is flagged.
 
 ### What Fred cannot see yet
 
@@ -276,6 +280,10 @@ Each model returns a forecast and a **reasoning trace**: the starting distributi
 
 Each member's forecast is first corrected for its family's known lean (Section 8). The corrected forecasts are then combined in two ways: a weighted average and a Bayesian pooling that treats each answer as evidence. Both use the calibration weights. The average is the main ensemble forecast. Each member's own forecast is stored and scored too. Track 1 questions also get scenario narratives (below).
 
+### Two comparisons that run beside the ensemble
+
+For conflict deaths, two extra forecasts are made and scored every run, and neither is published or used anywhere else. The first, the **anchored forecast**, mixes the members' average with the reference distribution Sibyl also starts from: the shares of the country's last twelve months, blended with how counts in the same range moved over the same gap. How much weight the members get, by horizon, is fitted each month on resolved questions and pulled toward one quarter until there are enough of them; Track 2 gets its own version. The second is a set of **prompt lanes**: the same model answers the same question again under a rewritten prompt. One lane changes only the starting distribution to the reference one; the other also rewrites the conflict guidance (no update is a complete answer, tails only for named and dated developments), drops the widening instructions tied to the regime-change flag, and shows the last twelve counts and how unusual the latest change is in place of a trend percentage. Gemini 3.8 Flash runs both lanes; Claude Opus 5.5 runs the second on Track 1. Each lane is compared with the same model's normal answer on the same question.
+
 ### Track 2: the single model
 
 Track 2 questions go to Gemini 3.8 Flash alone, with the same prompt minus the requirement for a full reasoning trace. They get no scenarios. The forecast is stored under a single fixed name, whichever model is behind it, so its record continues across model changes. Track 2 reflects a practical judgement: when the base rate is expected to hold, one capable model is enough.
@@ -447,6 +455,12 @@ A check on the 12th of each month reads what happened in the six months after ea
 
 After each scoring round Fred builds a package for analysis. For every scored question it pairs what went into the forecast (the exact prompt, each model's answer and reasoning, the scan's rationale and evidence) with what happened and every score. It explains each score: the base rate shown, the model's declared start and its final forecast are scored side by side, so a reader can see whether error came from the start or from the adjustments. It scores each claimed adjustment, tests whether regime-change flags were followed by the moves they predicted, lists large outcomes nobody asked about, compares every running experiment, and records which feeds each forecast saw and how old they were. It includes flat tables of scores and outcomes, the calibration weights and how they moved, the advice, and case studies of the best and worst scored questions with Sibyl's research inlined. A guide written for the reader explains the layout, the score scales and the known blind spots, and a small briefing folder holds summaries sized for pasting into a conversation. Any section that cannot be computed leaves a note saying why rather than vanishing. Written reviews built from it appear on the Performance Analysis page.
 
+### Experiments and the hindcast
+
+The experiments register lists every running test with its hypothesis, the halves compared, the measure and the rule that will end it. After each scoring round the analysis package reports, for each one, how many resolved questions each half holds, the difference with its range, when the threshold should be reached at the current rate, and whether it is time to decide. A test running with no data, a half nobody registered, or a decision two rounds late is flagged.
+
+A prompt change can also be tried on the past. The **hindcast** takes questions whose outcomes are known, sends the prompt they were actually sent to a model today, once unchanged and once rewritten, and compares the two. Only a model whose maker documents when its training data ends can be used, and only for months starting at least a month after that date; no search is allowed. If the unchanged prompt scores better today than it did when it was live, the result is marked as possibly leaked. A hindcast can decide which rewritten prompts to try live; it cannot change the production prompt on its own.
+
 ## 9. The monthly report (the Interpreter)
 
 At the end of each forecast cycle Fred writes a short report in plain language for readers with no forecasting background. It opens with the scan: how many countries were screened and how many went to each track. It carries at most five entries.
@@ -594,6 +608,7 @@ This section summarises the changes from July to December 2026, the period in wh
 - **Floods and cyclones give no answer for a month in progress**, as drought already did.
 - **Performance page.** All three scores beside the toughest benchmark, a monthly trend, and a skill bar for each model; new models show as "awaiting first scores".
 - **Displacement admission recorded.** Each run records which source made a country eligible for displacement questions, and a newly counted source is held out of learning until six of its months have resolved.
+- **Conflict forecasting, first steps.** Every layer above the reference distribution had made conflict-death forecasts worse. From December an anchored forecast and two rewritten prompts are scored beside the ensemble, an experiments register tracks every test, and a hindcast tries prompts on past questions. Nothing published changes.
 
 ### October 2026
 
