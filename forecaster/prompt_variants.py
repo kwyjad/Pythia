@@ -41,7 +41,7 @@ import os
 import random
 import re
 from datetime import date, datetime
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 LOG = logging.getLogger(__name__)
 
@@ -1140,6 +1140,23 @@ def load_stored_dating(con, *, context: str, question_id: str,
     return json.loads(row[0]) if row and row[0] else None
 
 
+def usage_cost(model_id: str, usage: Optional[Mapping[str, Any]]) -> float:
+    """What a call cost: the usage's own ``cost_usd`` where it carries one,
+    else priced from its tokens. A batch replay and a ``call_chat_ms`` result
+    carry tokens and no price, so reading ``cost_usd`` alone records them as
+    free (the 30 Nov 2026 hindcast stored $0 on 6,654 rows)."""
+    u = dict(usage or {})
+    c = u.get("cost_usd")
+    try:
+        if c:
+            return float(c)
+        from forecaster.providers import estimate_cost_usd
+
+        return float(estimate_cost_usd(model_id, u) or 0.0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 def dating_model_spec():
     from forecaster.providers import ModelSpec
     from pythia.llm_profiles import get_role_model, split_model_ref
@@ -1167,7 +1184,7 @@ async def date_items(items: Sequence[Dict[str, Any]], reference_date: str, *,
         text, usage, error = await call(ms, prompt)
     except Exception as exc:  # noqa: BLE001
         text, usage, error = "", {}, str(exc)
-    cost = float((usage or {}).get("cost_usd") or 0.0)
+    cost = usage_cost(ms.model_id, usage)
     if error or not text:
         return parse_dating("", items), {"status": "error", "error": str(error)[:300], "cost_usd": cost,
                                          "model_id": ms.model_id, "usage": usage or {}, "prompt": prompt,

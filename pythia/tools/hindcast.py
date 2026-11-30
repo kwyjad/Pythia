@@ -678,7 +678,9 @@ def _run_batch(jobs: Sequence[Job], *, con, run_id: str, k: int, max_usd: float,
         if not probs:
             stats["failed"] += 1
             continue
-        _write_result(con, run_id, job, probs, trace, float((hit.get("usage") or {}).get("cost_usd") or 0.0))
+        from forecaster.prompt_variants import usage_cost
+
+        _write_result(con, run_id, job, probs, trace, usage_cost(job.model_id, hit.get("usage")))
         stats["ok"] += 1
     return stats
 

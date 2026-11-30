@@ -5146,7 +5146,9 @@ async def _run_prompt_lanes(
             for call in raw_calls:
                 if not isinstance(call, dict) or not isinstance(call.get("model_spec"), ModelSpec):
                     continue
-                cost = float(((call.get("usage") or {}).get("cost_usd")) or 0.0)
+                from forecaster.prompt_variants import usage_cost
+
+                cost = usage_cost(call["model_spec"].model_id, call.get("usage"))
                 _LANE_STATE["spent_usd"] += cost
                 _lane_variant_stat(variant, "cost_usd", cost)
                 _lane_variant_stat(variant, "elapsed_ms", int(((call.get("usage") or {}).get("elapsed_ms")) or 0))
