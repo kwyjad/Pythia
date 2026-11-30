@@ -639,12 +639,19 @@ def _question_bundle_impl(
             # Select only needed columns; exclude spd_json (large, unused by frontend).
             raw_cols = _table_columns(con, "forecasts_raw")
             raw_select = sorted(raw_cols - {"spd_json"})
+            # Prompt lanes (``<model>__lane_<variant>``, Dec 2026) are paired
+            # shadows judged in the scored bundle; the question page shows
+            # the members that answered the production prompt.
+            lane_filter = (
+                " AND model_name NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\'"
+                if "model_name" in raw_cols else ""
+            )
             raw_spd = _rows_from_cursor(_execute(
                 con,
                 f"""
                 SELECT {', '.join(raw_select)}
                 FROM forecasts_raw
-                WHERE run_id = :run_id AND question_id = :question_id
+                WHERE run_id = :run_id AND question_id = :question_id{lane_filter}
                 {raw_order_clause}
                 """,
                 {"run_id": resolved_forecaster_run_id, "question_id": question_id},

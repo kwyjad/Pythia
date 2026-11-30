@@ -67,6 +67,10 @@ _AGGREGATE_MODEL_NAMES_FALLBACK = (
     "track2_flash",
     "ensemble",
     "sibyl",
+    "ensemble_anchored_v1",
+    "track2_anchored_v1",
+    "ensemble_anchored_v1_backfill",
+    "track2_anchored_v1_backfill",
 )
 
 
@@ -1563,7 +1567,11 @@ def diagnostics_run_summary(
             # aggregate set so the exclusion list stays single-sourced.
             aggregate_names = _aggregate_model_names()
             name_placeholders = ", ".join(["?"] * len(aggregate_names))
-            exclude_sql = f"AND fr.{model_col} NOT IN ({name_placeholders}) "
+            exclude_sql = (
+                f"AND fr.{model_col} NOT IN ({name_placeholders}) "
+                # Prompt lanes (Dec 2026) are paired shadows, never members.
+                f"AND fr.{model_col} NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\' "
+            )
             if q_filter and _table_exists(con, "questions") and "track" in _table_columns(con, "questions"):
                 tracks["track1"]["models"] = _q1(
                     f"SELECT COUNT(DISTINCT fr.{model_col}) FROM forecasts_raw fr "

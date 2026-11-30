@@ -6,6 +6,10 @@ const AGGREGATE_LABELS: Record<string, string> = {
   ensemble_mean_v2: "Ensemble (mean)",
   ensemble: "Ensemble",
   track2_flash: "Track 2 (flash)",
+  ensemble_anchored_v1: "Ensemble (anchored to reference pool)",
+  track2_anchored_v1: "Track 2 (anchored to reference pool)",
+  ensemble_anchored_v1_backfill: "Ensemble (anchored, backfill)",
+  track2_anchored_v1_backfill: "Track 2 (anchored, backfill)",
 };
 
 // Not models: sentinels written by the HS grounding log sites when no backend produced
@@ -34,6 +38,12 @@ export function formatModelName(raw: string): string {
     if (trimmed.toLowerCase().endsWith(suffix) && trimmed.length > suffix.length) {
       return `${formatModelName(trimmed.slice(0, -suffix.length))} (${label})`;
     }
+  }
+  // Prompt lanes (Dec 2026): "<model>__lane_<variant>", a paired shadow.
+  const laneAt = trimmed.toLowerCase().indexOf("__lane_");
+  if (laneAt > 0) {
+    const variant = trimmed.slice(laneAt + "__lane_".length);
+    return `${formatModelName(trimmed.slice(0, laneAt))} (prompt lane ${variant})`;
   }
   const lowered = trimmed.toLowerCase();
 

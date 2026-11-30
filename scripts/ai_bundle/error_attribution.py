@@ -70,7 +70,11 @@ HISTORY_BOOTSTRAP = 1000
 MIN_N = 10
 
 PRIMARY_AGGREGATES = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
-AGGREGATES = frozenset({"ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl"})
+AGGREGATES = frozenset({
+    "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl",
+    "ensemble_anchored_v1", "track2_anchored_v1",
+    "ensemble_anchored_v1_backfill", "track2_anchored_v1_backfill",
+})
 REFERENCES = (
     "__ext_climatology",
     "__ext_persistence",
@@ -821,7 +825,7 @@ def _traces(con, ctx: Context, qids: Sequence[str]) -> dict[tuple[str, str], dic
 
 def _is_member(model: str) -> bool:
     m = str(model or "")
-    if m.startswith("__ext_") or m.endswith(("__raw", "__recal")):
+    if m.startswith("__ext_") or m.endswith(("__raw", "__recal")) or "__lane_" in m:
         return False
     return m == "track2_flash" or m not in AGGREGATES
 
@@ -1588,6 +1592,8 @@ def _forecaster_kind(model: str) -> str:
         return "aggregate"
     if model.endswith(("__raw", "__recal")):
         return "member_copy"
+    if "__lane_" in model:
+        return "prompt_lane"
     return "member"
 
 

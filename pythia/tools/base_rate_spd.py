@@ -1940,3 +1940,109 @@ def conflict_trajectory(
         "trend_note": trend_note,
         "last_6m": last_6,
     }
+
+
+#: Below this many pooled cases the continuation line is not printed.
+CONFLICT_CHANGE_MIN_POOLED = 30
+
+
+def _three_month_changes(series: Dict[str, float], months: List[str]) -> List[Tuple[str, float, float]]:
+    """``(end_month, change, recent_mean)`` for every month with six months
+    of data behind it: the mean of the three months ending there minus the
+    mean of the three before them."""
+    out: List[Tuple[str, float, float]] = []
+    for i in range(5, len(months)):
+        window = months[i - 5:i + 1]
+        if not all(m in series for m in window):
+            continue
+        recent = sum(series[m] for m in window[3:]) / 3.0
+        prior = sum(series[m] for m in window[:3]) / 3.0
+        out.append((months[i], recent - prior, recent))
+    return out
+
+
+def _size_percentile(value: float, pool: Sequence[float]) -> Optional[float]:
+    """Share of ``pool`` whose absolute size is at or below ``|value|`` (0..100)."""
+    if not pool:
+        return None
+    a = abs(value)
+    return 100.0 * sum(1 for x in pool if abs(x) <= a) / len(pool)
+
+
+def conflict_change_context(
+    con,
+    iso3: str,
+    as_of: Any,
+    known_at: Any = None,
+) -> Dict[str, Any]:
+    """What the ``ace_v2b`` prompt lane shows in place of the trend direction
+    and percentage (Dec 2026). ``conflict_trajectory`` is left as it is for
+    production.
+
+    * the last twelve complete monthly counts, ending at the level month
+      (the rule the level references use: settled ``ACLED_SETTLE_DAYS``
+      before ``known_at``, quiet live months zero);
+    * the latest three-month mean against the three before it;
+    * how large that change is against the country's own record, as the
+      percentile of its absolute size among every such three-month change in
+      the last ``CONFLICT_WINDOW_MONTHS`` complete months;
+    * a pooled continuation line: across every country, changes in the same
+      direction at or above the same own-record percentile, and the share
+      whose NEXT month moved further the same way (above the recent mean for
+      a rise, below it for a fall). Under ``CONFLICT_CHANGE_MIN_POOLED`` such
+      cases, no continuation figure.
+
+    Returns ``{"available": False, "reason": ...}`` when there is nothing to
+    show. Never raises on missing data.
+    """
+    state, why = _acled_level(con, iso3, as_of, known_at)
+    if state is None:
+        return {"available": False, "reason": (why or {}).get("reason", "no level month")}
+    level_ym = state["level_ym"]
+    by_iso, live = state["by_iso"], state["live"]
+    window = _window_months(_add_months(level_ym, 1), CONFLICT_WINDOW_MONTHS)
+    own = _filled(by_iso[state["iso"]], window, live)
+    last12 = [m for m in window[-12:] if m in own]
+    changes = _three_month_changes(own, window)
+    if not changes or changes[-1][0] != level_ym:
+        return {
+            "available": False,
+            "reason": "fewer than six complete months before the level month",
+            "months": last12,
+            "values": [own[m] for m in last12],
+        }
+    end_ym, change, recent = changes[-1]
+    pct = _size_percentile(change, [c for _m, c, _r in changes])
+    # Pooled continuation, across every country over the same window.
+    pooled: List[bool] = []
+    if pct is not None and change != 0:
+        sign = 1 if change > 0 else -1
+        for iso, obs in by_iso.items():
+            series = _filled(obs, window, live)
+            ch = _three_month_changes(series, window)
+            pool_c = [c for _m, c, _r in ch]
+            for m, c, r in ch:
+                if c == 0 or (1 if c > 0 else -1) != sign:
+                    continue
+                p = _size_percentile(c, pool_c)
+                if p is None or p < pct:
+                    continue
+                nxt = _add_months(m, 1)
+                if nxt not in series:
+                    continue
+                pooled.append((series[nxt] - r) * sign > 0)
+    out: Dict[str, Any] = {
+        "available": True,
+        "level_month": level_ym,
+        "months": last12,
+        "values": [own[m] for m in last12],
+        "recent_3m_mean": recent,
+        "prior_3m_mean": recent - change,
+        "change": change,
+        "change_percentile": pct,
+        "n_changes_own": len(changes),
+        "pooled_n": len(pooled),
+        "pooled_continuation_share": (sum(pooled) / len(pooled))
+        if len(pooled) >= CONFLICT_CHANGE_MIN_POOLED else None,
+    }
+    return out

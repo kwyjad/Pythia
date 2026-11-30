@@ -1,0 +1,91 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+"""Which stored ``model_name`` values are ensemble MEMBERS, and which are not.
+
+A member is a model whose own forecast feeds the published aggregate and
+earns a calibration weight, advice and a recalibration factor. Everything
+else that ``forecasts_raw`` and ``scores`` carry is scored and never a member:
+
+* aggregates (``ensemble_mean_v2``, ``ensemble_bayesmc_v2``, ``track2_flash``,
+  ``sibyl``, and since Dec 2026 ``ensemble_anchored_v1`` / ``track2_anchored_v1``);
+* external references (``__ext_*``);
+* family-recalibration copies (``<model>__raw``, ``<model>__recal``);
+* prompt lanes (``<model>__lane_<variant>``, Dec 2026): the same model
+  answering the same question under a variant prompt, a paired shadow.
+
+One rule, imported rather than copied, so a new kind of non-member cannot be
+added in one place and forgotten in another.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+#: Pooled forecasts that start from the reference pool (Part B, Dec 2026).
+ANCHORED_T1 = "ensemble_anchored_v1"
+ANCHORED_T2 = "track2_anchored_v1"
+ANCHORED_AGGREGATES = frozenset({ANCHORED_T1, ANCHORED_T2})
+#: Backfilled copies (``pythia.tools.anchored_pool backfill``): a separate name
+#: so a backfilled score can never be read as a live one.
+ANCHORED_BACKFILL = frozenset({ANCHORED_T1 + "_backfill", ANCHORED_T2 + "_backfill"})
+
+#: Every stored aggregate name. Never weighted, advised, fitted or counted.
+AGGREGATE_NAMES = frozenset(
+    {
+        "ensemble",
+        "ensemble_mean_v2",
+        "ensemble_bayesmc_v2",
+        "track2_flash",
+        "sibyl",
+    }
+) | ANCHORED_AGGREGATES | ANCHORED_BACKFILL
+
+#: Family-recalibration copies.
+DERIVED_SUFFIXES = ("__raw", "__recal")
+#: Prompt-lane copies: ``<model>__lane_<variant>``.
+LANE_MARKER = "__lane_"
+EXT_PREFIX = "__ext_"
+
+
+def lane_name(model_name: str, variant: str) -> str:
+    """The stored name of ``model_name`` answering under prompt ``variant``."""
+    return f"{model_name}{LANE_MARKER}{variant}"
+
+
+def is_lane_name(model_name: Optional[str]) -> bool:
+    return LANE_MARKER in str(model_name or "")
+
+
+def lane_parts(model_name: Optional[str]) -> Optional[tuple]:
+    """``(base_model, variant)`` for a lane name, else None."""
+    name = str(model_name or "")
+    if LANE_MARKER not in name:
+        return None
+    base, _, variant = name.partition(LANE_MARKER)
+    return base, variant
+
+
+def is_derived_or_lane(model_name: Optional[str]) -> bool:
+    """A copy of a member: recalibration copy or prompt lane."""
+    name = str(model_name or "")
+    return name.endswith(DERIVED_SUFFIXES) or LANE_MARKER in name
+
+
+def is_non_member(model_name: Optional[str]) -> bool:
+    """True for anything that must never be weighted, advised or fitted."""
+    name = str(model_name or "")
+    if not name:
+        return True
+    return (
+        name in AGGREGATE_NAMES
+        or name.startswith(EXT_PREFIX)
+        or is_derived_or_lane(name)
+    )
+
+
+#: SQL fragment excluding lane rows; ``col`` is the model-name column.
+def sql_not_lane(col: str = "model_name") -> str:
+    return f"{col} NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\'"

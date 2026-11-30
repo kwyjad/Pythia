@@ -104,9 +104,10 @@ def block_version_group(version: Optional[str]) -> Optional[str]:
 #: Aggregates and tracks that are never fitted or corrected. ``sibyl`` is a
 #: separate research track whose output is its own; ``track2_flash`` is a
 #: stored aggregate name.
-_NEVER_MEMBERS = {
-    "ensemble", "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl",
-}
+from pythia.forecast_names import AGGREGATE_NAMES as _AGG_NAMES
+from pythia.forecast_names import LANE_MARKER as _LANE_MARKER
+
+_NEVER_MEMBERS = set(_AGG_NAMES)
 
 
 def recalibration_mode() -> str:
@@ -119,7 +120,8 @@ def is_derived_name(model_name: Optional[str]) -> bool:
     """True for ``<model>__raw`` / ``<model>__recal``: scored, never voting,
     never weighted, never advised, never fitted as themselves."""
     name = str(model_name or "")
-    return any(name.endswith(s) for s in DERIVED_SUFFIXES)
+    # Prompt lanes are copies of a member too, and never fitted as one.
+    return any(name.endswith(s) for s in DERIVED_SUFFIXES) or _LANE_MARKER in name
 
 
 def base_model_name(model_name: Optional[str]) -> str:
@@ -294,7 +296,8 @@ def _member_rows(con) -> List[Tuple]:
           AND fr.probability IS NOT NULL
           AND fr.bucket_index IS NOT NULL
           AND fr.model_name NOT LIKE '\\_\\_ext\\_%' ESCAPE '\\'
-          AND fr.model_name NOT LIKE '%\\_\\_recal' ESCAPE '\\'{latest}{scored}
+          AND fr.model_name NOT LIKE '%\\_\\_recal' ESCAPE '\\'
+          AND fr.model_name NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\'{latest}{scored}
     """
     return con.execute(sql).fetchall()
 

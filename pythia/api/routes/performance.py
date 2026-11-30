@@ -499,7 +499,10 @@ def _score_filters(con, *, metric: Optional[str], track: Optional[int],
         "metric_filter": metric_filter,
         "track_filter": track_filter,
         "has_track": has_track,
-        "test_filter": _test_filter(include_test, "s"),
+        # Prompt lanes (``<model>__lane_<variant>``, Dec 2026) are paired
+        # shadows judged in the scored bundle, never shown as models here.
+        "test_filter": _test_filter(include_test, "s")
+        + " AND COALESCE(s.model_name, '') NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\'",
         "scored": scored_only_clause(con, "s"),
         "record": record_run_clause(con, "s", include_test=include_test),
     }

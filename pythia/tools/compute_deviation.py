@@ -84,7 +84,12 @@ NUM_MONTHS = 6
 # exclusion list (single-sourced), minus the legacy 'ensemble' name.
 try:
     from pythia.tools.compute_calibration_pythia import AGGREGATE_MODEL_NAMES as _AGG
-    DEVIATION_MODEL_NAMES = frozenset(_AGG) - {"ensemble"}
+    from pythia.forecast_names import ANCHORED_AGGREGATES, ANCHORED_BACKFILL
+    _ANCHORED = ANCHORED_AGGREGATES | ANCHORED_BACKFILL
+    # The anchored aggregates (Dec 2026) are scored beside the others and
+    # read by nothing downstream yet: no deviation row, so the Interpreter
+    # never sees them.
+    DEVIATION_MODEL_NAMES = frozenset(_AGG) - {"ensemble"} - _ANCHORED
 except Exception:  # pragma: no cover - defensive literal fallback
     DEVIATION_MODEL_NAMES = frozenset(
         {"ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl"}

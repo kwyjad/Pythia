@@ -175,9 +175,9 @@ def collect(
             for extra in sorted(models_seen.get(qid, set()) - set(expected)):
                 # ``<model>__raw`` / ``<model>__recal`` are family-recalibration
                 # copies of a member, not members: they never count as one.
-                if extra and not extra.startswith("ensemble_") and not extra.endswith(
+                if extra and not extra.startswith(("ensemble_", "track2_")) and not extra.endswith(
                     ("__raw", "__recal")
-                ):
+                ) and "__lane_" not in extra:
                     expected.append(extra)
         n_expected = _expected_buckets(metric)
         for model in expected:

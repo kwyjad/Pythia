@@ -58,7 +58,12 @@ from pythia.tools.scoring_class import has_scoring_class, scored_only_sql
 
 LOGGER = logging.getLogger(__name__)
 
-AGGREGATE_MODEL_NAMES = {"ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl"}
+AGGREGATE_MODEL_NAMES = {
+    "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl",
+    # Dec 2026: the anchored aggregates (pythia.forecast_names).
+    "ensemble_anchored_v1", "track2_anchored_v1",
+    "ensemble_anchored_v1_backfill", "track2_anchored_v1_backfill",
+}
 # Ranking preference for case-study selection (mirrors the dashboard's
 # STANDARD_MODEL_PREFERENCE, mean-first because binary scores only exist
 # under the mean ensemble).
@@ -360,6 +365,9 @@ def _load_members(con, qid: str, run_id: str | None) -> list[dict[str, Any]]:
     for r in rows:
         name = str(r.get("model_name") or "")
         if not name or name in AGGREGATE_MODEL_NAMES or name in members:
+            continue
+        if "__lane_" in name:
+            # Prompt lanes are paired shadows, reported in prompt_lanes.csv.
             continue
         members[name] = {
             "model_name": name,
@@ -1345,6 +1353,13 @@ _SHARPNESS_REFERENCES = (
     "__ext_level_transition",
     "__ext_conflictology12",
     "__ext_ref_pool",
+    # The anchored aggregates (Dec 2026, pythia/tools/anchored_pool.py): not
+    # references, but compared on the same pairs; the backfilled copies are
+    # named apart so a backfill is never read as a live forecast.
+    "ensemble_anchored_v1",
+    "track2_anchored_v1",
+    "ensemble_anchored_v1_backfill",
+    "track2_anchored_v1_backfill",
 )
 
 
@@ -1385,7 +1400,8 @@ def _sharpness_lines(fvo_rows: list[dict[str, Any]]) -> list[str]:
         "the latest run: the mean of the largest bucket probability, and the mean "
         "probability on the bucket that happened. Primary aggregate = "
         "ensemble_bayesmc_v2, else ensemble_mean_v2, else track2_flash; the "
-        "reference rows cover the same pairs._",
+        "reference rows and the anchored aggregates (`*_anchored_v1`, and their "
+        "`_backfill` copies) cover the same pairs._",
         "",
         "| hazard | metric | track | forecaster | n | mean max bucket prob | mean prob on realised bucket |",
         "|---|---|---|---|---|---|---|",
@@ -1599,6 +1615,12 @@ def _write_digest(
         ]
     lines += _sharpness_lines(fvo_rows or [])
     lines += _error_digest_lines(error_parts)
+    try:
+        from scripts.ai_bundle.experiment_followup import digest_lines as _followup_lines
+
+        lines += _followup_lines(error_parts.get("experiments_followup") or [])
+    except Exception:  # noqa: BLE001
+        pass
 
     def _qline(s: dict[str, Any]) -> str:
         return (
@@ -1638,6 +1660,9 @@ def _write_digest(
         "`update_value.csv` (+ summary), `rc_outcomes.csv` (+ summary), "
         "`unasked_outcomes.csv`, `experiments.csv`, `skill_history.csv`, "
         "`tail_outcomes.csv`, `binary_reliability.csv`, `inject_health.csv`.",
+        "- `experiment_followup.csv` — where each experiment in `docs/experiments_register.yml` "
+        "stands (also under `experiments_followup` in `monthly_report_inputs.json`); "
+        "`prompt_lanes.csv` — the paired prompt lanes against their member.",
         "- `monthly_report_inputs.json` — the figures the monthly performance report quotes "
         "(round, forecast vintage, new this round, Track 1 paired comparisons, CrisisWatch "
         "split, GDACS blocks as shown, confounded flags, case candidates); "
@@ -1964,7 +1989,14 @@ def build_bundle(
             _exp.emit_recalibration_effect(con, staging, qids)
         except Exception as exc:  # noqa: BLE001 - an experiment table never costs the bundle
             LOGGER.warning("experiment rollups skipped: %s", exc)
+        # The experiments register: where each experiment stands, and the
+        # paired prompt lanes (Dec 2026).
+        from scripts.ai_bundle import experiment_followup as _efu
+
+        rd_followup = datetime.strptime(round_date, "%Y-%m-%d").date() if round_date else None
+        followup = _efu.emit(con, staging, today=rd_followup)
         err_sections, err_digest = _err.emit_all(err_ctx, staging, ctx_error=err_ctx_error)
+        err_digest["experiments_followup"] = followup.get("rows") or []
         err_sections.files["inject_health.csv"] = (
             {"status": "stub", "rows": 0, "reason": inject_error} if inject_error
             else {"status": "ok", "rows": len(inject_rows)}
@@ -1978,6 +2010,17 @@ def build_bundle(
             report_inputs_status = {"file": _mri.FILE_NAME,
                                     "sections": report_doc.get("section_status"),
                                     "round_date": (report_doc.get("round") or {}).get("round_date")}
+            try:
+                mri_path = staging / _mri.FILE_NAME
+                doc = json.loads(mri_path.read_text(encoding="utf-8"))
+                doc["experiments_followup"] = (
+                    {"rows": followup.get("rows") or [], "source": _efu.FOLLOWUP_FILE}
+                    if not followup.get("error")
+                    else {"stub": True, "reason": followup["error"], "fallback_file": _efu.FOLLOWUP_FILE}
+                )
+                write_json(mri_path, doc)
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("experiments_followup not added to %s: %s", _mri.FILE_NAME, exc)
         except Exception as exc:  # noqa: BLE001 - the file never costs the bundle
             LOGGER.warning("monthly_report_inputs.json failed: %s", exc)
             write_json(staging / _mri.FILE_NAME, {"stub": True, "reason": f"{type(exc).__name__}: {exc}"})

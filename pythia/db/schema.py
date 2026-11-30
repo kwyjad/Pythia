@@ -1949,6 +1949,10 @@ def ensure_schema(con: Optional[duckdb.DuckDBPyConnection] = None) -> None:
                 # (PYTHIA_ADVERSARIAL_WITHHELD_SHARE, Nov 2026): 'shown',
                 # 'withheld' or 'n/a'; NULL before the experiment existed.
                 "adversarial_arm": "TEXT",
+                # Paired prompt lanes (PYTHIA_PROMPT_LANES, Dec 2026): the
+                # variant prompt a ``<model>__lane_<variant>`` row answered
+                # (ace_v2a, ace_v2b); NULL on every production row.
+                "prompt_variant": "TEXT",
             },
         )
 

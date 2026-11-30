@@ -145,6 +145,7 @@ _BATCH_CON = None  # lazy DuckDB connection for llm_batch state
 # real calls — the submit early-returns right after the members fan-out).
 _BATCH_SENTINEL_SUBMITTED = "batch_pending_submit"
 _BATCH_SENTINEL_DEFERRED = "batch_deferred_sync"
+_BATCH_SENTINEL_LANE_UNFINISHED = "batch_lane_unfinished"
 
 
 def _batch_submit_active() -> bool:
@@ -167,7 +168,15 @@ def _batch_con():
 
 def _batch_model_key(ms: "ModelSpec") -> str:
     from pythia.llm_batch import _sanitize_token
+    from pythia.forecast_names import lane_parts
 
+    # A prompt lane (``<model>__lane_<variant>``) carries the same model_id as
+    # its member; the variant goes into the key so two lanes on one model
+    # (and the member itself) never share a replay row.
+    parts = lane_parts(getattr(ms, "name", ""))
+    if parts:
+        variant = _sanitize_token(parts[1], 8)
+        return _sanitize_token(getattr(ms, "model_id", "") or "primary", 15) + "L" + variant
     return _sanitize_token(getattr(ms, "model_id", "") or "primary", 24)
 
 
@@ -219,6 +228,14 @@ def _collect_phase_ingest(con_b, *, pipeline_id: str, run_id: str, hs_run_id: Op
         wait_min=wait_left_min,
     )
     print(f"[batch] collect re-batch: {rb}")
+    try:
+        from forecaster.prompt_lanes import collect_lane_batches
+
+        lanes = collect_lane_batches(con_b, pipeline_id)
+        if any(lanes.values()):
+            print(f"[batch] prompt-lane batches: {lanes}")
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("prompt-lane batch collection skipped: %s", exc)
     return run_id
 
 
@@ -304,6 +321,10 @@ def _try_batch_phase(
             ms, hit, batch_family=batch_family, question_id=question_id,
             iso3=iso3, hazard_code=hazard_code, metric=metric, run_id=run_id,
         )
+    if batch_family in llm_batch.NON_BLOCKING_FAMILIES:
+        # A prompt lane whose batch has not ended (or whose item errored) is
+        # recorded as unfinished; a paired shadow never pays full price.
+        return "", {"batch_phase": "collect"}, _BATCH_SENTINEL_LANE_UNFINISHED, ms
     # Miss / errored / expired → sync fallback via the normal call path.
     llm_batch.mark_fallback_sync(
         _batch_con(),
@@ -3408,11 +3429,19 @@ async def _call_spd_model_for_spec(
     ``llm_calls`` row records it — a batch replay whose stored prompt equals
     the advised one would otherwise log the base prompt without it.
     """
+    from pythia.forecast_names import lane_parts as _lane_parts
+
+    # A prompt lane gets its member's own note, so lane and member differ
+    # only by the variant prompt.
+    _advice_name = getattr(ms, "name", "") or ""
+    _lp = _lane_parts(_advice_name)
+    if _lp:
+        _advice_name = _lp[0]
     member_note = render_member_calibration_advice(
         load_member_calibration_advice(
             kwargs.get("hazard_code") or "",
             kwargs.get("metric") or "",
-            getattr(ms, "name", "") or "",
+            _advice_name,
             question_id=kwargs.get("question_id"),
         )
     )
@@ -4885,6 +4914,237 @@ def _write_spd_outputs(
         con.close()
 
 
+def _maybe_write_anchored(
+    run_id: str,
+    question_row: Any,
+    rec: Dict[str, Any],
+    member_mean: Dict[str, list],
+    *,
+    track: int,
+    resolution_source: str,
+    usage: Dict[str, Any],
+) -> None:
+    """Write ``ensemble_anchored_v1`` / ``track2_anchored_v1`` beside the
+    existing aggregates (``PYTHIA_ANCHORED_POOL``; off writes nothing).
+
+    ``member_mean`` is the calibration-weighted member mean exactly as
+    ``aggregate_spd_v2_mean`` returned it. Nothing downstream reads the row
+    yet; it is scored and compared in the scored bundle. Never raises.
+    """
+    try:
+        from pythia.tools.anchored_pool import anchored_for_question, anchored_pool_enabled
+        from pythia.forecast_names import ANCHORED_T1, ANCHORED_T2
+
+        if not anchored_pool_enabled() or not member_mean:
+            return
+        con = connect(read_only=False)
+        try:
+            obj = anchored_for_question(
+                con, question=rec, member_by_label=member_mean, track=track,
+            )
+        finally:
+            con.close()
+        if not obj:
+            return
+        _write_spd_outputs(
+            run_id,
+            question_row,
+            obj,
+            resolution_source=resolution_source,
+            usage={},
+            model_name=ANCHORED_T1 if int(track) < 2 else ANCHORED_T2,
+        )
+    except Exception:  # noqa: BLE001
+        LOG.warning("anchored pool write failed for %s", rec.get("question_id"), exc_info=True)
+
+
+# --- Paired prompt lanes (PYTHIA_PROMPT_LANES, Dec 2026) ----------------------
+#: In-process lane spend (realised, or estimated at submit) and the questions
+#: whose lane the cap dropped. Reported at run end and in diagnostics.
+_LANE_STATE: Dict[str, Any] = {"spent_usd": 0.0, "dropped": [], "written": 0, "unfinished": 0,
+                               "skipped_no_anchor": 0, "calls": 0}
+
+
+def _lane_cost_estimate(ms: ModelSpec, prompt: str) -> float:
+    """A conservative cost for one lane call before it is made (batch price
+    under the staged pipeline). Used only for the cap."""
+    try:
+        from forecaster.providers import estimate_cost_usd
+
+        usage = {"prompt_tokens": max(1, len(prompt) // 4), "completion_tokens": 4000}
+        if _FORECAST_PHASE != "full":
+            usage["service_tier"] = "batch"
+        return float(estimate_cost_usd(ms.model_id, usage) or 0.0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+async def _run_prompt_lanes(
+    *,
+    run_id: str,
+    rec: Dict[str, Any],
+    question: Dict[str, Any],
+    prompt_prefix: str,
+    prompt_suffix: str,
+    specs: list[ModelSpec],
+    track: int,
+    base_cache_key: Optional[str],
+    hs_run_id: Optional[str],
+    resolution_source: str,
+    anchor_month: Optional[str],
+    wording: str,
+) -> None:
+    """Call each configured lane for one ACE/FATALITIES question and write it
+    as ``<model>__lane_<variant>`` (``prompt_variant`` set). A paired shadow:
+    never pooled, weighted, advised or recalibrated. Off (no lane configured)
+    does nothing at all. Never raises."""
+    try:
+        from forecaster.prompt_lanes import (
+            LANE_BATCH_FAMILY,
+            build_variant_prompt,
+            configured_lanes,
+            lane_applies,
+            lane_prompt_cache_key,
+            lane_specs,
+            lanes_max_usd,
+            order_for_cap,
+            variant_data,
+        )
+        from pythia.forecast_names import lane_name
+
+        lanes = configured_lanes()
+        if not lanes or not lane_applies(question.get("hazard_code"), question.get("metric")):
+            return
+        qid = question.get("question_id")
+        iso3 = (question.get("iso3") or "").upper()
+        hz = (question.get("hazard_code") or "").upper()
+        metric = (question.get("metric") or "").upper()
+        window = str(question.get("window_start_date") or "")[:7]
+        known_at = os.getenv("PYTHIA_PRIOR_ANCHOR_TODAY", "").strip() or date.today().isoformat()
+        from .prompts import _forecast_month_keys_from_question
+
+        keys = _forecast_month_keys_from_question(question, horizon_months=6)
+        data_by_variant: Dict[str, Dict[str, Any]] = {}
+        con = connect(read_only=False)
+        try:
+            for v in lanes:
+                data_by_variant[v] = variant_data(
+                    con, iso3=iso3, window_ym=window, known_at=known_at,
+                    forecast_keys=keys, variant=v,
+                )
+        finally:
+            con.close()
+        cap = lanes_max_usd()
+        for ms, variant in order_for_cap(lane_specs(specs, track, lanes)):
+            data = data_by_variant.get(variant) or {}
+            if not data.get("anchor_block"):
+                # No reference pool: the variant prompt would not differ
+                # where it matters, so there is nothing to compare.
+                _LANE_STATE["skipped_no_anchor"] += 1
+                continue
+            lp, ls, report = build_variant_prompt(prompt_prefix, prompt_suffix, variant, data)
+            if report.get("missing"):
+                LOG.warning("[prompt-lanes] %s %s: anchors not found %s", qid, variant, report["missing"])
+            lane_prompt = lp + ls
+            est = _lane_cost_estimate(ms, lane_prompt)
+            if _LANE_STATE["spent_usd"] + est > cap:
+                _LANE_STATE["dropped"].append(
+                    {"question_id": qid, "model": ms.model_id, "variant": variant, "track": track}
+                )
+                LOG.info("[prompt-lanes] cap $%.2f reached: dropped %s %s for %s",
+                         cap, ms.model_id, variant, qid)
+                continue
+            lane_ms = replace(ms, name=lane_name(ms.name, variant), shadow=True)
+            per_model, _usage, raw_calls, _meta = await _call_spd_members_v2_compat(
+                lane_prompt,
+                [lane_ms],
+                run_id=run_id,
+                question_id=qid,
+                iso3=iso3,
+                hazard_code=hz,
+                metric=metric,
+                anchor_month=anchor_month,
+                wording=wording,
+                batch_family=LANE_BATCH_FAMILY,
+                cache_prefix=lp or None,
+                prompt_cache_key=lane_prompt_cache_key(base_cache_key, variant),
+            )
+            _LANE_STATE["calls"] += 1
+            if _batch_submit_active():
+                _LANE_STATE["spent_usd"] += est
+                continue
+            unfinished = any(
+                str(rc.get("error") or "") == _BATCH_SENTINEL_LANE_UNFINISHED
+                for rc in raw_calls if isinstance(rc, dict)
+            )
+            if unfinished:
+                _LANE_STATE["unfinished"] += 1
+                continue
+            for call in raw_calls:
+                if not isinstance(call, dict) or not isinstance(call.get("model_spec"), ModelSpec):
+                    continue
+                cost = float(((call.get("usage") or {}).get("cost_usd")) or 0.0)
+                _LANE_STATE["spent_usd"] += cost
+                await log_forecaster_llm_call(
+                    run_id=run_id,
+                    question_id=qid,
+                    iso3=iso3,
+                    hazard_code=hz,
+                    metric=metric,
+                    model_spec=call["model_spec"],
+                    prompt_text=call.get("sent_prompt") or lane_prompt,
+                    response_text=str(call.get("text") or ""),
+                    usage=call.get("usage") or {},
+                    error_text=str(call.get("error")) if call.get("error") else None,
+                    phase="spd_v2",
+                    call_type=f"spd_lane_{variant}",
+                    hs_run_id=hs_run_id,
+                )
+            if not per_model:
+                continue
+            _write_spd_members_v2_to_db(
+                run_id=run_id,
+                question_row=rec,
+                specs_used=[lane_ms],
+                per_model_spds=per_model,
+                raw_calls=raw_calls,
+                resolution_source=resolution_source,
+                rc_guidance=rc_guidance_version(track=track, question_id=qid),
+                base_rate_block_version=None,
+                recalibrate=False,
+            )
+            _stamp_prompt_variant(run_id, qid, lane_ms.name, variant, data.get("block_version"))
+            _LANE_STATE["written"] += 1
+    except Exception:  # noqa: BLE001
+        LOG.warning("prompt lanes failed for %s", rec.get("question_id"), exc_info=True)
+
+
+def _stamp_prompt_variant(run_id: str, question_id: str, model_name: str,
+                          variant: str, block_version: Optional[str]) -> None:
+    con = connect(read_only=False)
+    try:
+        con.execute(
+            "UPDATE forecasts_raw SET prompt_variant = ?, base_rate_block_version = ? "
+            "WHERE run_id = ? AND question_id = ? AND model_name = ?",
+            [variant, block_version, run_id, question_id, model_name],
+        )
+    except Exception:  # noqa: BLE001
+        LOG.warning("prompt_variant stamp failed for %s %s", question_id, model_name, exc_info=True)
+    finally:
+        con.close()
+
+
+def prompt_lanes_summary_line() -> Optional[str]:
+    s = _LANE_STATE
+    if not s["calls"] and not s["dropped"] and not s["skipped_no_anchor"]:
+        return None
+    return (
+        f"[prompt-lanes] calls={s['calls']} written={s['written']} unfinished={s['unfinished']} "
+        f"skipped_no_reference_pool={s['skipped_no_anchor']} dropped_by_cap={len(s['dropped'])} "
+        f"spent_usd~{s['spent_usd']:.2f}"
+    )
+
+
 def _normalize_question_row_for_spd(question_row: Any) -> Dict[str, Any]:
     """
     Normalise a question row (dict, duckdb.Row, or tuple/list) into a plain dict.
@@ -5515,6 +5775,23 @@ async def _run_track2_spd_for_question(run_id: str, question_row: Any) -> None:
                 prompt_cache_key=f"pythia:track2_spd:{hz}:{metric}:t2",
             )
         )
+        await _run_prompt_lanes(
+            run_id=run_id,
+            rec=rec,
+            question={
+                "question_id": qid, "iso3": iso3, "hazard_code": hz, "metric": metric,
+                "window_start_date": rec.get("window_start_date"),
+            },
+            prompt_prefix=prompt_prefix,
+            prompt_suffix=prompt_suffix,
+            specs=[TRACK2_MODEL_SPEC],
+            track=2,
+            base_cache_key=f"pythia:track2_spd:{hz}:{metric}:t2",
+            hs_run_id=hs_run_id,
+            resolution_source=resolution_source,
+            anchor_month=anchor_month,
+            wording=wording,
+        )
         if _batch_submit_active():
             # Member enqueued as a Batch-API request; parse/write in collect.
             return
@@ -5563,6 +5840,10 @@ async def _run_track2_spd_for_question(run_id: str, question_row: Any) -> None:
                 resolution_source=resolution_source,
                 usage=usage or {},
                 model_name="track2_flash",
+            )
+            _maybe_write_anchored(
+                run_id, question_row, rec, spd_mean,
+                track=2, resolution_source=resolution_source, usage=usage or {},
             )
         else:
             _record_no_forecast(
@@ -5922,6 +6203,23 @@ async def _run_spd_for_question(run_id: str, question_row: Any) -> None:
                 cache_prefix=spd_cache_prefix,
                 prompt_cache_key=spd_prompt_cache_key,
             )
+            await _run_prompt_lanes(
+                run_id=run_id,
+                rec=rec,
+                question={
+                    "question_id": qid, "iso3": iso3, "hazard_code": hz, "metric": metric,
+                    "window_start_date": rec.get("window_start_date"),
+                },
+                prompt_prefix=prompt_prefix,
+                prompt_suffix=prompt_suffix,
+                specs=specs_active,
+                track=1,
+                base_cache_key=spd_prompt_cache_key,
+                hs_run_id=hs_run_id,
+                resolution_source=resolution_source,
+                anchor_month=anchor_month,
+                wording=wording,
+            )
             if _batch_submit_active():
                 # Members were enqueued as Batch-API requests; parsing,
                 # aggregation and writes happen in the collect phase.
@@ -6144,6 +6442,10 @@ async def _run_spd_for_question(run_id: str, question_row: Any) -> None:
                     resolution_source=resolution_source,
                     usage=usage or {},
                     model_name="ensemble_mean_v2",
+                )
+                _maybe_write_anchored(
+                    run_id, question_row, rec, spd_mean,
+                    track=1, resolution_source=resolution_source, usage=usage or {},
                 )
             else:
                 reason_mean = _append_ensemble_meta(coverage_reason, ensemble_meta_str)
@@ -7150,6 +7452,26 @@ def main() -> None:
         _adv_line = adversarial_arm_summary_line()
         if _adv_line:
             print(_adv_line)
+        _lane_line = prompt_lanes_summary_line()
+        if _lane_line:
+            print(_lane_line)
+            try:
+                _diag = Path("diagnostics")
+                if _diag.is_dir():
+                    (_diag / f"prompt_lanes__{run_id}.json").write_text(
+                        json.dumps(_LANE_STATE, indent=2, default=str), encoding="utf-8"
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+        if _batch_collect_active():
+            # Lane batches still running at the end of collect are cancelled
+            # and their lanes stay unfinished: a paired shadow never pays twice.
+            try:
+                from forecaster.prompt_lanes import collect_lane_batches
+
+                print(f"[batch] prompt-lane final: {collect_lane_batches(_batch_con(), _BATCH_PIPELINE_ID, final=True)}")
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("prompt-lane final collection skipped: %s", exc)
 
         if _batch_submit_active():
             # Submit the enqueued member calls as provider batches and stop —
@@ -7160,7 +7482,7 @@ def main() -> None:
             created: list[str] = []
             n_groups = 0
             n_failed = 0
-            for family in ("spd_v2", "binary_v2", "track2_spd"):
+            for family in ("spd_v2", "binary_v2", "track2_spd", "spd_lane"):
                 report = llm_batch.submit_pending_report(
                     con_b,
                     family=family,

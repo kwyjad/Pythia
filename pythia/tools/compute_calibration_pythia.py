@@ -45,9 +45,12 @@ HALF_LIFE_MONTHS = 12.0
 # they typically have the best Brier — diluting every member's weight and
 # making the "best model" advice name an aggregate. NULL model_name rows
 # (the ensemble score convention in compute_scores) are excluded likewise.
-AGGREGATE_MODEL_NAMES = frozenset(
-    {"ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "ensemble", "sibyl"}
-)
+# The list is single-sourced in ``pythia.forecast_names`` (Dec 2026: it gained
+# the anchored aggregates ``ensemble_anchored_v1`` / ``track2_anchored_v1``).
+from pythia.forecast_names import AGGREGATE_NAMES as _AGGREGATE_NAMES
+from pythia.forecast_names import is_derived_or_lane as _is_derived_or_lane
+
+AGGREGATE_MODEL_NAMES = frozenset(_AGGREGATE_NAMES)
 
 # A new version of a model family inherits its predecessor's time-decayed
 # Brier as a prior worth this many questions. With n questions of its own
@@ -225,7 +228,8 @@ def _compute_weights_for_group(
         if s.model_name is not None and s.model_name not in AGGREGATE_MODEL_NAMES
         # ``<model>__raw`` / ``<model>__recal`` (family recalibration) are
         # scored so the correction can be judged, and never weighted.
-        and not str(s.model_name).endswith(("__raw", "__recal"))
+        # Prompt lanes (``<model>__lane_<variant>``) are paired shadows.
+        and not _is_derived_or_lane(s.model_name)
     ]
     brier_samples = [s for s in member_samples if s.score_type == "brier"]
     if not brier_samples:
