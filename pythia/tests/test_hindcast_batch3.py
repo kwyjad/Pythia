@@ -120,3 +120,11 @@ def test_the_summary_round_trips_into_the_selection(tmp_path):
     assert hid == "gh9"
     v2b = [r for r in got if r["comparison"] == "ace_v2b"][0]
     assert v2b["n_pairs"] == 40 and v2b["lo90"] == pytest.approx(-0.004)
+
+
+def test_a_member_without_a_key_keeps_its_configured_thinking(monkeypatch):
+    from forecaster.prompt_variants import lower_thinking
+
+    monkeypatch.setattr(hc, "_ensemble_specs", lambda: [])
+    ms = hc._model_spec("claude-opus-5-5")
+    assert ms.thinking == "high" and lower_thinking(ms) == "medium"

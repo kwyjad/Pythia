@@ -431,8 +431,21 @@ def _model_spec(model_id: str):
         if ms.model_id == model_id:
             return replace(ms, purpose="spd_v2", shadow=True)
     provider = "anthropic" if "claude" in model_id else ("google" if "gemini" in model_id else "openai")
+    # A member absent from DEFAULT_ENSEMBLE (no API key in this process) still
+    # takes its configured thinking level, so the hindcast asks the model the
+    # way production does and the lower-effort sub-arm has a level to step from.
+    thinking = None
+    try:
+        from pythia.llm_profiles import get_ensemble_resolved
+
+        for e in get_ensemble_resolved():
+            if e.get("model_id") == model_id:
+                thinking = e.get("thinking")
+                break
+    except Exception:  # noqa: BLE001
+        thinking = None
     return ModelSpec(name=model_id, provider=provider, model_id=model_id, weight=1.0, active=True,
-                     purpose="spd_v2")
+                     purpose="spd_v2", thinking=thinking)
 
 
 def _ensemble_specs():
@@ -505,7 +518,8 @@ def plan(con, *, variants: Sequence[str], models: Sequence[str], hazard: str, me
                 dated = dated_by_src[src.call_id]
             for v in arms:
                 if (VARIANTS.get(v) or {}).get("thinking") == "lower" and not lower_thinking(ms):
-                    mrep.setdefault("skipped", []).append({"variant": v, "reason": "no lower thinking level"})
+                    sk = mrep.setdefault("skipped", {})
+                    sk[f"{v}: no lower thinking level"] = sk.get(f"{v}: no lower thinking level", 0) + 1
                     continue
                 # Only ace_dated takes the dated items (the three-argument
                 # form is the test seam every other variant keeps).
