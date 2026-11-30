@@ -368,7 +368,7 @@ Conflict displacement is graded on a ladder, taking the first source that has a 
 
 1. **IDMC's recommended monthly figure for conflict**, once 90 days have passed since the month ended. By then most of a month's figures have arrived.
 2. **A figure of people newly displaced by conflict that OCHA, a UN agency or a government stated** for that month in a ReliefWeb report, available 30 days after the month ends.
-3. **The rise in IOM's count of conflict-displaced people** between two survey rounds no more than 35 days apart, credited to the later round's month. People who returned home in between reduce it, so it is a floor, and it is labelled as one wherever it appears.
+3. **The rise in IOM's count of conflict-displaced people** between two survey rounds no more than 35 days apart, credited to the later round's month. People who returned home in between reduce it, so it is a floor, and it is labelled as one wherever it appears; a month graded on it is scored as a floor (Section 8).
 
 A lower source never overrules a higher one. If two sources differ tenfold, the higher one stands and the month is flagged for a person to check. A month is graded zero only for a country IDMC reports in most months, and only when a later IDMC report brackets the gap; otherwise a missing month stays open.
 
@@ -386,7 +386,7 @@ Flood and cyclone people-affected questions are graded by Fred's **resolution ma
 
 **Timing.** Before the 60-day freeze, a cell with no figure yet is left blank, not graded "no data", because EM-DAT, IFRC and ReliefWeb figures arrive late. After the freeze a cell with no figure is "no data" and flagged. Grades written before the freeze are provisional and may be revised; after it they are final, and any later attempt to change them is logged, never applied. A month still in progress gets no answer for any hazard.
 
-**Grading the questions.** A graded figure or zero grades the forecast, provisional or not; if the machine revises it before the freeze, the next grading run uses the revision. Where the machine has no answer, the month stays ungraded: Fred does not fall back to IFRC, which the machine has already read. A displacement figure that wins the ladder is graded as the answer, and every record of it says it is a floor.
+**Grading the questions.** A graded figure or zero grades the forecast, provisional or not; if the machine revises it before the freeze, the next grading run uses the revision. Where the machine has no answer, the month stays ungraded: Fred does not fall back to IFRC, which the machine has already read. A displacement figure that wins the ladder grades the month, and every record of it says it is a floor. Since November 2026 such a month is scored as a floor too: the forecast is judged only on whether it expected at least that many people (see Section 8).
 
 **The rulebook.** Every threshold (the 200 km buffer, the alert level, the ladder's order, the tenfold disagreement test, the 60-day freeze) lives in one reviewable rulebook. The prompt's description of the grading rule is written from it each time, so a changed threshold reaches the models on the next run.
 
@@ -409,6 +409,8 @@ A yes/no month is graded "yes" if GDACS raised an orange or red alert for the co
 ### How scores are computed
 
 Every graded month of every forecast is scored by three rules. The **Brier score** sums the squared gaps between the forecast probabilities and what happened (0 to 2 for banded forecasts; lower is better). The **log score** is the negative log of the probability given to the band that happened, and punishes confident misses hard. The **ranked probability score** compares the cumulative forecast with the outcome, so being one band off costs less than five (0 to 1). Yes/no forecasts get a Brier score from 0 to 1 only. Brier scores for banded and yes/no forecasts are never averaged together, because they sit on different scales.
+
+**Months known only as a floor.** A conflict displacement month graded on a DTM rise, and a flood or cyclone month graded on an IDMC displacement count, says only that at least so many people were displaced or affected. Scoring such a month as the exact answer would reward forecasts that bet on the floor and penalise those that put weight above it, where the true figure lies. These months are scored only on what is known: whether the forecast expected at least that many, under three separate scores of their own. A floor in the lowest band states nothing and is not scored. These scores are never averaged with the ordinary ones, appear on their own line on the Performance page, and are kept out of the model weights, advice, corrections and band centres. The prompts tell the models that such a month is judged only as a floor, so they forecast everyone affected, not the displaced alone.
 
 Each question counts once, by its latest production forecast. Test runs never count.
 
@@ -578,6 +580,7 @@ This section summarises the changes from July to December 2026, the period in wh
 
 ### November 2026
 
+- **Months known only as a floor are scored as a floor.** A conflict displacement month graded on a DTM rise, and a flood or cyclone month graded on an IDMC displacement count, are now judged only on whether the forecast expected at least that many, under scores of their own that never feed the model weights or advice. They had been scored as the exact answer, which rewarded forecasts that bet on the floor.
 - **About page restructured.** This document now opens with a short summary, describes the system as it is now, and keeps the change log at the end. Several statements were corrected against the code, and the page no longer loads every archived version at once.
 - **More conflict displacement figures kept.** ReliefWeb reports are now read for every listed conflict country, up to fifteen a month, most relevant first. A figure about another month is credited to that month, and a blank "new or running total" answer is read again rather than discarded.
 - **A monthly report shows where displacement figures are lost.** Before any rule is loosened, Fred measures each step from report to accepted figure, with examples of every rejection.

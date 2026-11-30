@@ -137,6 +137,15 @@ All scores: **lower is better**.
   `score_type='crps'` (range 0–1).
 - `score_family='binary'` (EVENT_OCCURRENCE): single Brier (range 0–1).
   Binary questions are scored under the *mean* ensemble only.
+- `score_type` `brier_censored` / `log_censored` / `crps_censored` (Nov
+  2026): an ACE/PA, FL/PA or TC/PA month whose resolution is only a LOWER
+  BOUND (the IOM DTM rung for conflict, from 30 Nov 2026 also the IDMC
+  displacement rung for flood and cyclone; `resolutions.is_lower_bound`)
+  is scored on "the outcome is in this
+  bucket or above": binary Brier of that event, -log P(>= bucket), and RPS
+  over the thresholds below the bucket only. Never pool them with
+  brier/log/crps; such a month has no exact score at all. Calibration,
+  advice, recalibration and the centroid EMA leave these months out.
 
 **HARD RULE: never average `binary` and `spd` scores together.** They are on
 different scales; a blended mean is meaningless. Group by `score_family`
@@ -320,7 +329,8 @@ _RESOLUTION_SEMANTICS = """\
 - FL/PA and TC/PA resolve from the people-affected resolution machine since
   2026-10-12: `source_desc` reads `haz_resolutions:<rung>:<value type>`, e.g.
   `haz_resolutions:idmc_idu:displaced_lower_bound` (a displacement count,
-  scored as the answer and a FLOOR on people affected) or
+  a FLOOR on people affected; since 30 Nov 2026 scored censored, as "at
+  least this bucket", under the `*_censored` score types) or
   `haz_resolutions:detection_absence:zero` (no qualifying event and a silent
   ReliefWeb sweep: a measured zero, not a zero-default). The answer is
   provisional until month end + 60 days; `resolution_vintages` keeps `first`

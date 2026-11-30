@@ -915,7 +915,7 @@ def plausibility_checks(*, cells: Mapping[tuple[str, str, str], Cell], figures: 
     record("displacement_lower_bound_as_people_affected", lb,
            [_example(k, None, None) for k in lb],
            scored_pa_resolutions=len(pa_res),
-           note="by design: the rung is scored as the answer and labelled a lower bound")
+           note="by design: the rung answers the question and, since 2026-11-30, is scored censored (at least its bucket)")
 
     # 8. Zero-default share by group.
     shares = []
