@@ -68,8 +68,11 @@ SUMMARY_FILE = "hindcast_summary.csv"
 SUMMARY_COLUMNS = [
     "variant", "model", "track", "n_eligible_pairs", "n_questions", "rps_diff_vs_control",
     "lo90", "hi90", "mass_on_anchor_modal", "entropy", "share_no_update",
-    "control_minus_live", "control_live_lo90", "control_live_hi90", "leak_flag",
+    "control_minus_live", "control_live_lo90", "control_live_hi90", "n_live_pairs", "live_models",
+    "leak_flag",
 ]
+ROWS_FILE = "hindcast_forecasts.csv"
+TRACK2_LIVE_NAME = "track2_flash"
 NO_SEARCH_ENV = {
     "PYTHIA_FORECASTER_SELF_SEARCH": "0",
     "PYTHIA_SPD_WEB_SEARCH_ENABLED": "0",
@@ -560,6 +563,36 @@ def _run_batch(jobs: Sequence[Job], *, con, run_id: str, k: int, max_usd: float,
 # Summary
 # ---------------------------------------------------------------------------
 
+def _live_score(live: Dict[Tuple, float], qid, h, run, src_model, track) -> Tuple[Optional[float], Optional[str]]:
+    names = []
+    if src_model:
+        names += [f"{src_model}__raw", str(src_model)]
+    if str(track) == "2":
+        names.append(TRACK2_LIVE_NAME)
+    for name in names:
+        v = live.get((qid, h, name, run))
+        if v is not None:
+            return v, name
+    return None, None
+
+
+def export_rows(con, path: Path, run_id: Optional[str] = None) -> int:
+    """Write this hindcast run's rows to CSV, so the evidence outlives the
+    runner (the DB the workflow writes is a copy and is never uploaded)."""
+    if not _table_exists(con, TABLE):
+        return 0
+    where, params = ("WHERE hindcast_run_id = ?", [run_id]) if run_id else ("", [])
+    rel = con.execute(f"SELECT * FROM {TABLE} {where} ORDER BY question_id, horizon_m, variant", params)
+    cols = [d[0] for d in rel.description]
+    data = rel.fetchall()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(cols)
+        w.writerows(data)
+    return len(data)
+
+
 def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
     """Per (variant, model, track): variant minus control, paired; and the
     control against the original live forecast of the same model and run."""
@@ -569,18 +602,18 @@ def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
 
     rows = con.execute(
         f"""SELECT h.question_id, h.horizon_m, h.model_id, h.variant, h.probs_json, h.source_run_id,
-                   h.no_update, h.anchor_modal, q.track, r.value
+                   h.no_update, h.anchor_modal, q.track, r.value, h.source_model_id
             FROM {TABLE} h JOIN questions q ON q.question_id = h.question_id
             JOIN resolutions r ON r.question_id = h.question_id AND r.horizon_m = h.horizon_m
             WHERE h.eligible AND h.probs_json IS NOT NULL"""
     ).fetchall()
     cell: Dict[Tuple, Dict[str, Any]] = {}
-    for qid, h, model, variant, pj, src_run, nu, am, track, v in rows:
+    for qid, h, model, variant, pj, src_run, nu, am, track, v, src_model in rows:
         j = _bucket_index_for_value(float(v), metric)
         if j is None:
             continue
         p = json.loads(pj)
-        cell.setdefault((qid, h, model, src_run, track), {})[variant] = {
+        cell.setdefault((qid, h, model, src_run, track, src_model), {})[variant] = {
             "rps": rps(p, j), "p": p, "nu": nu, "am": am}
     live: Dict[Tuple, float] = {}
     if _table_exists(con, "scores"):
@@ -589,23 +622,30 @@ def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
         ).fetchall():
             live[(qid, h, model, run)] = float(val)
     groups: Dict[Tuple[str, str, Any], Dict[str, Any]] = {}
-    for (qid, h, model, run, track), per in cell.items():
+    for (qid, h, model, run, track, src_model), per in cell.items():
         ctrl = per.get(CONTROL)
         if not ctrl:
             continue
         for variant, d in per.items():
             if variant == CONTROL:
                 continue
-            g = groups.setdefault((variant, model, track), {"diff": {}, "live": {}, "modal": [], "ent": [], "nu": []})
+            g = groups.setdefault((variant, model, track),
+                                  {"diff": {}, "live": {}, "modal": [], "ent": [], "nu": [], "live_models": set()})
             g["diff"].setdefault(qid, []).append(d["rps"] - ctrl["rps"])
             if d["am"] is not None and d["am"] < len(d["p"]):
                 g["modal"].append(d["p"][d["am"]])
             g["ent"].append(_entropy(d["p"]))
             if d["nu"] is not None:
                 g["nu"].append(1.0 if d["nu"] else 0.0)
-            lv = live.get((qid, h, model, run))
+            # The live forecast is the one the SENT prompt produced: the
+            # model that answered it (its uncorrected copy where recalibration
+            # stored one), or track2_flash on Track 2. It is usually an older
+            # model than the hindcast's, so a gap mixes a model change with
+            # any leak; the summary names the live models beside it.
+            lv, lname = _live_score(live, qid, h, run, src_model, track)
             if lv is not None:
                 g["live"].setdefault(qid, []).append(ctrl["rps"] - lv)
+                g["live_models"].add(lname)
     out = []
     mean = lambda xs: (sum(xs) / len(xs)) if xs else None  # noqa: E731
     for (variant, model, track), g in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
@@ -620,6 +660,8 @@ def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
             "mass_on_anchor_modal": mean(g["modal"]), "entropy": mean(g["ent"]),
             "share_no_update": mean(g["nu"]),
             "control_minus_live": cl, "control_live_lo90": cllo, "control_live_hi90": clhi,
+            "n_live_pairs": sum(len(v) for v in g["live"].values()),
+            "live_models": ";".join(sorted(g["live_models"])),
             "leak_flag": "possibly leaked: control beats the live forecast beyond its interval" if leak else "",
         })
     return out
@@ -682,6 +724,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps(stats, indent=2))
         rows = summarize(con, metric=args.metric)
         write_summary(rows, out / SUMMARY_FILE)
+        export_rows(con, out / ROWS_FILE, None if args.dry_run else run_id)
         (out / "hindcast_report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
         n_pairs = max([r["n_eligible_pairs"] for r in rows] or [0])
         if n_pairs < 30:

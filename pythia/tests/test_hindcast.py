@@ -132,3 +132,34 @@ def test_cap_stops_calls(tmp_path, monkeypatch):
 
     stats = asyncio.run(hc._run_sync(jobs, call=boom, con=con, run_id="hc_t", k=7, max_usd=4.0))
     assert stats["stopped_by_cap"] == 2
+
+
+def test_live_comparison_reads_the_model_that_answered_the_sent_prompt(tmp_path, monkeypatch):
+    # The sent prompt was answered live by an OLDER model; the hindcast model
+    # never forecast it live. The control must be compared with that live
+    # forecast, and the summary must name it.
+    con = _db(tmp_path)
+    _add(con, "q1", "2026-08-01", model="claude-opus-5")
+    for h in (1, 2):
+        con.execute("INSERT INTO scores VALUES ('q1', ?, 'claude-opus-5', 'fc_2', 'crps', 0.9)", [h])
+    monkeypatch.setattr(hc, "knowledge_cutoffs", lambda: {"claude-opus-5-5": {"cutoff": "2026-06", "source": "https://x"}})
+    monkeypatch.setattr(hc, "variant_prompt", lambda con, src, v: (src.prompt + v, {"variant": v}))
+    jobs, _ = hc.plan(con, variants=["ace_v2a"], models=["claude-opus-5-5"], hazard="ACE", metric="FATALITIES")
+    top = [0, 0, 0, 0, 0, 0, 1]
+
+    async def fake_call(ms, prompt):
+        return json.dumps({"spds": {"2026-08": {"probs": top}, "2026-09": {"probs": top}}}), {"cost_usd": 0.01}, ""
+
+    asyncio.run(hc._run_sync(jobs, call=fake_call, con=con, run_id="hc_t", k=7, max_usd=1.0))
+    r = hc.summarize(con)[0]
+    assert r["n_live_pairs"] == 2 and r["live_models"] == "claude-opus-5"
+    assert r["control_minus_live"] < 0
+    n = hc.export_rows(con, tmp_path / "rows.csv", "hc_t")
+    assert n == con.execute("SELECT COUNT(*) FROM hindcast_forecasts").fetchone()[0] > 0
+    assert (tmp_path / "rows.csv").read_text().startswith("hindcast_run_id")
+
+
+def test_track2_live_comparison_reads_track2_flash():
+    live = {("q", 1, "track2_flash", "fc_1"): 0.2}
+    assert hc._live_score(live, "q", 1, "fc_1", "gemini-3.5-flash", 2) == (0.2, "track2_flash")
+    assert hc._live_score(live, "q", 1, "fc_1", "gemini-3.5-flash", 1) == (None, None)
