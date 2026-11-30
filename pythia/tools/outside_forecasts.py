@@ -28,8 +28,9 @@ signalled direction with a 90% Wilson interval, the unconditional share
 moving that way over every case of the same source, and the difference with
 Newcombe's interval. Stored in ``outside_forecast_hit_rates``; the formatter
 quotes the newest row. The data limit is stated: stored vintages are few
-(``KEEP_VINTAGES_PER_SOURCE`` keeps nine, and the table held four VIEWS and
-five conflictforecast.org issues on 27 Nov 2026).
+(the table held four VIEWS and five conflictforecast.org issues on 27 Nov
+2026; ``KEEP_VINTAGES_PER_SOURCE`` kept nine until Dec 2026 and keeps sixty
+now, so the record lengthens one issue a month from here).
 """
 
 from __future__ import annotations

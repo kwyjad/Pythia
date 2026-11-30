@@ -131,6 +131,23 @@ def _js_divergence(p: Sequence[float], q: Sequence[float]) -> float:
     return float(_jsd(np.asarray(p, dtype=float), np.asarray(q, dtype=float)))
 
 
+def _standard_chain(con: Any, question_id: str) -> tuple:
+    """STANDARD_MODEL_PREFERENCE with a primary-map override for the
+    question's (hazard, metric, track) first (pythia/primary_aggregate.py)."""
+    try:
+        from pythia import primary_aggregate as _pa
+
+        if not _pa.overrides():
+            return tuple(STANDARD_MODEL_PREFERENCE)
+        row = con.execute("SELECT hazard_code, metric, track FROM questions WHERE question_id = ?",
+                          [question_id]).fetchone()
+        if row:
+            return _pa.chain(row[0], row[1], row[2], base=STANDARD_MODEL_PREFERENCE)
+    except Exception:  # noqa: BLE001
+        pass
+    return tuple(STANDARD_MODEL_PREFERENCE)
+
+
 def load_standard_spd_by_month(
     con: Any, run_id: str, question_id: str, n_buckets: int
 ) -> Optional[Dict[int, List[float]]]:
@@ -140,7 +157,7 @@ def load_standard_spd_by_month(
     (mirrors the risk-index chosen-model CTE). Returns None when no
     standard aggregate exists for the question.
     """
-    for model_name in STANDARD_MODEL_PREFERENCE:
+    for model_name in _standard_chain(con, question_id):
         rows = con.execute(
             """
             SELECT month_index, bucket_index, probability

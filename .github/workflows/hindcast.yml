@@ -47,9 +47,15 @@ on:
         required: false
         default: ""
         type: string
+      rescore_from_run_id:
+        description: "Optional: call no model; rescore the rows of this earlier hindcast run against the reference pools"
+        required: false
+        default: ""
+        type: string
   pull_request:
     paths:
       - "pythia/tools/hindcast.py"
+      - "pythia/tools/hindcast_rescore.py"
       - "forecaster/prompt_lanes.py"
       - "forecaster/prompt_variants.py"
       - ".github/workflows/hindcast.yml"
@@ -83,7 +89,30 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           force-run-id: ${{ inputs.db_run_id }}
 
+      # Rescore mode: no key, no spend. The earlier run's rows (its
+      # hindcast_forecasts.csv) are imported into this copy of the DB and
+      # scored against the reference pools; its report and dating check are
+      # carried over so the new artifact describes the same run.
+      - name: Rescore an earlier hindcast run
+        if: inputs.rescore_from_run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          IN_SRC: ${{ inputs.rescore_from_run_id }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${IN_SRC}" =~ ^[0-9]+$ ]]; then echo "::error::rescore_from_run_id must be a run id"; exit 1; fi
+          rm -f data/resolver.duckdb.wal
+          mkdir -p "${RUNNER_TEMP}/hc_src" diagnostics/hindcast
+          gh run download "${IN_SRC}" -R "${GH_REPO}" -n "hindcast-${IN_SRC}" -D "${RUNNER_TEMP}/hc_src"
+          for f in hindcast_report.json dating_check.csv hindcast_forecasts.csv; do
+            if [ -f "${RUNNER_TEMP}/hc_src/${f}" ]; then cp "${RUNNER_TEMP}/hc_src/${f}" diagnostics/hindcast/; fi
+          done
+          python -m pythia.tools.hindcast --db-url "data/resolver.duckdb" --rescore \
+            --rows-csv "${RUNNER_TEMP}/hc_src/hindcast_forecasts.csv" --out-dir diagnostics/hindcast
+
       - name: Run the hindcast
+        if: inputs.rescore_from_run_id == ''
         env:
           # A pull request only plans (no key, no spend).
           ANTHROPIC_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.ANTHROPIC_API_KEY || '' }}
@@ -113,6 +142,9 @@ jobs:
             echo "## Hindcast"
             if [ -f diagnostics/hindcast/hindcast_report.json ]; then
               echo '```json'; cat diagnostics/hindcast/hindcast_report.json; echo '```'
+            fi
+            if [ -f diagnostics/hindcast/hindcast_vs_reference.md ]; then
+              cat diagnostics/hindcast/hindcast_vs_reference.md
             fi
             if [ -f "$f" ]; then echo '```'; cat "$f"; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"

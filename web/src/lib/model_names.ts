@@ -10,6 +10,10 @@ const AGGREGATE_LABELS: Record<string, string> = {
   track2_anchored_v1: "Track 2 (anchored to reference pool)",
   ensemble_anchored_v1_backfill: "Ensemble (anchored, backfill)",
   track2_anchored_v1_backfill: "Track 2 (anchored, backfill)",
+  ensemble_anchored_v2: "Ensemble (anchored to reference pool v2)",
+  track2_anchored_v2: "Track 2 (anchored to reference pool v2)",
+  ensemble_anchored_v2_backfill: "Ensemble (anchored v2, backfill)",
+  track2_anchored_v2_backfill: "Track 2 (anchored v2, backfill)",
 };
 
 // Not models: sentinels written by the HS grounding log sites when no backend produced

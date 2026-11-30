@@ -289,9 +289,12 @@ def test_retention_outlives_the_sixth_horizon_of_a_window() -> None:
     kept = {r[0] for r in con.execute("SELECT forecast_issue_date FROM conflict_forecasts").fetchall()}
     assert date(2026, 7, 1) in kept
     assert KEEP_VINTAGES_PER_SOURCE >= 8
+    # Dec 2026: the outside-forecast backtest needs a long record.
+    assert KEEP_VINTAGES_PER_SOURCE >= 36
 
-    for extra in range(20):
-        con.execute("INSERT INTO conflict_forecasts VALUES ('VIEWS', ?)", [date(2030, 1, 1 + extra)])
+    for extra in range(KEEP_VINTAGES_PER_SOURCE + 5):
+        con.execute("INSERT INTO conflict_forecasts VALUES ('VIEWS', ?)",
+                    [date(2030 + extra // 12, extra % 12 + 1, 1)])
     prune_old_vintages(con, ["VIEWS"])
     n = con.execute("SELECT COUNT(DISTINCT forecast_issue_date) FROM conflict_forecasts").fetchone()[0]
     assert n == KEEP_VINTAGES_PER_SOURCE

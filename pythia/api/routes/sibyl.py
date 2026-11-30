@@ -319,8 +319,15 @@ def sibyl_questions(
 
 
 def _standard_spd_by_month(con, run_id: str, question_id: str) -> Dict[str, Any]:
-    """Preferred standard-track aggregate for the overlay chart."""
-    for model_name in _STANDARD_MODEL_PREFERENCE:
+    """Preferred standard-track aggregate for the overlay chart (the primary
+    map's override first, pythia/primary_aggregate.py)."""
+    try:
+        from sibyl.spd import _standard_chain
+
+        chain = _standard_chain(con, question_id)
+    except Exception:  # noqa: BLE001
+        chain = tuple(_STANDARD_MODEL_PREFERENCE)
+    for model_name in chain:
         rows = _execute(
             con,
             """

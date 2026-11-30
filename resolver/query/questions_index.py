@@ -18,6 +18,15 @@ if not LOGGER.handlers:  # pragma: no cover - silence library default
     LOGGER.addHandler(logging.NullHandler())
 
 
+
+def _chosen_model_cte(con, source: str, *, run_col: str | None = None) -> str:
+    """``chosen_model``: one aggregate per question by the primary map
+    (pythia/primary_aggregate.py), the run's stamp first where there is one."""
+    from pythia.primary_aggregate import sql_chosen_model_cte, stamp_table_ready
+
+    return sql_chosen_model_cte("chosen_model", source, run_col=run_col,
+                                stamped=bool(run_col) and stamp_table_ready(con))
+
 def compute_questions_forecast_summary(
     conn,
     *,
@@ -194,19 +203,7 @@ def compute_questions_forecast_summary(
                          AND lr.run_id = base.run_id
                         WHERE lr.rn = 1
                     ),
-                    chosen_model AS (
-                        SELECT
-                          question_id,
-                          CASE
-                            WHEN SUM(CASE WHEN model_name = 'ensemble_bayesmc_v2' THEN 1 ELSE 0 END) > 0
-                              THEN 'ensemble_bayesmc_v2'
-                            WHEN SUM(CASE WHEN model_name = 'ensemble_mean_v2' THEN 1 ELSE 0 END) > 0
-                              THEN 'ensemble_mean_v2'
-                            ELSE MIN(model_name)
-                          END AS chosen_model
-                        FROM scoped
-                        GROUP BY question_id
-                    ),
+                    {_chosen_model_cte(conn, "scoped", run_col="run_id")},
                     filtered AS (
                         SELECT scoped.*
                         FROM scoped
@@ -319,19 +316,7 @@ def compute_questions_forecast_summary(
                     WITH base AS (
                         {base_sql}
                     ),
-                    chosen_model AS (
-                        SELECT
-                          question_id,
-                          CASE
-                            WHEN SUM(CASE WHEN model_name = 'ensemble_bayesmc_v2' THEN 1 ELSE 0 END) > 0
-                              THEN 'ensemble_bayesmc_v2'
-                            WHEN SUM(CASE WHEN model_name = 'ensemble_mean_v2' THEN 1 ELSE 0 END) > 0
-                              THEN 'ensemble_mean_v2'
-                            ELSE MIN(model_name)
-                          END AS chosen_model
-                        FROM base
-                        GROUP BY question_id
-                    ),
+                    {_chosen_model_cte(conn, "base", run_col="run_id" if run_col else None)},
                     filtered AS (
                         SELECT base.*
                         FROM base

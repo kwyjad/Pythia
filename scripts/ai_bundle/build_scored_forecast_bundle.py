@@ -63,6 +63,8 @@ AGGREGATE_MODEL_NAMES = {
     # Dec 2026: the anchored aggregates (pythia.forecast_names).
     "ensemble_anchored_v1", "track2_anchored_v1",
     "ensemble_anchored_v1_backfill", "track2_anchored_v1_backfill",
+    "ensemble_anchored_v2", "track2_anchored_v2",
+    "ensemble_anchored_v2_backfill", "track2_anchored_v2_backfill",
 }
 # Ranking preference for case-study selection (mirrors the dashboard's
 # STANDARD_MODEL_PREFERENCE, mean-first because binary scores only exist
@@ -1346,6 +1348,16 @@ def _lineups_seen(staging: Path, summaries: list[dict[str, Any]]) -> dict[str, A
 _PRIMARY_AGGREGATES = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
 
 
+def _primary_candidates() -> tuple:
+    """Every aggregate the primary map can choose (pythia/primary_aggregate.py)."""
+    try:
+        from pythia import primary_aggregate as _pa
+
+        return tuple(_pa.all_candidates())
+    except Exception:  # noqa: BLE001
+        return _PRIMARY_AGGREGATES
+
+
 _SHARPNESS_REFERENCES = (
     "__ext_climatology",
     "__ext_persistence",
@@ -1360,6 +1372,10 @@ _SHARPNESS_REFERENCES = (
     "track2_anchored_v1",
     "ensemble_anchored_v1_backfill",
     "track2_anchored_v1_backfill",
+    "ensemble_anchored_v2",
+    "track2_anchored_v2",
+    "ensemble_anchored_v2_backfill",
+    "track2_anchored_v2_backfill",
 )
 
 
@@ -1377,12 +1393,17 @@ def _sharpness_lines(fvo_rows: list[dict[str, Any]]) -> list[str]:
     for r in fvo_rows:
         if r.get("metric") == "EVENT_OCCURRENCE" or _is_indicative(r):
             continue
-        if r.get("model_name") not in _PRIMARY_AGGREGATES + _SHARPNESS_REFERENCES:
+        if r.get("model_name") not in _primary_candidates() + _SHARPNESS_REFERENCES:
             continue
         by_q.setdefault((r["question_id"], r["horizon_m"]), {})[r["model_name"]] = r
     groups: dict[tuple, dict[str, list[dict[str, Any]]]] = {}
+    from pythia import primary_aggregate as _pa
+
     for per_model in by_q.values():
-        row = next((per_model[m] for m in _PRIMARY_AGGREGATES if m in per_model), None)
+        any_row = next(iter(per_model.values()))
+        name = _pa.choose(any_row.get("hazard_code"), any_row.get("metric"), any_row.get("track"),
+                          [m for m in per_model if m not in _SHARPNESS_REFERENCES or m in _primary_candidates()])
+        row = per_model.get(name) if name else None
         if row is None or row.get("p_modal_bucket") is None:
             continue
         g = groups.setdefault((row.get("hazard_code"), row.get("metric"), row.get("track")), {})

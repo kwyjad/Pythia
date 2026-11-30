@@ -1,0 +1,125 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+---
+# The anchored pool backfill and its report (Dec 2026, pre-13 December
+# follow-up, Part A): writes ensemble_anchored_v{1,2}_backfill /
+# track2_anchored_v{1,2}_backfill for every past production run (each run's
+# weight fitted only on outcomes known before it), scores them, and reports
+# them beside the old primary, the member mean and both reference pools on the
+# same paired question-horizons (pythia/tools/anchored_pool.py `report`).
+#
+# Read-only for the canonical DB: it works on a COPY and uploads nothing back,
+# so it is not a canonical producer and not in the pythia-resolver-db group.
+# The monthly calibration chain runs the same command on the canonical DB, so
+# the backfill rows and their scores persist from there. No model is called.
+name: Anchored pool backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_run_id:
+        description: "Optional: force the canonical DB from a specific Actions run ID"
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    paths:
+      - "pythia/tools/anchored_pool.py"
+      - "pythia/tools/conflict_breaks.py"
+      - ".github/workflows/anchored_pool_backfill.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          pip install -r python_library_requirements.txt
+
+      - name: Download canonical resolver DB
+        id: db
+        continue-on-error: true
+        uses: ./.github/actions/download-canonical-db
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          force-run-id: ${{ inputs.db_run_id }}
+
+      - name: Fall back to the published release DB
+        if: steps.db.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          if [ ! -f data/resolver.duckdb ]; then
+            gh release download pythia-data-latest -R "${GH_REPO}" \
+              -p resolver.duckdb -D data --clobber
+          fi
+
+      - name: Backfill, score and report
+        run: |
+          set -euo pipefail
+          rm -f data/resolver.duckdb.wal
+          python -m pythia.tools.anchored_pool report --db-url data/resolver.duckdb \
+            --out-dir diagnostics/anchored_pool \
+            --report-json diagnostics/anchored_pool/anchored_pool_backfill_run.json
+
+      - name: Render the report into the step summary
+        if: always()
+        run: |
+          if [ -f diagnostics/anchored_pool/anchored_pool_backfill.md ]; then
+            cat diagnostics/anchored_pool/anchored_pool_backfill.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The backfill produced no report; check the previous step's log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anchored-pool-backfill-${{ github.run_id }}
+          path: diagnostics/anchored_pool/
+          if-no-files-found: warn
+          retention-days: 45
+
+      - name: Install rclone
+        if: always() && github.event_name == 'workflow_dispatch'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone >/dev/null
+
+      - name: Archive the report to Drive
+        if: always() && github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RCLONE_CONF_B64:-}" ]; then
+            echo "::notice title=Anchored pool not archived::RCLONE_CONF_B64 is not set; the report is in the artifact only."
+            exit 0
+          fi
+          mkdir -p "${RUNNER_TEMP}/rclone"
+          printf '%s' "${RCLONE_CONF_B64}" | base64 -d > "${RUNNER_TEMP}/rclone/rclone.conf"
+          chmod 600 "${RUNNER_TEMP}/rclone/rclone.conf"
+          export RCLONE_CONFIG="${RUNNER_TEMP}/rclone/rclone.conf"
+          dest="pythia_drive:Fred_archive/anchored_pool/$(date -u +%Y-%m-%d)__gh${RUN_ID}/"
+          rclone copy --checksum diagnostics/anchored_pool/ "${dest}"
+          rm -rf "${RUNNER_TEMP}/rclone"

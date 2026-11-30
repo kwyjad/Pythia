@@ -52,11 +52,13 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from pythia.forecast_names import (
     ANCHORED_T1,
     ANCHORED_T2,
+    ANCHORED_V2_T1,
+    ANCHORED_V2_T2,
     is_non_member,
 )
 
@@ -76,6 +78,23 @@ HORIZON_GROUPS: Tuple[Tuple[str, Tuple[int, ...]], ...] = (
 BACKFILL_SUFFIX = "_backfill"
 TABLE = "anchored_pool_weights"
 AGGREGATE_BY_TRACK = {1: ANCHORED_T1, 2: ANCHORED_T2}
+#: The reference pools an anchored aggregate can start from. ``v1`` is the
+#: first pool (12-month shares + level transition); ``v2`` is ``ref_pool_v2``
+#: (12-month shares + the size-banded count bootstrap), written in shadow
+#: beside v1 with its own weights and backfill (owner decision 2026-11-30).
+POOL_VERSIONS = ("v1", "v2")
+AGGREGATE_BY_POOL_TRACK = {
+    ("v1", 1): ANCHORED_T1, ("v1", 2): ANCHORED_T2,
+    ("v2", 1): ANCHORED_V2_T1, ("v2", 2): ANCHORED_V2_T2,
+}
+REFERENCE_LABEL = {
+    "v1": "ref_pool:conflictology12_0.75+level_transition_0.25",
+    "v2": "ref_pool_v2:conflictology12_0.75+count_bootstrap_banded_0.25",
+}
+
+
+def aggregate_name(track: int, pool: str = "v1") -> str:
+    return AGGREGATE_BY_POOL_TRACK[(str(pool), 1 if int(track) < 2 else 2)]
 #: Where the member mean comes from in the backfill: the stored aggregate the
 #: live forecaster would have mixed (the calibration-weighted, recalibrated
 #: member mean of that run).
@@ -168,6 +187,8 @@ def ensure_table(con) -> None:
         )
         """
     )
+    # Added for the v2 pool (Dec 2026); a row without it is v1.
+    con.execute(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS pool_version TEXT")
 
 
 def _table_exists(con, name: str) -> bool:
@@ -186,23 +207,32 @@ def _has_column(con, table: str, column: str) -> bool:
         return False
 
 
-def load_weights(con, track: int, hazard: str = HAZARD, metric: str = METRIC) -> Dict[str, float]:
+def _pool_sql(con) -> str:
+    """The pool predicate: a row with no ``pool_version`` is v1."""
+    if _has_column(con, TABLE, "pool_version"):
+        return " AND COALESCE(pool_version, 'v1') = ?"
+    return " AND ? = 'v1'"
+
+
+def load_weights(con, track: int, hazard: str = HAZARD, metric: str = METRIC,
+                 pool: str = "v1") -> Dict[str, float]:
     """``{group: w}`` from the newest ``as_of_month``; DEFAULT_WEIGHT where absent."""
     out = {name: DEFAULT_WEIGHT for name, _ in HORIZON_GROUPS}
     if con is None or not _table_exists(con, TABLE):
         return out
     try:
+        psql = _pool_sql(con)
         rows = con.execute(
             f"""
             SELECT horizon_group, w FROM {TABLE}
             WHERE upper(hazard_code) = ? AND upper(metric) = ? AND track = ?
-              AND NOT COALESCE(is_test, FALSE)
+              AND NOT COALESCE(is_test, FALSE){psql}
               AND as_of_month = (
                   SELECT MAX(as_of_month) FROM {TABLE}
                   WHERE upper(hazard_code) = ? AND upper(metric) = ? AND track = ?
-                    AND NOT COALESCE(is_test, FALSE))
+                    AND NOT COALESCE(is_test, FALSE){psql})
             """,
-            [hazard, metric, int(track), hazard, metric, int(track)],
+            [hazard, metric, int(track), str(pool), hazard, metric, int(track), str(pool)],
         ).fetchall()
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[anchored] weights unreadable, using %.2f: %s", DEFAULT_WEIGHT, exc)
@@ -217,11 +247,13 @@ def load_weights(con, track: int, hazard: str = HAZARD, metric: str = METRIC) ->
 # The forecast itself
 # ---------------------------------------------------------------------------
 
-def reference_pool_by_horizon(con, iso3: str, window_ym: str, known_at: Any) -> Dict[int, List[float]]:
-    from pythia.tools.base_rate_spd import reference_pool_spds
+def reference_pool_by_horizon(con, iso3: str, window_ym: str, known_at: Any,
+                              pool: str = "v1") -> Dict[int, List[float]]:
+    from pythia.tools.base_rate_spd import reference_pool_spds, reference_pool_v2_spds
 
+    fn = reference_pool_v2_spds if str(pool) == "v2" else reference_pool_spds
     try:
-        spds, _src, _detail = reference_pool_spds(con, iso3, window_ym, known_at=known_at)
+        spds, _src, _detail = fn(con, iso3, window_ym, known_at=known_at)
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[anchored] reference pool unavailable for %s %s: %s", iso3, window_ym, exc)
         return {}
@@ -253,6 +285,7 @@ def anchored_for_question(
     member_by_label: Dict[str, List[float]],
     track: int,
     known_at: Any = None,
+    pool: str = "v1",
 ) -> Optional[Dict[str, Any]]:
     """The spd object to write for one live question, or None.
 
@@ -280,8 +313,8 @@ def anchored_for_question(
             if 1 <= h <= 6:
                 by_h[h] = list(vec)
                 label_for_h[h] = label
-        ref = reference_pool_by_horizon(con, iso3, window, known)
-        weights = load_weights(con, track)
+        ref = reference_pool_by_horizon(con, iso3, window, known, pool=pool)
+        weights = load_weights(con, track, pool=pool)
         mixed, missing = anchored_vectors(by_h, ref, weights)
         if missing:
             LOG.info("[anchored] %s: no reference pool for horizon(s) %s; no row written for them",
@@ -294,7 +327,8 @@ def anchored_for_question(
                 "weights": weights,
                 "missing_horizons": missing,
                 "known_at": str(known),
-                "reference": "ref_pool:conflictology12_0.75+level_transition_0.25",
+                "reference": REFERENCE_LABEL.get(str(pool), REFERENCE_LABEL["v1"]),
+                "pool_version": str(pool),
             },
         }
     except Exception as exc:  # noqa: BLE001
@@ -458,6 +492,8 @@ def load_samples(
     *,
     member_source: str = "members",
     all_production_runs: bool = False,
+    pool: str = "v1",
+    include_partial: bool = False,
 ) -> List[Sample]:
     """Resolved samples for the fit (or, with ``all_production_runs``, every
     production run's samples, used by the backfill's per-run fits).
@@ -520,7 +556,7 @@ def load_samples(
         fdate = dates.get((run, qid))
         if fdate is None:
             continue
-        if _partial_input(fdate) is True:
+        if _partial_input(fdate) is True and not include_partial:
             continue
         if member_source == "members":
             if track == 1:
@@ -533,7 +569,7 @@ def load_samples(
             continue
         ck = (g["iso3"], g["window"], fdate.isoformat())
         if ck not in ref_cache:
-            ref_cache[ck] = reference_pool_by_horizon(con, g["iso3"], g["window"], fdate)
+            ref_cache[ck] = reference_pool_by_horizon(con, g["iso3"], g["window"], fdate, pool=pool)
         ref = ref_cache[ck]
         for h, vec in members.items():
             j = outcomes.get((qid, h))
@@ -543,43 +579,54 @@ def load_samples(
             samples.append(Sample(
                 question_id=qid, run_id=run, horizon=h, member=vec, ref=r, outcome=j,
                 target_ym=_ym_add(g["window"], h - 1), forecast_date=fdate,
+                extra={"iso3": g["iso3"], "window": g["window"]},
             ))
     return samples
 
 
-def write_fits(con, track: int, fits: Sequence[GroupFit], as_of_month: str, is_test: bool = False) -> None:
+def write_fits(con, track: int, fits: Sequence[GroupFit], as_of_month: str, is_test: bool = False,
+               pool: str = "v1") -> None:
     ensure_table(con)
     con.execute(
         f"DELETE FROM {TABLE} WHERE upper(hazard_code) = ? AND upper(metric) = ? AND track = ? "
-        "AND as_of_month = ? AND COALESCE(is_test, FALSE) = ?",
-        [HAZARD, METRIC, int(track), as_of_month, bool(is_test)],
+        "AND as_of_month = ? AND COALESCE(is_test, FALSE) = ? AND COALESCE(pool_version, 'v1') = ?",
+        [HAZARD, METRIC, int(track), as_of_month, bool(is_test), str(pool)],
     )
     now = datetime.utcnow()
     for f in fits:
         con.execute(
-            f"INSERT INTO {TABLE} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"""INSERT INTO {TABLE} (hazard_code, metric, track, horizon_group, w, w_best, n_questions,
+                rps_at_w, rps_member_mean, rps_ref_pool, loo_month_rps, status, as_of_month, fitted_at,
+                is_test, pool_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [HAZARD, METRIC, int(track), f.group, f.w, f.w_best, f.n_questions,
              f.rps_at_w, f.rps_member_mean, f.rps_ref_pool, f.loo_month_rps,
-             f.status, as_of_month, now, bool(is_test)],
+             f.status, as_of_month, now, bool(is_test), str(pool)],
         )
 
 
-def fit(con, as_of_month: Optional[str] = None) -> Dict[str, Any]:
-    """Fit and store both tracks. Never raises; returns a report."""
+def fit(con, as_of_month: Optional[str] = None, pools: Sequence[str] = POOL_VERSIONS) -> Dict[str, Any]:
+    """Fit and store both tracks for every pool. Never raises; returns a report
+    (``tracks`` is v1, kept in its old shape; ``pools`` carries every pool)."""
     as_of = as_of_month or date.today().strftime("%Y-%m")
-    report: Dict[str, Any] = {"as_of_month": as_of, "tracks": {}}
-    for track in (1, 2):
-        try:
-            samples = load_samples(con, track)
-            fits = fit_groups(samples)
-            write_fits(con, track, fits, as_of)
-            report["tracks"][str(track)] = {
-                "n_samples": len(samples),
-                "groups": [f.__dict__ for f in fits],
-            }
-        except Exception as exc:  # noqa: BLE001
-            LOG.warning("[anchored] fit failed for track %d: %s", track, exc)
-            report["tracks"][str(track)] = {"error": str(exc)}
+    report: Dict[str, Any] = {"as_of_month": as_of, "tracks": {}, "pools": {}}
+    for pool in pools:
+        per: Dict[str, Any] = {}
+        for track in (1, 2):
+            try:
+                samples = load_samples(con, track, pool=pool)
+                fits = fit_groups(samples)
+                write_fits(con, track, fits, as_of, pool=pool)
+                per[str(track)] = {
+                    "n_samples": len(samples),
+                    "groups": [f.__dict__ for f in fits],
+                }
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("[anchored] fit failed for %s track %d: %s", pool, track, exc)
+                per[str(track)] = {"error": str(exc)}
+        report["pools"][pool] = per
+        if pool == "v1":
+            report["tracks"] = per
     return report
 
 
@@ -587,8 +634,8 @@ def fit(con, as_of_month: Optional[str] = None) -> Dict[str, Any]:
 # Backfill
 # ---------------------------------------------------------------------------
 
-def backfill_name(track: int) -> str:
-    return AGGREGATE_BY_TRACK[int(track)] + BACKFILL_SUFFIX
+def backfill_name(track: int, pool: str = "v1") -> str:
+    return aggregate_name(track, pool) + BACKFILL_SUFFIX
 
 
 def _outcome_known_by(target_ym: str) -> date:
@@ -634,75 +681,140 @@ def _write_vectors(con, run_id: str, question: Dict[str, Any], model_name: str,
     return n
 
 
-def backfill(con, *, dry_run: bool = False) -> Dict[str, Any]:
-    """Write the backfill aggregates for every past production run. Idempotent."""
+def _weight_sources(fits: Sequence[GroupFit]) -> Dict[str, str]:
+    """Per group, where its weight came from: ``fitted`` (its own fit),
+    ``inherited`` (a shorter group's fitted weight) or ``default`` (nothing
+    was known yet, so DEFAULT_WEIGHT)."""
+    out: Dict[str, str] = {}
+    previous = "default"
+    for f in fits:
+        if f.status == "fitted":
+            out[f.group] = "fitted"
+            previous = "inherited"
+        else:
+            out[f.group] = previous
+    return out
+
+
+@dataclass
+class BackfillPair:
+    """One backfilled (run, question, horizon): what was written and the
+    vectors it was built from, for the report."""
+    run_id: str
+    question_id: str
+    iso3: str
+    window: str
+    horizon: int
+    forecast_date: date
+    track: int
+    pool: str
+    member: List[float]
+    ref: List[float]
+    anchored: List[float]
+    w: float
+    w_source: str
+
+
+def backfill(con, *, dry_run: bool = False, pools: Sequence[str] = POOL_VERSIONS,
+             collect: Optional[List[BackfillPair]] = None) -> Dict[str, Any]:
+    """Write the backfill aggregates for every past production run, for every
+    pool. Idempotent. Each run's weights are fitted only on outcomes known
+    before that run (an outcome month counts ``ACLED_SETTLE_DAYS`` after it
+    ended); with nothing known the weight is DEFAULT_WEIGHT and the pair is
+    marked ``w_source = default``. ``collect`` receives every pair built."""
     from pythia.buckets import n_buckets_for
 
     k = n_buckets_for(METRIC)
-    report: Dict[str, Any] = {"tracks": {}}
-    for track in (1, 2):
-        source = BACKFILL_MEMBER_SOURCE[track]
-        # Training samples: every production run's resolved forecasts, member
-        # mean recomputed from raw members (the fit's own definition).
-        train_all = load_samples(con, track, all_production_runs=True)
-        # What to write: every production run's stored member mean.
-        track_sql = " AND q.track = ?" if _has_column(con, "questions", "track") else ""
-        params: List[Any] = [HAZARD, METRIC] + ([track] if track_sql else []) + [source]
-        rows = con.execute(
-            f"""
-            SELECT fr.run_id, q.question_id, upper(q.iso3), CAST(q.window_start_date AS VARCHAR),
-                   fr.model_name, fr.month_index, fr.bucket_index, fr.probability
-            FROM forecasts_raw fr JOIN questions q ON q.question_id = fr.question_id
-            WHERE upper(q.hazard_code) = ? AND upper(q.metric) = ?{track_sql}
-              AND NOT COALESCE(q.is_test, FALSE) AND NOT COALESCE(fr.is_test, FALSE)
-              AND fr.model_name = ? AND fr.probability IS NOT NULL
-            """,
-            params,
-        ).fetchall()
-        grouped: Dict[Tuple[str, str], Dict[str, Any]] = {}
-        for run, qid, iso3, window, model, h, b, p in rows:
-            g = grouped.setdefault((str(run), str(qid)), {"iso3": iso3, "window": str(window)[:7], "rows": []})
-            g["rows"].append((str(model), int(h), int(b), float(p)))
-        dates = _forecast_dates(con, grouped.keys())
-        weight_cache: Dict[Tuple[str, date], Dict[str, float]] = {}
-        n_written = n_missing = n_q = 0
-        per_run: Dict[str, Dict[str, float]] = {}
-        for (run, qid), g in sorted(grouped.items()):
-            fdate = dates.get((run, qid))
-            if fdate is None:
-                continue
-            members = _single_model_vectors(g["rows"], source, k)
-            if not members:
-                continue
-            ck = (run, fdate)
-            if ck not in weight_cache:
-                train = [s for s in train_all
-                         if s.run_id < run and _outcome_known_by(s.target_ym) < fdate]
-                fits = fit_groups(train)
-                weight_cache[ck] = {f.group: f.w for f in fits}
-                per_run[run] = weight_cache[ck]
-            weights = weight_cache[ck]
-            ref = reference_pool_by_horizon(con, g["iso3"], g["window"], fdate)
-            mixed, missing = anchored_vectors(members, ref, weights)
-            n_missing += len(missing)
-            if not mixed:
-                continue
-            n_q += 1
-            if not dry_run:
-                n_written += _write_vectors(
-                    con, run, {"question_id": qid, "iso3": g["iso3"]}, backfill_name(track), mixed,
-                    {"backfill": True, "anchored": {"weights": weights, "missing_horizons": missing,
-                                                    "known_at": fdate.isoformat(),
-                                                    "member_source": source}},
-                    False,
-                )
-        report["tracks"][str(track)] = {
-            "model_name": backfill_name(track),
-            "questions": n_q,
-            "rows_written": n_written,
-            "horizons_without_reference": n_missing,
-            "weights_by_run": per_run,
-        }
+    report: Dict[str, Any] = {"tracks": {}, "pools": {}}
+    for pool in pools:
+        per_pool: Dict[str, Any] = {}
+        for track in (1, 2):
+            source = BACKFILL_MEMBER_SOURCE[track]
+            # Training samples: every production run's resolved forecasts,
+            # member mean recomputed from raw members (the fit's own definition).
+            train_all = load_samples(con, track, all_production_runs=True, pool=pool)
+            # What to write: every production run's stored member mean.
+            track_sql = " AND q.track = ?" if _has_column(con, "questions", "track") else ""
+            params: List[Any] = [HAZARD, METRIC] + ([track] if track_sql else []) + [source]
+            rows = con.execute(
+                f"""
+                SELECT fr.run_id, q.question_id, upper(q.iso3), CAST(q.window_start_date AS VARCHAR),
+                       fr.model_name, fr.month_index, fr.bucket_index, fr.probability
+                FROM forecasts_raw fr JOIN questions q ON q.question_id = fr.question_id
+                WHERE upper(q.hazard_code) = ? AND upper(q.metric) = ?{track_sql}
+                  AND NOT COALESCE(q.is_test, FALSE) AND NOT COALESCE(fr.is_test, FALSE)
+                  AND fr.model_name = ? AND fr.probability IS NOT NULL
+                """,
+                params,
+            ).fetchall()
+            grouped: Dict[Tuple[str, str], Dict[str, Any]] = {}
+            for run, qid, iso3, window, model, h, b, p in rows:
+                g = grouped.setdefault((str(run), str(qid)),
+                                       {"iso3": iso3, "window": str(window)[:7], "rows": []})
+                g["rows"].append((str(model), int(h), int(b), float(p)))
+            dates = _forecast_dates(con, grouped.keys())
+            fit_cache: Dict[Tuple[str, date], List[GroupFit]] = {}
+            n_written = n_missing = n_q = n_pairs = n_default = 0
+            per_run: Dict[str, Dict[str, float]] = {}
+            for (run, qid), g in sorted(grouped.items()):
+                fdate = dates.get((run, qid))
+                if fdate is None:
+                    continue
+                members = _single_model_vectors(g["rows"], source, k)
+                if not members:
+                    continue
+                ck = (run, fdate)
+                if ck not in fit_cache:
+                    train = [s for s in train_all
+                             if s.run_id < run and _outcome_known_by(s.target_ym) < fdate]
+                    fit_cache[ck] = fit_groups(train)
+                    per_run[run] = {f.group: f.w for f in fit_cache[ck]}
+                fits = fit_cache[ck]
+                weights = {f.group: f.w for f in fits}
+                sources = _weight_sources(fits)
+                ref = reference_pool_by_horizon(con, g["iso3"], g["window"], fdate, pool=pool)
+                mixed, missing = anchored_vectors(members, ref, weights)
+                n_missing += len(missing)
+                if not mixed:
+                    continue
+                n_q += 1
+                for h, vec in mixed.items():
+                    grp = group_for_horizon(h)
+                    n_pairs += 1
+                    if sources.get(grp) == "default":
+                        n_default += 1
+                    if collect is not None:
+                        collect.append(BackfillPair(
+                            run_id=run, question_id=qid, iso3=str(g["iso3"]), window=g["window"],
+                            horizon=int(h), forecast_date=fdate, track=track, pool=pool,
+                            member=list(members[h]), ref=list(ref[h]), anchored=list(vec),
+                            w=float(weights.get(grp, DEFAULT_WEIGHT)),
+                            w_source=sources.get(grp, "default"),
+                        ))
+                if not dry_run:
+                    n_written += _write_vectors(
+                        con, run, {"question_id": qid, "iso3": g["iso3"]}, backfill_name(track, pool),
+                        mixed,
+                        {"backfill": True, "anchored": {"weights": weights, "weight_sources": sources,
+                                                        "missing_horizons": missing,
+                                                        "known_at": fdate.isoformat(),
+                                                        "member_source": source,
+                                                        "pool_version": pool,
+                                                        "reference": REFERENCE_LABEL[pool]}},
+                        False,
+                    )
+            per_pool[str(track)] = {
+                "model_name": backfill_name(track, pool),
+                "questions": n_q,
+                "horizons": n_pairs,
+                "horizons_with_default_weight": n_default,
+                "rows_written": n_written,
+                "horizons_without_reference": n_missing,
+                "weights_by_run": per_run,
+            }
+        report["pools"][pool] = per_pool
+        if pool == "v1":
+            report["tracks"] = per_pool
     return report
 
 
@@ -746,6 +858,274 @@ def paired_comparison(con, a: str, b: str, *, score_type: str = "crps",
     }
 
 
+# ---------------------------------------------------------------------------
+# Backfill report (pre-13 December follow-up, Part A)
+# ---------------------------------------------------------------------------
+
+#: The aggregate a track published before any switch, and the plain member
+#: mean (Track 2 has one model, so its member mean IS the published row).
+OLD_PRIMARY = {1: "ensemble_bayesmc_v2", 2: "track2_flash"}
+REPORT_FILE_MD = "anchored_pool_backfill.md"
+REPORT_FILE_JSON = "anchored_pool_backfill.json"
+
+
+def _outcomes(con) -> Dict[Tuple[str, int], int]:
+    from pythia.tools.base_rate_spd import _bucket_index_for_value
+    from pythia.tools.scoring_class import exact_outcome_clause, scored_only_clause
+
+    out: Dict[Tuple[str, int], int] = {}
+    if not _table_exists(con, "resolutions"):
+        return out
+    for qid, h, v in con.execute(
+        f"SELECT r.question_id, r.horizon_m, r.value FROM resolutions r "
+        f"WHERE r.value IS NOT NULL{scored_only_clause(con, 'r')}{exact_outcome_clause(con, 'r')}"
+    ).fetchall():
+        j = _bucket_index_for_value(float(v), METRIC)
+        if j is not None:
+            out[(str(qid), int(h))] = j
+    return out
+
+
+def _stored_vectors(con, model: str, keys: Iterable[Tuple[str, str]], k: int
+                    ) -> Dict[Tuple[str, str, int], List[float]]:
+    want = set(keys)
+    out: Dict[Tuple[str, str, int], List[float]] = defaultdict(lambda: [0.0] * k)
+    for run, qid, h, b, p in con.execute(
+        "SELECT run_id, question_id, month_index, bucket_index, probability FROM forecasts_raw "
+        "WHERE model_name = ? AND probability IS NOT NULL AND month_index BETWEEN 1 AND 6",
+        [model],
+    ).fetchall():
+        if (str(run), str(qid)) in want and 1 <= int(b) <= k:
+            out[(str(run), str(qid), int(h))][int(b) - 1] = float(p)
+    return {key: v for key, v in out.items() if sum(v) > 0}
+
+
+def score_backfill(con, pairs: Sequence[BackfillPair]) -> Dict[str, int]:
+    """Write Brier / log / RPS (``crps``) for every backfilled pair with an
+    exact, scored outcome, under its backfill name and run, as compute_scores
+    would. Idempotent: the backfill names' rows are replaced."""
+    from pythia.tools.compute_scores import _brier, _log_score, _rps
+    from pythia.tools.score_baselines import ensure_baseline_tables
+
+    ensure_baseline_tables(con)
+    outcomes = _outcomes(con)
+    names = sorted({backfill_name(p.track, p.pool) for p in pairs})
+    for name in names:
+        con.execute("DELETE FROM scores WHERE model_name = ?", [name])
+    now = datetime.utcnow()
+    written: Dict[str, int] = defaultdict(int)
+    rows = []
+    for p in pairs:
+        j = outcomes.get((p.question_id, p.horizon))
+        if j is None:
+            continue
+        name = backfill_name(p.track, p.pool)
+        for st, val in (("brier", _brier(p.anchored, j)), ("log", _log_score(p.anchored, j)),
+                        ("crps", _rps(p.anchored, j))):
+            rows.append((p.question_id, p.horizon, METRIC, st, name, float(val), p.run_id, now, False))
+        written[name] += 3
+    if rows:
+        con.executemany(
+            "INSERT INTO scores (question_id, horizon_m, metric, score_type, model_name, value, run_id, "
+            "created_at, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    return dict(written)
+
+
+def _record_runs_by_question(pairs: Sequence[BackfillPair]) -> Dict[str, str]:
+    """The forecast of record per question: its latest production run."""
+    out: Dict[str, str] = {}
+    for p in pairs:
+        if p.run_id > out.get(p.question_id, ""):
+            out[p.question_id] = p.run_id
+    return out
+
+
+def backfill_report(con, pairs: Sequence[BackfillPair]) -> Dict[str, Any]:
+    """The Part A tables per track, on one paired set of question-horizons.
+
+    Paired set: the forecast of record of each resolved question, horizons
+    where both anchored aggregates, the old primary and an exact outcome
+    exist. Every difference is paired per question with a 90% interval that
+    resamples questions, all months / breaks only / stays only.
+    """
+    from pythia.buckets import n_buckets_for
+    from pythia.tools import conflict_breaks as cb
+    from scripts.ai_bundle.error_attribution import _cluster_mean_ci
+
+    k = n_buckets_for(METRIC)
+    outcomes = _outcomes(con)
+    level_cache: Dict[Tuple[str, str, str], Optional[int]] = {}
+    report: Dict[str, Any] = {"tracks": {}}
+    for track in (1, 2):
+        tp = [p for p in pairs if p.track == track]
+        record = _record_runs_by_question(tp)
+        by_key: Dict[Tuple[str, int], Dict[str, BackfillPair]] = {}
+        for p in tp:
+            if record.get(p.question_id) == p.run_id:
+                by_key.setdefault((p.question_id, p.horizon), {})[p.pool] = p
+        primary = _stored_vectors(con, OLD_PRIMARY[track],
+                                  {(record[q], q) for q in record}, k)
+        cells = []
+        for (qid, h), per in sorted(by_key.items()):
+            if "v1" not in per or "v2" not in per:
+                continue
+            j = outcomes.get((qid, h))
+            run = per["v1"].run_id
+            pv = primary.get((run, qid, h))
+            if j is None or pv is None:
+                continue
+            a = per["v1"]
+            lb = cb.level_bucket(con, a.iso3, a.window, a.forecast_date, level_cache)
+            cells.append({
+                "qid": qid, "h": h, "cls": cb.classify(lb, j),
+                "default": "default" in (per["v1"].w_source, per["v2"].w_source),
+                "rps": {
+                    "anchored_v1": rps(per["v1"].anchored, j),
+                    "anchored_v2": rps(per["v2"].anchored, j),
+                    "old_primary": rps(pv, j),
+                    "member_mean": rps(per["v1"].member, j),
+                    "ref_pool": rps(per["v1"].ref, j),
+                    "ref_pool_v2": rps(per["v2"].ref, j),
+                },
+            })
+
+        def tables(cs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+            means: Dict[str, Any] = {}
+            for name in ("anchored_v1", "anchored_v2", "old_primary", "member_mean", "ref_pool", "ref_pool_v2"):
+                vals = [c["rps"][name] for c in cs]
+                means[name] = (sum(vals) / len(vals)) if vals else None
+            diffs: Dict[str, Any] = {}
+            for label, a, b in (
+                ("anchored_v1_minus_old_primary", "anchored_v1", "old_primary"),
+                ("anchored_v1_minus_ref_pool", "anchored_v1", "ref_pool"),
+                ("anchored_v2_minus_old_primary", "anchored_v2", "old_primary"),
+                ("anchored_v2_minus_ref_pool_v2", "anchored_v2", "ref_pool_v2"),
+                ("ref_pool_v2_minus_ref_pool", "ref_pool_v2", "ref_pool"),
+            ):
+                tagged: Dict[str, list] = {}
+                for c in cs:
+                    tagged.setdefault(c["qid"], []).append((c["rps"][a] - c["rps"][b], c["cls"]))
+                diffs[label] = cb.split_paired(tagged, ci=_cluster_mean_ci)
+            return {
+                "n_pairs": len(cs),
+                "n_questions": len({c["qid"] for c in cs}),
+                "n_breaks": sum(1 for c in cs if c["cls"] == cb.BREAK),
+                "n_stays": sum(1 for c in cs if c["cls"] == cb.STAY),
+                "mean_rps": means,
+                "diffs": diffs,
+            }
+
+        fits_now: Dict[str, Any] = {}
+        fits_partial: Dict[str, Any] = {}
+        for pool in POOL_VERSIONS:
+            try:
+                fits_now[pool] = [f.__dict__ for f in fit_groups(load_samples(con, track, pool=pool))]
+                # Sensitivity only: admit the partial-input runs the fit leaves out.
+                fits_partial[pool] = [f.__dict__ for f in fit_groups(
+                    load_samples(con, track, pool=pool, include_partial=True))]
+            except Exception as exc:  # noqa: BLE001
+                fits_now[pool] = {"error": str(exc)}
+        report["tracks"][str(track)] = {
+            "old_primary": OLD_PRIMARY[track],
+            "member_mean": BACKFILL_MEMBER_SOURCE[track],
+            "all": tables(cells),
+            "without_default_weight": tables([c for c in cells if not c["default"]]),
+            "pairs_with_default_weight": sum(1 for c in cells if c["default"]),
+            "fits_now": fits_now,
+            "fits_with_partial_input": fits_partial,
+            "reading": _weight_reading(fits_now),
+            "reading_with_partial_input": _weight_reading(fits_partial),
+        }
+    return report
+
+
+def _weight_reading(fits_now: Mapping[str, Any]) -> List[str]:
+    """Plain sentences on what the fitted member weights say."""
+    out: List[str] = []
+    for pool, fits in fits_now.items():
+        if not isinstance(fits, list):
+            continue
+        for f in fits:
+            wb, n = f.get("w_best"), int(f.get("n_questions") or 0)
+            if wb is None:
+                out.append(f"{pool} horizon {f['group']}: no resolved samples.")
+                continue
+            if wb <= 0.1:
+                what = "the members add nothing to the reference pool on these questions"
+            elif wb >= 0.5:
+                what = "the members carry at least as much as the reference pool"
+            else:
+                what = "the members add a little to the reference pool"
+            out.append(f"{pool} horizon {f['group']}: best member weight {wb:.2f} on {n} questions "
+                       f"(stored {f['w']:.2f}, {f['status']}): {what}.")
+    return out
+
+
+def render_backfill_report(report: Mapping[str, Any]) -> str:
+    from pythia.tools.conflict_breaks import format_split
+
+    lines = ["# Anchored pool backfill", "",
+             "RPS on the forecast of record of each resolved ACE/FATALITIES question, paired on the "
+             "same question-horizons. Differences are first minus second (negative: first better), "
+             "with a 90% interval resampling questions. A break is a month whose bucket differs from "
+             "the level month's; under ten pairs a split is never called.", ""]
+    names = (("anchored_v1", "anchored v1"), ("anchored_v2", "anchored v2"), ("old_primary", "old primary"),
+             ("member_mean", "member mean"), ("ref_pool", "ref pool"), ("ref_pool_v2", "ref pool v2"))
+    for track, t in sorted((report.get("tracks") or {}).items()):
+        lines.append(f"## Track {track} (old primary `{t['old_primary']}`, member mean `{t['member_mean']}`)")
+        for label, key in (("All pairs", "all"), ("Without default-weight pairs", "without_default_weight")):
+            tb = t.get(key) or {}
+            lines += ["", f"### {label}: {tb.get('n_pairs', 0)} pairs, {tb.get('n_questions', 0)} questions "
+                      f"({tb.get('n_breaks', 0)} breaks, {tb.get('n_stays', 0)} stays)", "",
+                      "| " + " | ".join(n for _, n in names) + " |",
+                      "|" + "---|" * len(names)]
+            m = tb.get("mean_rps") or {}
+            lines.append("| " + " | ".join(f"{m[k]:.4f}" if m.get(k) is not None else "n/a"
+                                           for k, _ in names) + " |")
+            lines += ["", "| difference | all months | breaks only | stays only |", "|---|---|---|---|"]
+            for dname, d in (tb.get("diffs") or {}).items():
+                lines.append(f"| {dname.replace('_', ' ')} | {format_split(d['all'])} | "
+                             f"{format_split(d['break'])} | {format_split(d['stay'])} |")
+        lines += ["", f"Pairs whose weight was the default 0.25 because nothing was known yet: "
+                      f"{t.get('pairs_with_default_weight', 0)}.", "", "### Fitted weights now", "",
+                  "| pool | horizon group | stored w | best w | questions | status | RPS at w | "
+                  "member mean | ref pool | leave-one-month-out |", "|---|---|---|---|---|---|---|---|---|---|"]
+        f2 = lambda x: f"{x:.4f}" if isinstance(x, (int, float)) else "n/a"  # noqa: E731
+        for pool, fits in (t.get("fits_now") or {}).items():
+            if not isinstance(fits, list):
+                continue
+            for f in fits:
+                wb = f.get("w_best")
+                lines.append(f"| {pool} | {f['group']} | {f['w']:.2f} | "
+                             f"{(f'{wb:.2f}' if wb is not None else 'n/a')} | {f['n_questions']} | "
+                             f"{f['status']} | {f2(f.get('rps_at_w'))} | {f2(f.get('rps_member_mean'))} | "
+                             f"{f2(f.get('rps_ref_pool'))} | {f2(f.get('loo_month_rps'))} |")
+        lines += [""] + [f"- {r}" for r in t.get("reading") or []]
+        lines += ["", "Sensitivity, admitting the partial-input forecasts the fit leaves out:", ""]
+        lines += [f"- {r}" for r in t.get("reading_with_partial_input") or []] + [""]
+    return "\n".join(lines) + "\n"
+
+
+def run_report(con, out_dir: str, *, write: bool = True) -> Dict[str, Any]:
+    """Backfill both pools, score the backfilled rows, and write the report
+    (``anchored_pool_backfill.md`` / ``.json``). ``write`` False builds the
+    pairs and report without touching forecasts_raw or scores."""
+    from pathlib import Path
+
+    pairs: List[BackfillPair] = []
+    bf = backfill(con, dry_run=not write, collect=pairs)
+    scored = score_backfill(con, pairs) if write else {}
+    rep = backfill_report(con, pairs)
+    rep["backfill"] = {pool: {t: {k: v for k, v in d.items() if k != "weights_by_run"}
+                              for t, d in per.items()} for pool, per in bf.get("pools", {}).items()}
+    rep["scores_written"] = scored
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / REPORT_FILE_JSON).write_text(json.dumps(rep, indent=2, default=str), encoding="utf-8")
+    (out / REPORT_FILE_MD).write_text(render_backfill_report(rep), encoding="utf-8")
+    return rep
+
+
 def _connect(db_url: str):
     import duckdb
 
@@ -755,11 +1135,13 @@ def _connect(db_url: str):
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=["fit", "backfill"])
+    ap.add_argument("command", choices=["fit", "backfill", "report"])
     ap.add_argument("--db-url", default=os.getenv("PYTHIA_DB_URL", ""))
     ap.add_argument("--as-of-month", default=None)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--report-json", default=None)
+    ap.add_argument("--out-dir", default="diagnostics/anchored_pool",
+                    help="report: where anchored_pool_backfill.md/.json go")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -770,6 +1152,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         if args.command == "fit":
             report = fit(con, args.as_of_month)
+        elif args.command == "report":
+            report = run_report(con, args.out_dir, write=not args.dry_run)
         else:
             report = backfill(con, dry_run=args.dry_run)
     except Exception as exc:  # noqa: BLE001

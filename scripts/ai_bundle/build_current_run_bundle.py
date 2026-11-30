@@ -314,9 +314,23 @@ def _load_deviation(con, run_id: str) -> dict[str, dict[str, dict[str, Any]]]:
     return out
 
 
-def _preferred_deviation(by_model: dict[str, dict[str, Any]] | None) -> dict[str, Any] | None:
+def _preferred_deviation(by_model: dict[str, dict[str, Any]] | None,
+                         q: dict[str, Any] | None = None) -> dict[str, Any] | None:
     if not by_model:
         return None
+    # The Interpreter's own order (names.AGGREGATE_PREFERENCE, mean first),
+    # with a primary-map override for the question's (hazard, metric, track)
+    # first (pythia/primary_aggregate.py).
+    if q is not None:
+        try:
+            from pythia import primary_aggregate as _pa
+
+            name = _pa.choose(q.get("hazard_code"), q.get("metric"), q.get("track"), by_model,
+                              base=AGGREGATE_PREFERENCE)
+            if name:
+                return by_model[name]
+        except Exception:  # noqa: BLE001
+            pass
     for pref in AGGREGATE_PREFERENCE:
         if pref in by_model:
             return by_model[pref]
@@ -438,7 +452,7 @@ def build_attention_rows(
         qid = str(q["question_id"])
         metric = str(q.get("metric") or "").upper()
         t = triage.get((str(q.get("iso3")), str(q.get("hazard_code")))) or {}
-        dev = _preferred_deviation(deviation.get(qid))
+        dev = _preferred_deviation(deviation.get(qid), q)
         js = dev.get("js_vs_baserate") if dev else None
         rc_score = t.get("regime_change_score")
         disagreement = None
@@ -740,6 +754,20 @@ def _preferred_model_for(con, run_id: str, qid: str) -> str | None:
         [run_id, qid],
     )
     present = {str(r["model_name"]) for r in rows}
+    try:
+        # The run's stamped primary where it is an override, else the
+        # Interpreter's order with the map's override first.
+        from pythia import primary_aggregate as _pa
+
+        q = rows_as_dicts(con, "SELECT hazard_code, metric, track FROM questions WHERE question_id = ?",
+                          [qid]) if column_exists(con, "questions", "track") else []
+        meta = q[0] if q else {}
+        name = _pa.primary_for(_pa.load_stamps(con), run_id, qid, meta.get("hazard_code"),
+                               meta.get("metric"), meta.get("track"), present, base=AGGREGATE_PREFERENCE)
+        if name:
+            return name
+    except Exception:  # noqa: BLE001
+        pass
     for pref in AGGREGATE_PREFERENCE:
         if pref in present:
             return pref
@@ -921,8 +949,8 @@ def build_deltas(
     prev_q_by_id = {str(q["question_id"]): q for q in previous_questions}
     prev_rows: list[dict[str, Any]] = []
     for qid, by_model in previous_deviation.items():
-        dev = _preferred_deviation(by_model)
         q = prev_q_by_id.get(qid)
+        dev = _preferred_deviation(by_model, q)
         if not dev or not q:
             continue
         row = {
@@ -1758,7 +1786,7 @@ def _augment_record(con, record: dict[str, Any], q: dict[str, Any],
             }
             for model, row in deviation_by_model.items()
         }
-        dev = _preferred_deviation(deviation_by_model)
+        dev = _preferred_deviation(deviation_by_model, q)
         if dev and dev.get("baserate_json"):
             record["baserate"] = safe_json_loads(dev.get("baserate_json"))
             record["baserate_source"] = dev.get("baserate_source")

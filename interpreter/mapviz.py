@@ -308,10 +308,7 @@ def values_from_deviation(con, run_id: str | None, *, include_test: bool) -> dic
     if run_id:
         where.append("run_id = ?")
         params.append(run_id)
-    order = " ".join(
-        f"WHEN model_name = '{m}' THEN {i}"
-        for i, m in enumerate(names.AGGREGATE_PREFERENCE)
-    )
+    order = _order_whens()
     sql = SIGNED_MOVEMENT_SQL.format(
         order=order, where=" AND ".join(where) + test_clause
     )
@@ -335,3 +332,17 @@ def country_labels(values_by_iso3: dict[str, float], *, top: int = 8) -> list[st
         key=lambda kv: (-abs(float(kv[1])), kv[0]),
     )
     return [names.country_name(iso3) for iso3, _ in ordered[:top]]
+
+
+def _order_whens() -> str:
+    """names.AGGREGATE_PREFERENCE, with a primary-map override for the row's
+    (hazard, metric, track) first (pythia/primary_aggregate.py)."""
+    try:
+        from pythia.primary_aggregate import sql_order_whens
+
+        return sql_order_whens(
+            "forecast_deviation.model_name", "forecast_deviation.hazard_code", "forecast_deviation.metric",
+            "(SELECT _pq.track FROM questions _pq WHERE _pq.question_id = forecast_deviation.question_id)",
+            base=names.AGGREGATE_PREFERENCE)
+    except Exception:  # noqa: BLE001
+        return " ".join(f"WHEN model_name = '{m}' THEN {i}" for i, m in enumerate(names.AGGREGATE_PREFERENCE))

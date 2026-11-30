@@ -69,11 +69,15 @@ HISTORY_BOOTSTRAP = 1000
 #: Below this many questions an arm or a group is "too few".
 MIN_N = 10
 
+#: The default chain; the primary per question is read through
+#: pythia/primary_aggregate.py (its stamp, else the map in force).
 PRIMARY_AGGREGATES = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
 AGGREGATES = frozenset({
     "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl",
     "ensemble_anchored_v1", "track2_anchored_v1",
     "ensemble_anchored_v1_backfill", "track2_anchored_v1_backfill",
+    "ensemble_anchored_v2", "track2_anchored_v2",
+    "ensemble_anchored_v2_backfill", "track2_anchored_v2_backfill",
 })
 REFERENCES = (
     "__ext_climatology",
@@ -440,10 +444,18 @@ class Context:
         models: dict[str, set[str]] = defaultdict(set)
         for (qid, model, _h, _st) in self.scores:
             models[qid].add(model)
-        self.primary = {
-            q: next(m for m in PRIMARY_AGGREGATES if m in ms)
-            for q, ms in models.items() if any(m in ms for m in PRIMARY_AGGREGATES)
-        }
+        # The primary per question: the aggregate stamped when its forecast of
+        # record published, else the map in force (pythia/primary_aggregate.py).
+        from pythia import primary_aggregate as _pa
+
+        stamps = _pa.load_stamps(self.con)
+        self.primary = {}
+        for q, ms in models.items():
+            meta = self.qmeta.get(q) or {}
+            name = _pa.primary_for(stamps, meta.get("run_id"), q, meta.get("hazard_code"),
+                                   meta.get("metric"), meta.get("track"), ms)
+            if name:
+                self.primary[q] = name
         self.raw_siblings = {
             q: {m[: -len("__raw")] for m in ms if m.endswith("__raw")} for q, ms in models.items()
         }
@@ -1990,6 +2002,8 @@ def build_headline(ctx: Context) -> dict[str, Any]:
                 if ref in ("__ext_climatology", "__ext_level_volatility"):
                     s, lo, hi = _cluster_skill_ci(pairs)
                     ref_block.update({"skill": _r(s), "skill_ci90_low": _r(lo), "skill_ci90_high": _r(hi)})
+                if (hz, metric) == ("ACE", "FATALITIES") and st == "crps":
+                    ref_block["by_month_class"] = _break_split(ctx, items, ref, st)
                 block["references"][ref] = ref_block
             entry["scores"][st] = block
             # The same pairing per horizon: pooling horizons hid that month 1
@@ -2023,8 +2037,9 @@ def build_headline(ctx: Context) -> dict[str, Any]:
         "method": (
             "paired (question, horizon) scores, latest run per question, within one track; "
             "skill = 1 - sum(primary)/sum(reference); 90% interval from 4000 seeded "
-            "resamples of questions; primary = ensemble_bayesmc_v2, else ensemble_mean_v2, "
-            "else track2_flash"
+            "resamples of questions; primary = the aggregate stamped when the forecast of "
+            "record published, else the map in pythia/primary_aggregate.py (default "
+            "ensemble_bayesmc_v2, else ensemble_mean_v2, else track2_flash)"
         ),
         "seed": SEED, "bootstrap": BOOTSTRAP, "min_n": MIN_N,
         "indicative_excluded": (
@@ -2034,6 +2049,44 @@ def build_headline(ctx: Context) -> dict[str, Any]:
         "questions_resolved_per_horizon": {str(h): n for h, n in sorted(by_h.items())},
         "groups": out_groups,
     }
+
+
+def _break_class(ctx: Context, qid: str, h: int) -> str | None:
+    """``break`` / ``stay`` for an ACE/FATALITIES (question, horizon):
+    whether the outcome left the level month's bucket
+    (``pythia.tools.conflict_breaks``)."""
+    cache = ctx.__dict__.setdefault("_break_cache", {})
+    key = (qid, int(h))
+    if key in cache:
+        return cache[key]
+    out = None
+    try:
+        from pythia.tools import conflict_breaks as cb
+
+        meta = ctx.qmeta.get(qid) or {}
+        o = ctx.outcomes.get((qid, int(h))) or {}
+        if meta.get("forecast_date") and meta.get("window_start_ym") and o.get("bucket0") is not None:
+            lc = ctx.__dict__.setdefault("_level_cache", {})
+            lb = cb.level_bucket(ctx.con, meta.get("iso3"), meta["window_start_ym"], meta["forecast_date"], lc)
+            out = cb.classify(lb, o["bucket0"])
+    except Exception:  # noqa: BLE001
+        out = None
+    cache[key] = out
+    return out
+
+
+def _break_split(ctx: Context, items: Sequence[tuple], ref: str, st: str) -> dict[str, Any]:
+    """Primary minus ``ref``, paired, on breaks only and stays only (Dec 2026)."""
+    from pythia.tools import conflict_breaks as cb
+
+    tagged: dict[str, list] = defaultdict(list)
+    for qid, h, _m, v in items:
+        r = ctx.scores.get((qid, ref, h, st))
+        if r is not None:
+            tagged[qid].append((v - r, _break_class(ctx, qid, h)))
+    split = cb.split_paired(tagged, ci=lambda bq: _cluster_mean_ci(bq))
+    return {k: {kk: (_r(vv, 6) if isinstance(vv, float) else vv) for kk, vv in split[k].items()}
+            for k in (cb.BREAK, cb.STAY)}
 
 
 def headline_digest_lines(headline: Mapping[str, Any]) -> list[str]:
@@ -2098,6 +2151,23 @@ def headline_digest_lines(headline: Mapping[str, Any]) -> list[str]:
                 f"| {g['hazard_code']} | {g['metric']} | T{g['track']} | {'RPS' if st == 'crps' else 'Brier'} "
                 f"| {n1} | {s1} | {n2} | {s2} |"
             )
+    cls_rows = []
+    for g in headline.get("groups") or []:
+        for st, b in sorted((g.get("scores") or {}).items()):
+            for ref, rb in sorted((b.get("references") or {}).items()):
+                mc = rb.get("by_month_class")
+                if not mc:
+                    continue
+                from pythia.tools.conflict_breaks import format_split
+
+                cls_rows.append(f"| T{g['track']} | {ref} | {format_split(mc.get('break') or {})} "
+                                f"| {format_split(mc.get('stay') or {})} |")
+    if cls_rows:
+        lines += ["", "### The months that moved (ACE/FATALITIES, RPS)", "",
+                  "_Primary minus each reference, paired: breaks are months whose bucket differs "
+                  "from the level month's, stays are months that kept it. Under ten pairs a split "
+                  "is printed with its count and never called._", "",
+                  "| track | reference | breaks only | stays only |", "|---|---|---|---|"] + cls_rows
     per_h = headline.get("questions_resolved_per_horizon") or {}
     if per_h:
         lines += ["", "Questions resolved per horizon: "

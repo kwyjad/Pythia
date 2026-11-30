@@ -4924,38 +4924,50 @@ def _maybe_write_anchored(
     resolution_source: str,
     usage: Dict[str, Any],
 ) -> None:
-    """Write ``ensemble_anchored_v1`` / ``track2_anchored_v1`` beside the
-    existing aggregates (``PYTHIA_ANCHORED_POOL``; off writes nothing).
+    """Write ``ensemble_anchored_v1`` / ``track2_anchored_v1`` and their
+    ``ref_pool_v2`` shadows ``ensemble_anchored_v2`` / ``track2_anchored_v2``
+    beside the existing aggregates (``PYTHIA_ANCHORED_POOL``; off writes nothing).
 
     ``member_mean`` is the calibration-weighted member mean exactly as
     ``aggregate_spd_v2_mean`` returned it. Nothing downstream reads the row
     yet; it is scored and compared in the scored bundle. Never raises.
     """
     try:
-        from pythia.tools.anchored_pool import anchored_for_question, anchored_pool_enabled
-        from pythia.forecast_names import ANCHORED_T1, ANCHORED_T2
+        from pythia.tools.anchored_pool import (
+            POOL_VERSIONS,
+            aggregate_name,
+            anchored_for_question,
+            anchored_pool_enabled,
+        )
 
         if not anchored_pool_enabled() or not member_mean:
             return
-        con = connect(read_only=False)
-        try:
-            obj = anchored_for_question(
-                con, question=rec, member_by_label=member_mean, track=track,
-            )
-        finally:
-            con.close()
-        if not obj:
-            return
-        _write_spd_outputs(
-            run_id,
-            question_row,
-            obj,
-            resolution_source=resolution_source,
-            usage={},
-            model_name=ANCHORED_T1 if int(track) < 2 else ANCHORED_T2,
-        )
     except Exception:  # noqa: BLE001
-        LOG.warning("anchored pool write failed for %s", rec.get("question_id"), exc_info=True)
+        LOG.warning("anchored pool unavailable for %s", rec.get("question_id"), exc_info=True)
+        return
+    # v1 on the first reference pool, and its ref_pool_v2 shadow (Dec 2026);
+    # one pool failing never costs the other.
+    for pool in POOL_VERSIONS:
+        try:
+            con = connect(read_only=False)
+            try:
+                obj = anchored_for_question(
+                    con, question=rec, member_by_label=member_mean, track=track, pool=pool,
+                )
+            finally:
+                con.close()
+            if not obj:
+                continue
+            _write_spd_outputs(
+                run_id,
+                question_row,
+                obj,
+                resolution_source=resolution_source,
+                usage={},
+                model_name=aggregate_name(track, pool),
+            )
+        except Exception:  # noqa: BLE001
+            LOG.warning("anchored pool %s write failed for %s", pool, rec.get("question_id"), exc_info=True)
 
 
 # --- Paired prompt lanes (PYTHIA_PROMPT_LANES, Dec 2026) ----------------------

@@ -171,3 +171,27 @@ def test_digest_lines_list_decide_now_first(tmp_path):
     ordered = sorted(rows, key=lambda r: {"decide_now": 1, "wait": 4}[r["next_action"]])
     text = "\n".join(ef.digest_lines(ordered))
     assert text.index("| y |") < text.index("| x |")
+
+
+def test_paired_rows_carry_breaks_and_stays(tmp_path):
+    """Part D (Dec 2026): the paired comparison on the months that moved."""
+    con = _db(tmp_path)
+    for i in range(14):
+        _add_question(con, f"q{i}", "advice", 0.2, 0.0)
+    reg = _reg(stopping_rule={"min_n_per_arm": 3, "review_by": "2030-01-01"},
+               measure={"kind": "paired_models", "a": "ensemble_anchored_v1", "b": "ensemble_bayesmc_v2",
+                        "score_type": "crps"})
+    # q0..q11 broke, q12..q13 stayed (an injected classifier; the real one
+    # reads the level month through conflict_breaks).
+    classify = lambda qid, h, run: "break" if int(str(qid)[1:]) < 12 else "stay"  # noqa: E731
+    r = ef.evaluate_entry(con, reg["experiments"][0], today=date(2026, 9, 20), classify=classify)
+    assert r["n_breaks"] == 12 and r["n_stays"] == 2
+    assert r["diff_breaks"] == pytest.approx(-0.05)
+    assert r["breaks_disagree"] is False
+    lines = ef.digest_lines([r])
+    assert any("opposite directions" in ln for ln in lines)
+
+
+def test_breaks_columns_are_in_the_csv_header():
+    for c in ("diff_breaks", "n_breaks", "diff_stays", "n_stays", "breaks_disagree"):
+        assert c in ef.FOLLOWUP_COLUMNS

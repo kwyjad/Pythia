@@ -1,0 +1,87 @@
+{
+  "models": {
+    "claude-opus-5-5": {
+      "cutoff": "2026-06",
+      "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+      "eligible_question_horizons": 214,
+      "eligible_questions": 111,
+      "sources": 111,
+      "variant_unbuildable": 0
+    },
+    "gemini-3.8-flash": {
+      "cutoff": null,
+      "source": null,
+      "eligible_question_horizons": 0,
+      "eligible_questions": 0,
+      "sources": 0,
+      "variant_unbuildable": 0,
+      "reason": "no documented knowledge cutoff: not eligible"
+    }
+  },
+  "variants": [
+    "ace_v2a",
+    "ace_v2b",
+    "ace_movecall",
+    "ace_dated",
+    "ace_hitrates",
+    "ace_blind_numbers",
+    "ace_blind_text",
+    "ace_short",
+    "ace_short_low"
+  ],
+  "dating": {
+    "sources": 111,
+    "cost_usd": 0.0,
+    "failed": 0,
+    "items": 4861,
+    "check": {
+      "n_checked": 50,
+      "n_errors": 5,
+      "error_rate": 0.1,
+      "method": "deterministic: quote found in the item, and a date the quote states agrees with the date assigned; a proxy for a human check, not a second model"
+    }
+  },
+  "hindcast_run_id": "hc_20261130T141510",
+  "jobs": 1110,
+  "estimated_usd": 57.56,
+  "run": {
+    "queued": 1110,
+    "batches": 1,
+    "ok": 1109,
+    "failed": 1,
+    "estimated_usd": 57.5626
+  },
+  "blind_lanes": {
+    "claude-opus-5-5": {
+      "numbers_minus_full": {
+        "mean": 0.0013419521009716577,
+        "lo90": -0.0001479721650027058,
+        "hi90": 0.003193477306705237,
+        "n_pairs": 214,
+        "n_questions": 111
+      },
+      "text_minus_full": {
+        "mean": 0.008400016916136115,
+        "lo90": 0.00453966892299702,
+        "hi90": 0.012432640361851518,
+        "n_pairs": 214,
+        "n_questions": 111
+      },
+      "pool_minus_full": {
+        "mean": 0.0028043429108662223,
+        "lo90": 0.0007239849499660357,
+        "hi90": 0.005043033637048636,
+        "n_pairs": 214,
+        "n_questions": 111
+      },
+      "error_corr_blind_lanes": {
+        "corr": 0.9038762200651558,
+        "n": 214
+      },
+      "error_corr_full_prompt_pair": {
+        "corr": 0.8887788393077918,
+        "n": 214
+      }
+    }
+  }
+}

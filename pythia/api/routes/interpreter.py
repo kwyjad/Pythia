@@ -59,6 +59,20 @@ def _model_preference() -> tuple[str, ...]:
 
 _MODEL_PREFERENCE = _model_preference()
 
+
+def _pref_cases(alias: str) -> str:
+    """The Interpreter's order with a primary-map override first
+    (pythia/primary_aggregate.py); exactly the order above with none set."""
+    try:
+        from pythia.primary_aggregate import sql_order_whens
+
+        return sql_order_whens(
+            f"{alias}.model_name", f"{alias}.hazard_code", f"{alias}.metric",
+            f"(SELECT _pq.track FROM questions _pq WHERE _pq.question_id = {alias}.question_id)",
+            base=_MODEL_PREFERENCE)
+    except Exception:  # noqa: BLE001
+        return " ".join(f"WHEN {alias}.model_name = '{m}' THEN {i}" for i, m in enumerate(_MODEL_PREFERENCE))
+
 _KINDS = ("current", "scored", "combined")
 
 # Columns served in list views (everything except the heavy content/figure
@@ -268,9 +282,7 @@ def interpreter_attention_map(
         return {"has_data": False, "has_movement": False, "run_id": None,
                 "rows": []}
 
-    pref_cases = " ".join(
-        f"WHEN model_name = '{m}' THEN {i}" for i, m in enumerate(_MODEL_PREFERENCE)
-    )
+    pref_cases = _pref_cases("fd")
     # A DB written before compute_deviation gained the movement columns still
     # has to serve a map. Without this guard the whole endpoint 500s on an
     # older canonical DB, which on the dashboard is indistinguishable from

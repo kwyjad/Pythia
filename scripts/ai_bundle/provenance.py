@@ -87,6 +87,20 @@ RESOLUTION_SERIES: dict[tuple[str, str], str] = {
 }
 
 
+
+def _primary_order() -> str:
+    """WHEN clauses ordering aggregates by the primary map
+    (pythia/primary_aggregate.py); the default chain with no override."""
+    try:
+        from pythia.primary_aggregate import sql_order_whens
+
+        return sql_order_whens(
+            "forecast_deviation.model_name", "forecast_deviation.hazard_code", "forecast_deviation.metric",
+            "(SELECT _pq.track FROM questions _pq WHERE _pq.question_id = forecast_deviation.question_id)")
+    except Exception:  # noqa: BLE001
+        return ("WHEN model_name = 'ensemble_bayesmc_v2' THEN 0 WHEN model_name = 'ensemble_mean_v2' THEN 1 "
+                "WHEN model_name = 'track2_flash' THEN 2")
+
 def resolution_series(hazard_code: str | None, metric: str | None) -> str:
     hz = str(hazard_code or "").upper()
     mt = str(metric or "").upper()
@@ -311,9 +325,7 @@ def _base_rate_status(con, qid: str, run_id: str | None) -> dict[str, Any]:
         rows = rows_as_dicts(
             con,
             "SELECT model_name, baserate_source FROM forecast_deviation "
-            f"WHERE question_id = ?{run_filter} ORDER BY "
-            "CASE model_name WHEN 'ensemble_bayesmc_v2' THEN 0 "
-            "WHEN 'ensemble_mean_v2' THEN 1 WHEN 'track2_flash' THEN 2 ELSE 3 END",
+            f"WHERE question_id = ?{run_filter} ORDER BY CASE {_primary_order()} ELSE 99 END",
             params,
         )
     except Exception as exc:  # noqa: BLE001

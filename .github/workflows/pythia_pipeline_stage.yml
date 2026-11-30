@@ -213,6 +213,11 @@ env:
   # existing aggregates, w x member mean + (1-w) x reference pool. Scored,
   # read by nothing downstream. "0" writes nothing. Keep in lockstep.
   PYTHIA_ANCHORED_POOL: "1"
+  # Which pooled forecast stands as "Fred's forecast" for ACE/FATALITIES on
+  # each track (pythia/primary_aggregate.py). Deliberately UNSET in production,
+  # kept in lockstep with the other workflow. To switch Track 1 to the anchored
+  # pool, set here AND there: PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1: "ensemble_anchored_v1"
+  # (Track 2: PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T2: "track2_anchored_v1").
   # Paired prompt lanes (Dec 2026, forecaster/prompt_lanes.py): the same
   # model answers each ACE/FATALITIES SPD question again under a variant
   # prompt; written as <model>__lane_<variant>, never pooled. Empty = none.

@@ -55,7 +55,7 @@ def _patch(monkeypatch, lanes_on: bool, pool_on: bool):
         "block_version": pl.LANE_BLOCK_VERSION,
     }
     monkeypatch.setattr(pl, "variant_data", lambda con, **k: dict(data, variant=k.get("variant")))
-    monkeypatch.setattr(ap, "reference_pool_by_horizon", lambda con, iso3, w, k: {h: list(REF) for h in range(1, 7)})
+    monkeypatch.setattr(ap, "reference_pool_by_horizon", lambda con, iso3, w, k, pool="v1": {h: list(REF) for h in range(1, 7)})
 
     async def fake_call(ms, prompt, **_kwargs):
         vec = LANE if "__lane_" in ms.name else PROD
@@ -118,6 +118,9 @@ def test_track1_flags_on_writes_lanes_and_anchored_and_leaves_aggregates(tmp_pat
         # 0.25 x member mean + 0.75 x reference, bucket 5 of month 1.
         b5 = [p for m, b, p in anch if m == 1 and b == 5][0]
         assert b5 == pytest.approx(0.25 * PROD[4] + 0.75 * REF[4], abs=1e-6)
+        # The ref_pool_v2 shadow is written beside it, and only with the flag on.
+        assert len(_vec(con, "fc_on", qid, "ensemble_anchored_v2")) == 42
+        assert not _vec(con, "fc_off", qid, "ensemble_anchored_v2")
         # Lane llm_calls are their own call type, never counted as spd_v2 members.
         assert con.execute(
             "SELECT COUNT(*) FROM llm_calls WHERE run_id = 'fc_on' AND call_type LIKE 'spd_lane_%'"
@@ -138,7 +141,7 @@ def test_track2_flags_on_writes_lanes_and_anchored(tmp_path, monkeypatch):
         names = {r[0] for r in con.execute(
             "SELECT DISTINCT model_name FROM forecasts_raw WHERE run_id = 'fc_t2'").fetchall()}
         assert {"track2_flash__lane_ace_v2a", "track2_flash__lane_ace_v2b", "track2_anchored_v1",
-                "track2_flash"} <= names
+                "track2_anchored_v2", "track2_flash"} <= names
         assert not any(n.startswith("claude") for n in names)
         t2 = _vec(con, "fc_t2", "SDN_ACE_FATALITIES_2026-12", "track2_flash")
         assert [p for m, b, p in t2 if m == 1] == pytest.approx(PROD)

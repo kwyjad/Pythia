@@ -15,8 +15,12 @@ canonical table ``hindcast_summary`` (``forecaster/lane_selection.py``), where
 they stay after the artifact expires.
 
 A dry-run hindcast (no model called) is skipped: its summary has no rows.
-Always exits 0; with nothing found, nothing is written and the selection
-falls back to the rule for an unrankable hindcast.
+When no artifact can be fetched (expired, or the API refused), the PINNED
+copy in ``pythia/data/hindcast_pinned/`` is used instead (run 46430691859,
+whose artifact expires on 14 December 2026, the day after the first live
+selection), and ``source.json`` says ``"source": "pinned"``; the selection's
+diagnostics record which source it read. Always exits 0; with neither, nothing
+is written and the selection falls back to the rule for an unrankable hindcast.
 
     python -m scripts.ci.fetch_hindcast_summary --repo owner/name --out-dir diagnostics/hindcast_latest
 """
@@ -38,6 +42,7 @@ from typing import Any, Dict, List, Optional
 TRUSTED_EVENTS = frozenset({"schedule", "workflow_dispatch", "workflow_run", "push"})
 WORKFLOW_FILE = "hindcast.yml"
 MAX_RUNS = 30
+PINNED_DIR = Path(__file__).resolve().parents[2] / "pythia" / "data" / "hindcast_pinned"
 
 
 def _gh_json(*args: str) -> Any:
@@ -85,12 +90,30 @@ def fetch(repo: str, out_dir: Path) -> Dict[str, Any]:
             for f in ("hindcast_summary.csv", "hindcast_report.json", "dating_check.csv"):
                 if (tmp / f).is_file():
                     shutil.copy(tmp / f, out_dir / f)
-            (out_dir / "source.json").write_text(json.dumps({"gh_run_id": rid, "created_at": r.get("created_at")}),
+            (out_dir / "source.json").write_text(json.dumps({"gh_run_id": rid, "created_at": r.get("created_at"),
+                                                             "source": "artifact"}),
                                                  encoding="utf-8")
             return {"found": True, "gh_run_id": rid, "created_at": r.get("created_at")}
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     return {"found": False, "reason": "no successful hindcast on main with a non-empty summary"}
+
+
+def use_pinned(out_dir: Path, pinned: Path = PINNED_DIR) -> Dict[str, Any]:
+    """Copy the committed summary into ``out_dir`` (the fallback)."""
+    summ = pinned / "hindcast_summary.csv"
+    if not summary_has_rows(summ):
+        return {"found": False, "reason": f"no pinned summary at {summ}"}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for f in ("hindcast_summary.csv", "hindcast_report.json", "source.json"):
+        if (pinned / f).is_file():
+            shutil.copy(pinned / f, out_dir / f)
+    try:
+        src = json.loads((pinned / "source.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        src = {}
+    return {"found": True, "gh_run_id": src.get("gh_run_id"), "created_at": src.get("created_at"),
+            "source": "pinned"}
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -102,6 +125,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         res = fetch(args.repo, Path(args.out_dir))
     except Exception as exc:  # noqa: BLE001
         res = {"found": False, "reason": f"{type(exc).__name__}: {exc}"}
+    if not res.get("found"):
+        why = res.get("reason")
+        res = use_pinned(Path(args.out_dir))
+        res["artifact_reason"] = why
+        if res.get("found"):
+            print(f"::notice title=Hindcast summary::no artifact ({why}); using the pinned summary of run "
+                  f"{res.get('gh_run_id')}")
     print(json.dumps(res))
     gh_out = os.getenv("GITHUB_OUTPUT")
     if gh_out and res.get("gh_run_id"):

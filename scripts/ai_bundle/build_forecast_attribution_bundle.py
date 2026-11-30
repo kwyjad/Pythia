@@ -1480,7 +1480,7 @@ def build_fred_vs_sibyl(
         if sib is None:
             continue
         fred_model = next(
-            (m for m in AGGREGATE_PREFERENCE if _mean_spd(con, run_id, qid, m) is not None), None
+            (m for m in _preference_for(con, run_id, q) if _mean_spd(con, run_id, qid, m) is not None), None
         )
         fred = _mean_spd(con, run_id, qid, fred_model) if fred_model else None
         jsd = _jsd_safe(fred, sib)
@@ -1528,8 +1528,26 @@ def _prior_ev(members: list[dict[str, Any]], metric: str) -> float | None:
     return round(sum(evs) / len(evs), 4) if evs else None
 
 
-def _aggregate_ev(con, run_id: str, qid: str, metric: str) -> float | None:
-    for m in AGGREGATE_PREFERENCE:
+def _preference_for(con, run_id: str, q: Mapping[str, Any]) -> tuple:
+    """The question's stamped primary first, then the map's chain
+    (pythia/primary_aggregate.py)."""
+    try:
+        from pythia import primary_aggregate as _pa
+
+        cache = _preference_for.__dict__.setdefault("_stamps", {})
+        key = id(con)
+        if key not in cache:
+            cache.clear()
+            cache[key] = _pa.load_stamps(con)
+        stamp = cache[key].get((str(run_id), str(q.get("question_id"))))
+        ch = _pa.chain(q.get("hazard_code"), q.get("metric"), q.get("track"))
+        return ((stamp,) if stamp else ()) + tuple(m for m in ch if m != stamp)
+    except Exception:  # noqa: BLE001
+        return AGGREGATE_PREFERENCE
+
+
+def _aggregate_ev(con, run_id: str, qid: str, metric: str, q: Mapping[str, Any] | None = None) -> float | None:
+    for m in (_preference_for(con, run_id, q) if q else AGGREGATE_PREFERENCE):
         vec = _mean_spd(con, run_id, qid, m)
         if vec is not None:
             return _expected_value(vec, metric)
@@ -1565,8 +1583,8 @@ def build_run_over_run(
             continue
         qid, pqid = str(q["question_id"]), str(pq["question_id"])
         metric = str(q.get("metric") or "")
-        ev_cur = _aggregate_ev(con, run_id, qid, metric)
-        ev_prev = _aggregate_ev(con, previous_run_id, pqid, metric)
+        ev_cur = _aggregate_ev(con, run_id, qid, metric, q)
+        ev_prev = _aggregate_ev(con, previous_run_id, pqid, metric, pq)
         pev_cur = _prior_ev(members_by_q.get(qid, []), metric)
         pev_prev = _prior_ev(previous["members_by_q"].get(pqid, []), metric)
         mix_cur = _class_mix(cur_ledger_by_q.get(qid, []))

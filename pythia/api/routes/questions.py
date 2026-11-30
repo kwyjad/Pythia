@@ -753,6 +753,19 @@ def _question_bundle_impl(
     bucket_labels = _bucket_labels(con, metric)
     bucket_centroids = _bucket_centroids(con, metric, hazard_code, len(bucket_labels))
 
+    primary_model: Optional[str] = None
+    try:
+        from pythia import primary_aggregate as _pa
+
+        names = {str(r.get("model_name")) for r in ensemble_spd if r.get("model_name")}
+        if names:
+            primary_model = _pa.primary_for(
+                _pa.load_stamps(con), resolved_forecaster_run_id, question_id,
+                (question or {}).get("hazard_code"), (question or {}).get("metric"),
+                (question or {}).get("track"), names)
+    except Exception:  # noqa: BLE001
+        primary_model = None
+
     response = QuestionBundleResponse(
         question=question,
         hs=HsBundle(
@@ -770,6 +783,7 @@ def _question_bundle_impl(
             scenario_writer=scenario_writer,
             bucket_labels=bucket_labels,
             bucket_centroids=bucket_centroids,
+            primary_model=primary_model,
         ),
         context=ContextBundle(question_context=question_context, resolutions=resolutions, scores=scores),
         llm_calls=llm_calls_bundle,

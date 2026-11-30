@@ -44,12 +44,18 @@ BLIND_COLUMNS = ["base_model", "comparison", "mean", "lo90", "hi90", "n_pairs", 
 NEXT_ACTIONS = ("wait", "decide_now", "overdue", "unregistered", "no_data", "none")
 #: Columns on the forecast tables that mark an experiment arm.
 ARM_COLUMNS = ("advice_arm", "rc_shift_arm", "adversarial_arm", "prompt_variant")
+#: The default chain; arm comparisons read the primary per question through
+#: pythia/primary_aggregate.py (its stamp, else the map in force).
 PRIMARY = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
 FOLLOWUP_COLUMNS = [
     "id", "status", "next_action", "rule_says", "metric", "comparison", "arm_a", "arm_b",
     "n_a", "n_b", "diff", "lo90", "hi90", "paired", "first_run", "rounds_since_first_run",
     "rounds_in_decide", "min_n_per_arm", "projected_round", "review_by", "stamped_rows",
     "judged_in", "live_status", "note",
+    # The months that moved (Dec 2026, pre-13 December follow-up): the paired
+    # comparison on breaks only and on stays only, ACE/FATALITIES pairs.
+    "diff_breaks", "lo90_breaks", "hi90_breaks", "n_breaks",
+    "diff_stays", "lo90_stays", "hi90_stays", "n_stays", "breaks_disagree",
 ]
 
 
@@ -230,33 +236,41 @@ def measure_arm_column(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     scope, params = _scope_sql(m)
     sc = _score_col(m.get("score_type") or "crps")
     rec = _record_clause(con, "s")
+    from pythia import primary_aggregate as _pa
+
+    cands = _pa.all_candidates()
     rows = con.execute(
         f"""
         WITH arm AS (
             SELECT run_id, question_id, MAX({col}) AS arm FROM {arm_table}
             WHERE {col} IS NOT NULL GROUP BY 1, 2
         )
-        SELECT s.question_id, s.model_name, arm.arm, s.value
+        SELECT s.question_id, s.model_name, arm.arm, s.value, s.run_id,
+               upper(q.hazard_code), upper(q.metric), q.track
         FROM scores s
         JOIN questions q ON q.question_id = s.question_id
         JOIN resolutions r ON r.question_id = s.question_id AND r.horizon_m = s.horizon_m
         JOIN arm ON arm.run_id = s.run_id AND arm.question_id = s.question_id
-        WHERE s.score_type = ? AND s.model_name IN ({",".join("?" for _ in PRIMARY)})
+        WHERE s.score_type = ? AND s.model_name IN ({",".join("?" for _ in cands)})
           AND NOT COALESCE(q.is_test, FALSE){scope}{rec}{_scored_clause(con)}
         """,
-        [sc, *PRIMARY, *params],
+        [sc, *cands, *params],
     ).fetchall()
-    # One aggregate per question: the first of PRIMARY present.
+    # One aggregate per question: its stamped primary, else the map's
+    # (pythia/primary_aggregate.py).
     per_q: Dict[str, Dict[str, Tuple[str, List[float]]]] = {}
-    for qid, model, arm, v in rows:
+    ident: Dict[str, Tuple[Any, Any, Any, Any]] = {}
+    for qid, model, arm, v, run, hz, met, tr in rows:
         per_q.setdefault(str(qid), {}).setdefault(str(model), (str(arm), []))[1].append(float(v))
+        ident[str(qid)] = (run, hz, met, tr)
+    stamps = _pa.load_stamps(con)
     by_arm: Dict[str, Dict[str, List[float]]] = {}
     for qid, per_model in per_q.items():
-        for name in PRIMARY:
-            if name in per_model:
-                arm, vals = per_model[name]
-                by_arm.setdefault(arm, {})[qid] = vals
-                break
+        run, hz, met, tr = ident[qid]
+        name = _pa.primary_for(stamps, run, qid, hz, met, tr, per_model)
+        if name:
+            arm, vals = per_model[name]
+            by_arm.setdefault(arm, {})[qid] = vals
     stamped = con.execute(
         f"SELECT COUNT(*) FROM {arm_table} WHERE {col} IN (?, ?)", [m["a"], m["b"]]
     ).fetchone()[0]
@@ -265,8 +279,76 @@ def measure_arm_column(con, m: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _diffs_by_q(rows) -> Dict[str, List[float]]:
     out: Dict[str, List[float]] = {}
-    for qid, _m, a, b in rows:
+    for r in rows:
+        qid, a, b = r[0], r[2], r[3]
         out.setdefault(str(qid), []).append(float(a) - float(b))
+    return out
+
+
+class _BreakClassifier:
+    """``break`` / ``stay`` / None per (question, horizon, run), for
+    ACE/FATALITIES questions (``pythia.tools.conflict_breaks``). The forecast
+    date is the run's own ``forecasts_ensemble.created_at``; a reference row
+    (no run) takes its question's forecast of record."""
+
+    def __init__(self, con):
+        self.con = con
+        self._q: Optional[Dict[str, Tuple[str, str]]] = None
+        self._dates: Dict[Tuple[str, str], Any] = {}
+        self._record: Dict[str, str] = {}
+        self._out: Dict[Tuple[str, int], Optional[int]] = {}
+        self._level_cache: Dict[Tuple, Optional[int]] = {}
+
+    def _load(self) -> None:
+        self._q = {}
+        try:
+            for qid, iso3, ws in self.con.execute(
+                "SELECT question_id, upper(iso3), CAST(window_start_date AS VARCHAR) FROM questions "
+                "WHERE upper(hazard_code) = 'ACE' AND upper(metric) = 'FATALITIES'"
+            ).fetchall():
+                self._q[str(qid)] = (str(iso3), str(ws)[:7])
+            for run, qid, ts in self.con.execute(
+                "SELECT run_id, question_id, MIN(created_at) FROM forecasts_ensemble "
+                "WHERE NOT COALESCE(is_test, FALSE) GROUP BY 1, 2"
+            ).fetchall():
+                if str(qid) in self._q and ts is not None:
+                    self._dates[(str(run), str(qid))] = ts
+                    if str(run) > self._record.get(str(qid), ""):
+                        self._record[str(qid)] = str(run)
+            from pythia.tools.base_rate_spd import _bucket_index_for_value
+
+            for qid, h, v in self.con.execute(
+                "SELECT question_id, horizon_m, value FROM resolutions WHERE value IS NOT NULL"
+            ).fetchall():
+                if str(qid) in self._q:
+                    self._out[(str(qid), int(h))] = _bucket_index_for_value(float(v), "FATALITIES")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __call__(self, qid: Any, h: Any, run: Any) -> Optional[str]:
+        from pythia.tools import conflict_breaks as cb
+
+        if self._q is None:
+            self._load()
+        qid = str(qid)
+        if qid not in (self._q or {}) or h is None:
+            return None
+        run = str(run) if run else self._record.get(qid)
+        when = self._dates.get((str(run), qid)) if run else None
+        if when is None:
+            return None
+        iso3, window = self._q[qid]
+        lb = cb.level_bucket(self.con, iso3, window, when, self._level_cache)
+        return cb.classify(lb, self._out.get((qid, int(h))))
+
+
+def _tagged(rows, classify) -> Dict[str, List[Tuple[float, Optional[str]]]]:
+    out: Dict[str, List[Tuple[float, Optional[str]]]] = {}
+    for r in rows:
+        if len(r) < 6:
+            continue
+        qid, a, b, h, run = r[0], r[2], r[3], r[4], r[5]
+        out.setdefault(str(qid), []).append((float(a) - float(b), classify(qid, h, run)))
     return out
 
 
@@ -275,7 +357,7 @@ def measure_paired_models(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     sc = _score_col(m.get("score_type") or "crps")
     rows = con.execute(
         f"""
-        SELECT sa.question_id, sa.model_name, sa.value, sb.value
+        SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
         FROM scores sa
         JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
@@ -294,7 +376,7 @@ def measure_paired_models(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     ).fetchone()[0] if _has_table(con, "forecasts_raw") else 0
     if not stamped and _has_table(con, "scores"):
         stamped = con.execute("SELECT COUNT(*) FROM scores WHERE model_name = ?", [m["a"]]).fetchone()[0]
-    return {"by_arm": {m["a"]: by_q, m["b"]: by_q}, "paired_diffs": by_q,
+    return {"by_arm": {m["a"]: by_q, m["b"]: by_q}, "paired_diffs": by_q, "rows": rows,
             "stamped": int(stamped or 0), "paired": True}
 
 
@@ -304,7 +386,7 @@ def measure_paired_suffix(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     sb = str(m.get("suffix_b") or "__raw")
     rows = con.execute(
         f"""
-        SELECT sa.question_id, sa.model_name, sa.value, sb.value
+        SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
         FROM scores sa
         JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
@@ -322,7 +404,7 @@ def measure_paired_suffix(con, m: Mapping[str, Any]) -> Dict[str, Any]:
         "SELECT COUNT(*) FROM forecasts_raw WHERE model_name LIKE ? ESCAPE '\\'",
         ["%" + sb.replace("_", "\\_")],
     ).fetchone()[0] if _has_table(con, "forecasts_raw") else 0
-    return {"by_arm": {"corrected": by_q, "uncorrected": by_q}, "paired_diffs": by_q,
+    return {"by_arm": {"corrected": by_q, "uncorrected": by_q}, "paired_diffs": by_q, "rows": rows,
             "stamped": int(stamped or 0), "paired": True}
 
 
@@ -352,7 +434,7 @@ def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     base_marker = ("__lane_" + str(m["vs_variant"])) if m.get("vs_variant") else ""
     rows = con.execute(
         f"""
-        SELECT sa.question_id, sa.model_name, sa.value, sb.value
+        SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
         FROM scores sa
         JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
@@ -380,7 +462,7 @@ def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
                 names,
             ).fetchone()[0]
     other = str(m["vs_variant"]) if m.get("vs_variant") else "production"
-    return {"by_arm": {"lane": by_q, other: by_q}, "paired_diffs": by_q,
+    return {"by_arm": {"lane": by_q, other: by_q}, "paired_diffs": by_q, "rows": rows,
             "stamped": int(stamped or 0), "paired": True}
 
 
@@ -557,7 +639,27 @@ def _crossing_round(first_by_q: Mapping[str, str], qids_a: Sequence[str], qids_b
     return max(rounds_a[threshold - 1], rounds_b[threshold - 1])
 
 
-def evaluate_entry(con, entry: Mapping[str, Any], *, today: date) -> Dict[str, Any]:
+def _break_columns(rows, classify) -> Dict[str, Any]:
+    """The breaks-only and stays-only paired comparison, and whether it points
+    the other way from all months. Empty where no pair is classifiable."""
+    from pythia.tools import conflict_breaks as cb
+
+    tagged = _tagged(rows or [], classify)
+    if not any(cls for v in tagged.values() for _d, cls in v):
+        return {}
+    split = cb.split_paired(tagged, ci=_ci_paired)
+    bk, st = split[cb.BREAK], split[cb.STAY]
+    return {
+        "diff_breaks": bk["mean"], "lo90_breaks": bk["lo90"], "hi90_breaks": bk["hi90"],
+        "n_breaks": bk["n_pairs"],
+        "diff_stays": st["mean"], "lo90_stays": st["lo90"], "hi90_stays": st["hi90"],
+        "n_stays": st["n_pairs"],
+        "breaks_disagree": cb.opposite_directions(split),
+    }
+
+
+def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
+                   classify: Optional[Any] = None) -> Dict[str, Any]:
     eid = entry.get("id")
     status = str(entry.get("status") or "running")
     rule = entry.get("stopping_rule") or {}
@@ -608,6 +710,11 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date) -> Dict[str, A
         row["n_b"] = len(by.get(b) or {})
         if res.get("paired"):
             d, lo, hi = _ci_paired(res.get("paired_diffs") or {})
+            if res.get("rows"):
+                try:
+                    row.update(_break_columns(res["rows"], classify or _BreakClassifier(con)))
+                except Exception as exc:  # noqa: BLE001
+                    res.setdefault("reason", f"breaks split failed: {type(exc).__name__}")
         else:
             d, lo, hi = _ci_unpaired(by.get(a) or {}, by.get(b) or {})
         row["diff"], row["lo90"], row["hi90"] = d, lo, hi
@@ -728,7 +835,8 @@ def unregistered_rows(con, register: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
 def followup_rows(con, register: Mapping[str, Any], *, today: Optional[date] = None) -> List[Dict[str, Any]]:
     today = today or date.today()
-    rows = [evaluate_entry(con, e, today=today) for e in register.get("experiments") or []]
+    classify = _BreakClassifier(con)
+    rows = [evaluate_entry(con, e, today=today, classify=classify) for e in register.get("experiments") or []]
     for r in unregistered_rows(con, register):
         full = {k: None for k in FOLLOWUP_COLUMNS}
         full.update(r)
@@ -1102,6 +1210,14 @@ def digest_lines(rows: Sequence[Mapping[str, Any]]) -> List[str]:
             f"| {diff} | {_fmt(r.get('rounds_since_first_run'))} | {_fmt(r.get('projected_round'))} "
             f"| {note} |"
         )
+    flips = [str(r.get("id")) for r in rows if r.get("breaks_disagree")]
+    lines.append("")
+    if flips:
+        lines.append("All months and breaks only point in opposite directions for: "
+                     + ", ".join(flips) + " (see `diff_breaks` in `experiment_followup.csv`).")
+    else:
+        lines.append("No experiment's all-months and breaks-only verdicts point in opposite directions "
+                     "(a split under ten pairs is never called).")
     return lines
 
 

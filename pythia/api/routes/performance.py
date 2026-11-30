@@ -843,6 +843,20 @@ def sibyl_comparison(
 
     _tf_s = _test_filter(include_test, "s")
     pref = list(_STANDARD_MODEL_PREFERENCE)
+    # A primary-map override (pythia/primary_aggregate.py) joins the baselines
+    # and ranks first for its own (hazard, metric, track); none set, unchanged.
+    try:
+        from pythia import primary_aggregate as _pa
+
+        pref += [m for m in _pa.overrides().values() if m not in pref]
+        _std_order = _pa.sql_order_whens(
+            "s.model_name",
+            "(SELECT _sq.hazard_code FROM questions _sq WHERE _sq.question_id = s.question_id)",
+            "(SELECT _sq.metric FROM questions _sq WHERE _sq.question_id = s.question_id)",
+            "(SELECT _sq.track FROM questions _sq WHERE _sq.question_id = s.question_id)",
+            base=_STANDARD_MODEL_PREFERENCE)
+    except Exception:  # noqa: BLE001
+        _std_order = " ".join(f"WHEN s.model_name = '{m}' THEN {i}" for i, m in enumerate(pref))
     # Trusted, code-controlled constants — safe to inline. Kept single-sourced
     # from sibyl.config so the baseline set never drifts from the Sibyl track.
     pref_in = ", ".join("'" + m.replace("'", "''") + "'" for m in pref)
@@ -991,9 +1005,7 @@ def sibyl_comparison(
              {_run_col} AS run_id,
              ROW_NUMBER() OVER (
                PARTITION BY s.question_id, s.horizon_m, s.score_type, {_run_col}
-               ORDER BY CASE s.model_name
-                 {" ".join(f"WHEN '{m}' THEN {i}" for i, m in enumerate(pref))}
-                 ELSE 99 END
+               ORDER BY CASE {_std_order} ELSE 99 END
              ) AS rn
       FROM scores s
       WHERE s.model_name IN ({pref_in}) {baseline_filter}{_tf_s}

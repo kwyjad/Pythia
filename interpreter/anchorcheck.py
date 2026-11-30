@@ -42,6 +42,20 @@ from interpreter import config, names
 LOGGER = logging.getLogger(__name__)
 
 
+def _order_whens() -> str:
+    """names.AGGREGATE_PREFERENCE, with a primary-map override for the row's
+    (hazard, metric, track) first (pythia/primary_aggregate.py)."""
+    try:
+        from pythia.primary_aggregate import sql_order_whens
+
+        return sql_order_whens(
+            "forecast_deviation.model_name", "forecast_deviation.hazard_code", "forecast_deviation.metric",
+            "(SELECT _pq.track FROM questions _pq WHERE _pq.question_id = forecast_deviation.question_id)",
+            base=names.AGGREGATE_PREFERENCE)
+    except Exception:  # noqa: BLE001
+        return " ".join(f"WHEN model_name = '{m}' THEN {i}" for i, m in enumerate(names.AGGREGATE_PREFERENCE))
+
+
 def _percentile(values: list[float], q: float) -> float | None:
     if not values:
         return None
@@ -59,10 +73,7 @@ def _percentile(values: list[float], q: float) -> float | None:
 def anchor_rows(con, *, include_test: bool) -> list[dict[str, Any]]:
     """One row per (question, best-available aggregate) with its anchor."""
     test_clause = "" if include_test else " AND COALESCE(is_test, FALSE) = FALSE"
-    order = " ".join(
-        f"WHEN model_name = '{m}' THEN {i}"
-        for i, m in enumerate(names.AGGREGATE_PREFERENCE)
-    )
+    order = _order_whens()
     sql = f"""
         WITH ranked AS (
             SELECT question_id, run_id, hazard_code, metric, baserate_n_obs,

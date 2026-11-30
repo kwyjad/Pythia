@@ -36,6 +36,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+
+def _chosen_model_cte(name: str, source: str, *, metric_literal: str | None = None) -> str:
+    """One aggregate per question by the primary map (pythia/primary_aggregate.py):
+    bayesmc, else mean, else track2_flash, unless an override names another;
+    never ``sibyl`` or an anchored shadow by accident of spelling."""
+    from pythia.primary_aggregate import sql_chosen_model_cte
+
+    return sql_chosen_model_cte(name, source, metric_literal=metric_literal)
+
 def _get_risk_index_binary(
     con,
     metric_upper: str,
@@ -118,17 +127,7 @@ def _get_risk_index_binary(
             AND fe.{prob_col} IS NOT NULL
             {bucket_filter}
         ),
-        chosen_model_b AS (
-          SELECT question_id,
-            CASE
-              WHEN SUM(CASE WHEN model_name = 'ensemble_bayesmc_v2' THEN 1 ELSE 0 END) > 0
-                THEN 'ensemble_bayesmc_v2'
-              WHEN SUM(CASE WHEN model_name = 'ensemble_mean_v2' THEN 1 ELSE 0 END) > 0
-                THEN 'ensemble_mean_v2'
-              ELSE MIN(model_name)
-            END AS chosen_model
-          FROM base_b GROUP BY question_id
-        ),
+        {_chosen_model_cte("chosen_model_b", "base_b", metric_literal="'EVENT_OCCURRENCE'")},
         binary_probs AS (
           SELECT base_b.iso3, base_b.hazard_code, base_b.m, base_b.p
           FROM base_b
@@ -502,20 +501,8 @@ def get_risk_index(
         )
         """
         else:
-            base_cte += """
-        , chosen_model AS (
-          SELECT
-            question_id,
-            CASE
-              WHEN SUM(CASE WHEN model_name = 'ensemble_bayesmc_v2' THEN 1 ELSE 0 END) > 0
-                THEN 'ensemble_bayesmc_v2'
-              WHEN SUM(CASE WHEN model_name = 'ensemble_mean_v2' THEN 1 ELSE 0 END) > 0
-                THEN 'ensemble_mean_v2'
-              ELSE MIN(model_name)
-            END AS chosen_model
-          FROM base
-          GROUP BY question_id
-        ),
+            base_cte += f"""
+        , {_chosen_model_cte("chosen_model", "base")},
         filtered AS (
           SELECT base.*
           FROM base

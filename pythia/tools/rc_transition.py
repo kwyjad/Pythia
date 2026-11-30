@@ -38,8 +38,19 @@ question is fitted only on questions whose outcome months were known
 (``ACLED_SETTLE_DAYS`` after month end) before that question's forecast date,
 so the reference never sees its own outcome.
 
+Movement (Dec 2026, pre-13 December follow-up, Part E): batch 2 found the
+flag does not predict DIRECTION. ``rc_movement`` asks whether it predicts that
+anything moves: per RC level, the share of resolved questions whose count left
+its start bucket (one or more buckets, and two or more, either direction) at
+any of months 1 to 3, against unflagged questions in the same activity band
+(``base_rate_spd.COUNT_SIZE_BANDS``). Shares carry Wilson intervals, the
+difference Newcombe's; the all-bands row standardises the unflagged share to
+the flagged questions' band mix (the MOVER combination of the band intervals).
+Below ``MIN_SEPARATION_N`` questions on either side a cell is reported and
+never called. Routing is not changed by any of it.
+
 CLI: ``python -m pythia.tools.rc_transition fit --db-url ...`` writes the
-table and prints the report. Read-only on everything else.
+tables and prints the report. Read-only on everything else.
 """
 
 from __future__ import annotations
@@ -337,6 +348,131 @@ def fit_cells(samples: Sequence[Sample]) -> Dict[Tuple[int, str, int], Dict[str,
     return out
 
 
+# ---------------------------------------------------------------------------
+# Movement: does the flag predict that anything moves? (Part E)
+# ---------------------------------------------------------------------------
+
+MOVEMENT_TABLE = "rc_movement"
+ALL_BANDS = -1
+
+
+def _band_of_bucket(b: int) -> int:
+    from pythia.tools.base_rate_spd import COUNT_SIZE_BANDS
+
+    for i, members in enumerate(COUNT_SIZE_BANDS):
+        if int(b) in members:
+            return i
+    return len(COUNT_SIZE_BANDS) - 1
+
+
+def question_moves(samples: Sequence[Sample]) -> Dict[str, Dict[str, Any]]:
+    """Per question: its flag level, start band, and whether its count moved
+    one or more / two or more buckets (either way) at any resolved month 1-3."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for s in samples:
+        q = out.setdefault(s.question_id, {"level": cell_key(s.level, s.direction)[0],
+                                           "band": _band_of_bucket(s.start_bucket),
+                                           "moved1": False, "moved2": False})
+        if abs(s.move) >= 1:
+            q["moved1"] = True
+        if abs(s.move) >= 2:
+            q["moved2"] = True
+    return out
+
+
+def _diff(k1: int, n1: int, k0: int, n0: int) -> Tuple[float, float, float]:
+    from pythia.tools.signal_hit_rates import diff_interval
+
+    return diff_interval(k1, n1, k0, n0)
+
+
+def movement_cells(samples: Sequence[Sample]) -> List[Dict[str, Any]]:
+    """Rows per (level, band) and per level over all bands (pure)."""
+    import math
+
+    qs = question_moves(samples)
+    levels = sorted({q["level"] for q in qs.values() if q["level"] > 0})
+    rows: List[Dict[str, Any]] = []
+    for lvl in levels + [POOLED]:
+        flagged = [q for q in qs.values() if (q["level"] > 0 if lvl == POOLED else q["level"] == lvl)]
+        if not flagged:
+            continue
+        bands = sorted({q["band"] for q in flagged})
+        for what in ("moved1", "moved2"):
+            parts = []
+            for b in bands:
+                f = [q for q in flagged if q["band"] == b]
+                u = [q for q in qs.values() if q["level"] == 0 and q["band"] == b]
+                k1, n1 = sum(1 for q in f if q[what]), len(f)
+                k0, n0 = sum(1 for q in u if q[what]), len(u)
+                d, lo, hi = _diff(k1, n1, k0, n0) if n0 else (float("nan"),) * 3
+                row = {"rc_level": lvl, "band": b, "moved": what, "n_flagged": n1, "k_flagged": k1,
+                       "n_unflagged": n0, "k_unflagged": k0,
+                       "share_flagged": k1 / n1 if n1 else None,
+                       "share_unflagged": k0 / n0 if n0 else None,
+                       "diff": d, "lo90": lo, "hi90": hi}
+                row["called"] = bool(n1 >= MIN_SEPARATION_N and n0 >= MIN_SEPARATION_N)
+                row["separates"] = bool(row["called"] and lo == lo and (lo > 0 or hi < 0))
+                rows.append(row)
+                parts.append(row)
+            # All bands: unflagged standardised to the flagged band mix.
+            usable = [r for r in parts if r["n_unflagged"]]
+            w = sum(r["n_flagged"] for r in usable)
+            if not w:
+                continue
+            d = sum(r["n_flagged"] * r["diff"] for r in usable) / w
+            lo = d - math.sqrt(sum(((r["n_flagged"] / w) * (r["diff"] - r["lo90"])) ** 2 for r in usable))
+            hi = d + math.sqrt(sum(((r["n_flagged"] / w) * (r["hi90"] - r["diff"])) ** 2 for r in usable))
+            n1 = sum(r["n_flagged"] for r in usable)
+            n0 = sum(r["n_unflagged"] for r in usable)
+            k1 = sum(r["k_flagged"] for r in usable)
+            exp0 = sum(r["n_flagged"] * (r["share_unflagged"] or 0.0) for r in usable) / w
+            row = {"rc_level": lvl, "band": ALL_BANDS, "moved": what, "n_flagged": n1, "k_flagged": k1,
+                   "n_unflagged": n0, "k_unflagged": sum(r["k_unflagged"] for r in usable),
+                   "share_flagged": k1 / n1 if n1 else None, "share_unflagged": exp0,
+                   "diff": d, "lo90": lo, "hi90": hi,
+                   "called": bool(n1 >= MIN_SEPARATION_N and n0 >= MIN_SEPARATION_N)}
+            row["separates"] = bool(row["called"] and (lo > 0 or hi < 0))
+            rows.append(row)
+    return rows
+
+
+def movement_sentence(rows: Sequence[Dict[str, Any]]) -> str:
+    """One sentence answering: does the flag predict that anything moves?"""
+    pooled = {r["moved"]: r for r in rows if r["rc_level"] == POOLED and r["band"] == ALL_BANDS}
+    r1 = pooled.get("moved1")
+    if not r1:
+        return "No flagged ACE/FATALITIES question with a resolved month 1-3 and an unflagged comparison yet."
+    pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
+    pp = lambda x: f"{100 * x:+.1f}"  # noqa: E731
+    head = (f"Flagged questions moved at least one bucket within months 1-3 in {pct(r1['share_flagged'])} of "
+            f"{r1['n_flagged']} cases against {pct(r1['share_unflagged'])} for unflagged questions in the same "
+            f"activity bands, {pp(r1['diff'])} points [{pp(r1['lo90'])}, {pp(r1['hi90'])}]")
+    r2 = pooled.get("moved2")
+    if r2:
+        head += (f" (two or more buckets: {pct(r2['share_flagged'])} against {pct(r2['share_unflagged'])}, "
+                 f"{pp(r2['diff'])} [{pp(r2['lo90'])}, {pp(r2['hi90'])}])")
+    if not r1["called"]:
+        verdict = "too few questions to call"
+    elif r1["separates"] and r1["lo90"] > 0:
+        verdict = "the flag predicts movement"
+    elif r1["separates"]:
+        verdict = "flagged questions move less"
+    else:
+        verdict = "the flag does not separate movement from no movement"
+    return f"{head}: {verdict}."
+
+
+def ensure_movement_table(con) -> None:
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {MOVEMENT_TABLE} (
+            source TEXT, rc_level INTEGER, band INTEGER, moved TEXT,
+            n_flagged INTEGER, k_flagged INTEGER, n_unflagged INTEGER, k_unflagged INTEGER,
+            share_flagged DOUBLE, share_unflagged DOUBLE,
+            diff DOUBLE, diff_lo90 DOUBLE, diff_hi90 DOUBLE,
+            called BOOLEAN, separates BOOLEAN, as_of_month TEXT, fitted_at TIMESTAMP)""")
+
+
 def ensure_table(con) -> None:
     con.execute(f"""
         CREATE TABLE IF NOT EXISTS {TABLE} (
@@ -385,6 +521,26 @@ def fit(con, as_of_month: Optional[str] = None) -> Dict[str, Any]:
         report["sources"][source] = {"n_samples": len(samples),
                                      "n_questions": len({s.question_id for s in samples}),
                                      "cells": rows}
+        try:
+            mrows = movement_cells(samples)
+            ensure_movement_table(con)
+            con.execute(f"DELETE FROM {MOVEMENT_TABLE} WHERE as_of_month = ? AND source = ?", [as_of, source])
+            nan = lambda x: None if x is None or x != x else float(x)  # noqa: E731
+            for r in mrows:
+                con.execute(
+                    f"INSERT INTO {MOVEMENT_TABLE} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [source, r["rc_level"], r["band"], r["moved"], r["n_flagged"], r["k_flagged"],
+                     r["n_unflagged"], r["k_unflagged"], nan(r["share_flagged"]), nan(r["share_unflagged"]),
+                     nan(r["diff"]), nan(r["lo90"]), nan(r["hi90"]), r["called"], r["separates"], as_of, now],
+                )
+            report["sources"][source]["movement"] = {
+                "sentence": movement_sentence(mrows),
+                "rows": [{k: (round(v, 4) if isinstance(v, float) and v == v else v) for k, v in r.items()}
+                         for r in mrows],
+            }
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("rc_transition: movement failed for %s: %s", source, exc)
+            report["sources"][source]["movement"] = {"error": str(exc)}
     return report
 
 

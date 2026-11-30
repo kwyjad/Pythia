@@ -223,6 +223,17 @@ forecaster:
   # class_bins / ranking.representative_values blocks here were dead config
   # with pre-2025 labels and no code consumers.
   aggregator: { strategy: "Bayes_MC", version: "1.0.0" }
+  # Which stored aggregate is THE forecast a reader shows and scores as Fred's
+  # (pythia/primary_aggregate.py). `default` is the chain every
+  # (hazard, metric, track) falls back through; `overrides` names one
+  # aggregate for one (hazard, metric, track) as "HAZARD/METRIC/TRACK": name.
+  # Empty overrides = the behaviour before Dec 2026. The env vars
+  # PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1 / _T2 win over this block
+  # (unset in both production workflows). Each forecast run stamps the
+  # aggregate that was primary when it published (primary_aggregate_stamp).
+  primary_aggregate:
+    default: ["ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"]
+    overrides: {}
 
 api:
   host: "0.0.0.0"
