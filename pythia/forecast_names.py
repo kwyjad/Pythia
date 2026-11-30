@@ -12,7 +12,8 @@ else that ``forecasts_raw`` and ``scores`` carry is scored and never a member:
 * aggregates (``ensemble_mean_v2``, ``ensemble_bayesmc_v2``, ``track2_flash``,
   ``sibyl``, and since Dec 2026 ``ensemble_anchored_v1`` / ``track2_anchored_v1``);
 * external references (``__ext_*``);
-* family-recalibration copies (``<model>__raw``, ``<model>__recal``);
+* family-recalibration copies (``<model>__raw``, ``<model>__recal``) and the
+  relative-recalibration shadow (``<model>__recal_rel``, Dec 2026);
 * prompt lanes (``<model>__lane_<variant>``, Dec 2026): the same model
   answering the same question under a variant prompt, a paired shadow.
 
@@ -44,7 +45,7 @@ AGGREGATE_NAMES = frozenset(
 ) | ANCHORED_AGGREGATES | ANCHORED_BACKFILL
 
 #: Family-recalibration copies.
-DERIVED_SUFFIXES = ("__raw", "__recal")
+DERIVED_SUFFIXES = ("__raw", "__recal", "__recal_rel")
 #: Prompt-lane copies: ``<model>__lane_<variant>``.
 LANE_MARKER = "__lane_"
 EXT_PREFIX = "__ext_"

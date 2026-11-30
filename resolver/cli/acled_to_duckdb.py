@@ -72,6 +72,46 @@ def _latest_event_date(client) -> "pd.Timestamp | None":
     return ts.normalize()
 
 
+def _store_partial_snapshot(duckdb_url: str, client, partial_rows: "pd.DataFrame") -> None:
+    """Store the month in progress as a dated partial snapshot, and the daily
+    counts, for the nowcast (``pythia/tools/acled_nowcast.py``).
+
+    Its own tables, never ``acled_monthly_fatalities``: a partial count is a
+    second reading of the level, not a month. Best effort; a failure here
+    never fails the ingest.
+    """
+    try:
+        from pythia.tools.acled_nowcast import store_snapshot
+
+        today = _current_month_start()
+        override = os.environ.get("ACLED_TODAY", "").strip()
+        snap = pd.Timestamp(override) if override else pd.Timestamp.now(tz="UTC").tz_convert(None)
+        latest = _latest_event_date(client)
+        daily = getattr(client, "daily_fatalities", None)
+        daily_rows = []
+        if daily is not None and not getattr(daily, "empty", True):
+            daily_rows = [
+                (str(r.iso3).upper(), pd.Timestamp(r.event_day).date(), int(r.fatalities or 0))
+                for r in daily.itertuples(index=False)
+            ]
+        rows = [
+            (str(r.iso3).upper(), r.month, int(r.fatalities or 0))
+            for r in partial_rows.itertuples(index=False)
+        ]
+        conn = duckdb_io.get_db(duckdb_url)
+        try:
+            out = store_snapshot(
+                conn, rows, month=today.date(), snapshot_date=snap.date(),
+                latest_event_date=latest.date() if latest is not None else None,
+                daily_rows=daily_rows,
+            )
+        finally:
+            duckdb_io.close_db(conn)
+        LOGGER.info("acled_to_duckdb.partial_snapshot | month=%s %s", today.strftime("%Y-%m"), out)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("acled_to_duckdb.partial_snapshot_failed | %s", exc)
+
+
 def _relpath(path: Path) -> str:
     try:
         return path.relative_to(ROOT).as_posix()
@@ -499,6 +539,10 @@ def run(argv: Sequence[str] | None = None) -> int:
         # past the month that has just ended, so every run rewrites it whole.
         current_month = _current_month_start()
         in_progress = work["month"] >= current_month
+        # The month in progress is kept apart, never written as a month: it
+        # becomes a dated partial snapshot for the nowcast (written below,
+        # all-country fetches only, to its own table).
+        partial_month_rows = work.loc[work["month"] == current_month, ["iso3", "month", "fatalities"]].copy()
         if bool(in_progress.any()):
             LOGGER.info(
                 "acled_to_duckdb.skip_in_progress_month | month=%s rows=%d",
@@ -535,6 +579,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 work = work.loc[~unfinished].reset_index(drop=True)
         frame = work
     else:
+        partial_month_rows = pd.DataFrame(columns=["iso3", "month", "fatalities"])
         LOGGER.warning(
             "acled_to_duckdb.fetch_empty | start=%s end=%s countries=%s",  # noqa: G004
             args.start,
@@ -707,6 +752,9 @@ def run(argv: Sequence[str] | None = None) -> int:
         ACLED_MONTHLY_FATALITIES_KEY_COLUMNS,
         duckdb_path or duckdb_url,
     )
+
+    if not countries:
+        _store_partial_snapshot(duckdb_url, client, partial_month_rows)
 
     print(f"✅ Wrote {result.rows_written} rows to DuckDB")
     print(f" - acled_monthly_fatalities Δ={result.rows_delta} total={result.rows_after}")

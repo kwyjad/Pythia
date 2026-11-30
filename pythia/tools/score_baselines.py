@@ -53,10 +53,14 @@ from pythia.tools.base_rate_spd import (
     forecast_months,
     last_observed_value,
     conflictology_spds,
+    count_bootstrap_banded_spds,
+    count_bootstrap_spds,
     level_transition_spds,
+    reference_pool_v2_spds,
     level_volatility_spds,
     reference_pool_spds,
 )
+from pythia.tools.acled_nowcast import nowcast_pool_spds
 from pythia.tools.compute_deviation import _anchor_ym
 from pythia.tools.compute_scores import (
     _brier,
@@ -122,6 +126,23 @@ CONFLICTOLOGY12_MODEL_NAME = "__ext_conflictology12"
 #: (``base_rate_spd.reference_pool_spds``): Sibyl's ACE/FATALITIES reference.
 REF_POOL_MODEL_NAME = "__ext_ref_pool"
 
+#: Count-based references (Dec 2026, batch 2 Part A): the level moved by
+#: every change in ``log1p(count)`` over the same gap, mapped to buckets
+#: afterwards (``base_rate_spd.count_bootstrap_spds``), and the same with the
+#: changes taken only from months in the level's size band. Scored only.
+COUNT_BOOTSTRAP_MODEL_NAME = "__ext_count_bootstrap"
+COUNT_BOOTSTRAP_BANDED_MODEL_NAME = "__ext_count_bootstrap_banded"
+
+#: The reference pool recomputed with the ACLED month in progress as the
+#: newest level, read as a distribution, weighted by the share of the month
+#: covered (``acled_nowcast.nowcast_pool_spds``, Part B). No row where no
+#: partial snapshot is dated on or before the forecast.
+NOWCAST_POOL_MODEL_NAME = "__ext_nowcast_pool"
+#: 0.75 x the 12-month shares + 0.25 x the banded count bootstrap
+#: (``base_rate_spd.reference_pool_v2_spds``): the pool that beat the
+#: reference pool in the Part A backtest. Scored only.
+REF_POOL_V2_MODEL_NAME = "__ext_ref_pool_v2"
+
 #: The level references, in the order they are scored:
 #: (model name, counter stem, builder).
 _LEVEL_REFERENCES = (
@@ -129,6 +150,10 @@ _LEVEL_REFERENCES = (
     (LEVEL_TRANSITION_MODEL_NAME, "level_transition", level_transition_spds),
     (CONFLICTOLOGY12_MODEL_NAME, "conflictology12", conflictology_spds),
     (REF_POOL_MODEL_NAME, "ref_pool", reference_pool_spds),
+    (COUNT_BOOTSTRAP_MODEL_NAME, "count_bootstrap", count_bootstrap_spds),
+    (COUNT_BOOTSTRAP_BANDED_MODEL_NAME, "count_bootstrap_banded", count_bootstrap_banded_spds),
+    (REF_POOL_V2_MODEL_NAME, "ref_pool_v2", reference_pool_v2_spds),
+    (NOWCAST_POOL_MODEL_NAME, "nowcast_pool", nowcast_pool_spds),
 )
 
 
@@ -189,7 +214,8 @@ def _load_resolution_pairs(conn) -> List[Dict[str, Any]]:
         q.window_start_date,
         q.target_month,
         COALESCE(q.is_test, FALSE) AS is_test,
-        COALESCE(r.is_lower_bound, FALSE) AS is_lower_bound
+        COALESCE(r.is_lower_bound, FALSE) AS is_lower_bound,
+        q.hs_run_id
       FROM questions q
       JOIN resolutions r ON q.question_id = r.question_id
       JOIN hs_runs h ON q.hs_run_id = h.hs_run_id
@@ -209,6 +235,7 @@ def _load_resolution_pairs(conn) -> List[Dict[str, Any]]:
             "target_month": r[7],
             "is_test": bool(r[8]),
             "is_lower_bound": bool(r[9]),
+            "hs_run_id": r[10],
         }
         for r in rows
     ]
@@ -321,6 +348,18 @@ def score_baselines(db_url: str) -> Dict[str, int]:
         "skipped_no_conflictology12": 0,
         "scored_ref_pool": 0,
         "skipped_no_ref_pool": 0,
+        "scored_count_bootstrap": 0,
+        "skipped_no_count_bootstrap": 0,
+        "scored_count_bootstrap_banded": 0,
+        "skipped_no_count_bootstrap_banded": 0,
+        "scored_rc_conditional": 0,
+        "skipped_no_rc_conditional": 0,
+        "scored_rc_conditional_shadow": 0,
+        "skipped_no_rc_conditional_shadow": 0,
+        "scored_ref_pool_v2": 0,
+        "skipped_no_ref_pool_v2": 0,
+        "scored_nowcast_pool": 0,
+        "skipped_no_nowcast_pool": 0,
         "skipped_no_baserate": 0,
         "skipped_bad_resolution": 0,
     }
@@ -342,6 +381,8 @@ def score_baselines(db_url: str) -> Dict[str, int]:
         persist_cache: Dict[str, Optional[Tuple[float, str, str]]] = {}
         lv_cache: Dict[Tuple[str, str], Tuple[dict, str, dict]] = {}
         known_cache: Dict[str, Any] = {}
+        rc_models: Dict[str, Any] = {}
+        rc_cache: Dict[Tuple[str, str], Tuple[dict, dict]] = {}
         now = _utcnow_naive()
 
         for pair in pairs:
@@ -495,6 +536,12 @@ def score_baselines(db_url: str) -> Dict[str, int]:
                     )
                     counters[f"scored_{stem}"] += 1
 
+            if (str(pair["hazard_code"] or "").upper(), metric) in LEVEL_VOLATILITY_PAIRS:
+                _score_rc_conditional(
+                    conn, pair, anchor, k, j, censored, now, counters,
+                    rc_models, rc_cache, known_cache,
+                )
+
             if not base_probs:
                 counters["skipped_no_baserate"] += 1
                 LOGGER.info(
@@ -531,6 +578,48 @@ def score_baselines(db_url: str) -> Dict[str, int]:
         return counters
     finally:
         duckdb_io.close_db(conn)
+
+
+def _score_rc_conditional(conn, pair, anchor, k, j, censored, now, counters,
+                          models, cache, known_cache) -> None:
+    """``__ext_rc_conditional`` (production flags) and ``_shadow`` (the RC
+    shadow arm's flags): the reference pool tilted by what the question's flag
+    has been worth, fitted on outcomes known before its forecast
+    (``pythia.tools.rc_transition``, Part C). Never raises."""
+    from pythia.tools.rc_transition import MODEL_NAME, SOURCES, RcConditional
+
+    qid, hm = pair["question_id"], pair["horizon_m"]
+    for source in SOURCES:
+        stem = "rc_conditional" if source == "production" else "rc_conditional_shadow"
+        try:
+            if source not in models:
+                models[source] = RcConditional(conn, source)
+            key = (source, qid)
+            if key not in cache:
+                if qid not in known_cache:
+                    known_cache[qid] = _forecast_time(conn, qid) or anchor + "-01"
+                cache[key] = models[source].spds(
+                    question_id=qid, hs_run_id=pair.get("hs_run_id") or "",
+                    iso3=pair["iso3"], window_ym=anchor, known_at=known_cache[qid],
+                )
+            spds, detail = cache[key]
+            vec = spds.get(hm)
+            if not vec or len(vec) != k:
+                counters[f"skipped_no_{stem}"] += 1
+                continue
+            name = MODEL_NAME[source]
+            _write_scores(conn, question_id=qid, horizon_m=hm, metric=pair["metric"],
+                          model_name=name, score_rows=_score_rows(vec, j, censored),
+                          is_test=pair["is_test"], now=now)
+            _audit(conn, qid, hm, name, pair["metric"], vec,
+                   f"{stem}:level{detail.get('rc_level')}:{detail.get('direction')}"
+                   f":tilted={str(hm) in (detail.get('horizons') or {})}"
+                   f":known_at={detail.get('known_at')}",
+                   pair["resolved_value"], j, now)
+            counters[f"scored_{stem}"] += 1
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("score_baselines: %s failed for %s: %s", stem, qid, exc)
+            counters[f"skipped_no_{stem}"] += 1
 
 
 def _audit(

@@ -190,6 +190,12 @@ def _scope_sql(m: Mapping[str, Any]) -> Tuple[str, List[Any]]:
     if m.get("track") is not None:
         sql += " AND q.track = ?"
         params.append(int(m["track"]))
+    if m.get("window_from"):
+        # Live questions only: a reference scored retroactively on every
+        # resolved question is compared from the first window it could not
+        # have been tuned on (Dec 2026, conflict batch 2).
+        sql += " AND CAST(q.window_start_date AS DATE) >= CAST(? AS DATE)"
+        params.append(str(m["window_from"])[:7] + "-01")
     return sql, params
 
 
@@ -417,7 +423,11 @@ def _pending_rounds(con, m: Mapping[str, Any], arm_values: Sequence[str]) -> Dic
                 ).fetchall()
                 out[arm] = [_add(_ym(w), 1) for _q, w in rows if _ym(w)]
         elif kind in ("paired_models", "lane", "paired_suffix"):
-            if kind == "paired_models":
+            if kind == "paired_models" and str(m["a"]).startswith("__ext_"):
+                # A reference is scored at resolution and has no forecast
+                # row: every forecast question in scope will be scored.
+                where, wp = "f.model_name IS NOT NULL", []
+            elif kind == "paired_models":
                 where, wp = "f.model_name = ?", [m["a"]]
             elif kind == "lane":
                 where, wp = "f.model_name LIKE ? ESCAPE '\\'", [_lane_like(str(m["variant"]))]
@@ -447,6 +457,9 @@ def _scope_rate(con, entry: Mapping[str, Any]) -> Optional[float]:
     if m.get("kind") == "count_sql" or not _has_table(con, "forecasts_ensemble"):
         return None
     mm = dict(m)
+    # The rate is how many questions a run adds now; a live-only window
+    # (window_from) bounds which questions count, not how fast they arrive.
+    mm.pop("window_from", None)
     scope_doc = entry.get("scope") or {}
     for key in ("hazard", "metric"):
         v = scope_doc.get(key)

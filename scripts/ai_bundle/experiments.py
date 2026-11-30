@@ -157,11 +157,17 @@ def emit_recalibration_effect(con, out_dir: Path, qids: List[str]) -> List[Dict[
     for qid, h, hz, metric, st, model, v, _run in data:
         by[(qid, int(h), st, str(model))] = float(v)
         meta[qid] = (hz, metric)
-    derived = {k[3] for k in by if k[3].endswith(("__raw", "__recal"))}
+    derived = {k[3] for k in by if k[3].endswith(("__raw", "__recal", "__recal_rel"))}
     pairs: Dict[tuple, List[float]] = {}
     for name in sorted(derived):
         if name.endswith("__raw"):
             base, corrected, raw, comparison = name[:-5], name[:-5], name, "applied"
+        elif name.endswith("__recal_rel"):
+            # The relative-recalibration shadow (Dec 2026) against the member
+            # row it corrected (its ``__raw`` row where one exists).
+            base = name[: -len("__recal_rel")]
+            raw = base + "__raw" if base + "__raw" in derived else base
+            corrected, comparison = name, "shadow_relative"
         else:
             base, corrected, raw, comparison = name[:-7], name, name[:-7], "shadow"
         for (qid, h, st, model), v in by.items():

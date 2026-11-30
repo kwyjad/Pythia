@@ -297,6 +297,9 @@ class TestLicensedAndInternalTables:
             "sibyl_evidence",
             # Hindcast forecasts (Dec 2026): never a forecast of record.
             "hindcast_forecasts",
+            # ACLED by event day and the partial month in progress (Dec 2026).
+            "acled_daily_fatalities", "acled_partial_month_snapshots",
+            "acled_partial_snapshot_runs",
         }
 
     def test_nothing_served_reads_the_sibyl_evidence_table(self):

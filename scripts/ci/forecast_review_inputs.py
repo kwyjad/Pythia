@@ -1048,7 +1048,7 @@ def section_ensemble(src: Sources) -> dict[str, Any]:
     rollup = _read_json(src.dbg("model_completeness_rollup")) or {}
     seen = sorted({r.get("model_name") for r in comp if r.get("model_name")})
     outside = [m for m in seen if m not in members and m not in NON_MEMBER
-               and not m.endswith(("__raw", "__recal")) and "__lane_" not in m]
+               and not m.endswith(("__raw", "__recal", "__recal_rel")) and "__lane_" not in m]
     fam = _check(src, "Family Recalibration")
     spd_line = _check(src, "SPD Ensemble")
     scen = _check(src, "Scenarios")

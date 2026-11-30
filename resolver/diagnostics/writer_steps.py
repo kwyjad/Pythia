@@ -102,6 +102,12 @@ def _haz_nothing_to_do(summary: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _nowcast_nothing_to_do(summary: Mapping[str, Any]) -> str | None:
+    if summary.get("status") == "no_snapshot":
+        return "no partial-month snapshot stored (a country-restricted or failed ACLED fetch)"
+    return None
+
+
 def _haz_step(hazard: str, code: str) -> WriterStep:
     where = f"hazard = '{code}'"
     return WriterStep(
@@ -166,6 +172,15 @@ WRITER_STEPS: tuple[WriterStep, ...] = (
         name="phase4_hdx_signals",
         log="phase4_hdx_signals.log",
         tables=(TableSpec("hdx_signals", stamp="fetched_at"),),
+    ),
+    # The nowcast of the ACLED month in progress (Dec 2026, batch 2 Part B):
+    # rebuilt from the partial snapshot the ACLED step just stored.
+    WriterStep(
+        name="phase1_acled_nowcast",
+        log="phase1_acled_nowcast.log",
+        summary="acled_nowcast.json",
+        tables=(TableSpec("acled_nowcast", stamp="built_at"),),
+        nothing_to_do=_nowcast_nothing_to_do,
     ),
     WriterStep(
         name="phase24_population",

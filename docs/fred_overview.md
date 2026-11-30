@@ -46,6 +46,7 @@ Details in Sections 4 and 7.
 | Sibyl second model | Sibyl's pool with an extra GPT-6.1 Sol trial, never published | Every researched question | Twenty resolved questions; ends April 2027 |
 | Sibyl prior weight | How much of Sibyl's forecast comes from its mechanical prior | Fitted on all resolved Sibyl questions | Twenty resolved questions |
 | Anchored conflict forecast | A pooled forecast that starts from the reference distribution, against the current ensemble, for conflict deaths on each track | Every conflict-death question, from the December 2026 run; never published | Sixty paired questions, or forty if the result is already clear |
+| Conflict-death references and side corrections | New reference forecasts (count-based, month-in-progress, flag-tilted) against the reference pool; each model corrected around its starting distribution; never published | Every conflict-death question (Section 8) | Forty to sixty questions each |
 | Rewritten conflict prompt | The same model answering the same conflict-death question under a rewritten prompt, against its normal answer | Every conflict-death question (Gemini 3.8 Flash; Claude Opus 5.5 on Track 1), from December 2026; never published | Sixty paired questions, or forty if the result is already clear |
 
 Every experiment is written into one register: what it tests, how it will be judged and by when. Each scoring round reports where each one stands, and one overdue for a decision is flagged.
@@ -104,7 +105,7 @@ Fred reads three kinds of data. **Ground-truth sources** give the figures questi
 
 ### Ground-truth sources
 
-- **ACLED** (the Armed Conflict Location and Event Data project) counts conflict events and deaths. Fred stores one figure a month per country: deaths across all event types. A month is stored only once it has ended and ACLED's weekly releases have covered it.
+- **ACLED** (the Armed Conflict Location and Event Data project) counts conflict events and deaths. Fred stores one figure a month per country: deaths across all event types. A month is stored only once it has ended and ACLED's weekly releases have covered it. The part of the month in progress that ACLED already holds is kept apart, with the date it was read, and deaths are kept by day; neither is ever read as a month. An estimate of the month in progress built from them is used only by a scored reference forecast (Section 8).
 - **IDMC** (the Internal Displacement Monitoring Centre) records displacement. Fred keeps only the figures IDMC marks as caused by conflict and recommends for totals, and sets aside any figure that spans more than a month.
 - **ReliefWeb**, OCHA's humanitarian reporting site, is read by a small model for stated figures of people affected and people newly displaced by conflict. A figure is used only if its quote is found word for word in the report (Section 7).
 - **IOM's Displacement Tracking Matrix (DTM)** counts people currently displaced. The rise between two close survey rounds gives a floor on new displacement.
@@ -173,7 +174,7 @@ Each outlook is stored once, with its issue date or a stated reason for having n
 
 **VIEWS** (Uppsala University and the Peace Research Institute Oslo) forecasts conflict deaths and the chance of at least 25 battle deaths, one to six months ahead, from historical patterns. It is strong on levels and trends and weak on sudden onset. **conflictforecast.org** gives news-based risk scores at three and twelve months and a violence-intensity outlook, which tend to catch escalation earlier. Where the two disagree, the models are asked to say why. **ACLED CAST** forecasts event counts by type: battles, explosions and remote violence, and violence against civilians. A shift between types can reveal a change in the character of violence that totals hide, and events are not deaths, which the prompt says. Only forecasts for months that have not yet passed are shown. Each states its age, and one older than two months is labelled as a historical prior rather than an outlook. ACLED CAST has served the same December 2025 vintage since January 2026, so its forecasts are out of date; where a source has nothing current, the prompt says so rather than leaving it out.
 
-**ICG CrisisWatch** is the International Crisis Group's monthly bulletin. Fred records each country's direction (deteriorated, improved, unchanged) and the "On the Horizon" warnings. ICG's site blocks cloud servers, so Fred reads the Internet Archive's copy, asking for a fresh one each day from the 1st to the 12th. The prompt always names the newest edition held and says whether the country is listed in it, was last listed some months earlier, or is not covered by ICG at all; it warns when the edition is three or more months old. A heading that names several countries, such as "Israel/Palestine", is counted for each of them.
+**ICG CrisisWatch** is the International Crisis Group's monthly bulletin. Fred records each country's direction (deteriorated, improved, unchanged) and the "On the Horizon" warnings. ICG's site blocks cloud servers, so Fred reads the Internet Archive's copy, asking for a fresh one each day from the 1st to the 12th. The prompt always names the newest edition held and says whether the country is listed in it, was last listed some months earlier, or is not covered by ICG at all; it warns when the edition is three or more months old. A heading that names several countries, such as "Israel/Palestine", is counted for each of them. Missing editions are recovered from the Internet Archive as far back as five years, newest first, a few each month.
 
 **GDELT** codes world news into event records. Fred sorts conflict events into three tiers (direct violence, escalating posture, political deterioration), counts them per country and day, and tracks the cooperation-conflict balance and tone of reporting over 7, 30 and 60 days, with the direction of travel. The prompt says plainly that these are counts of reporting, not of deaths.
 
@@ -431,11 +432,18 @@ Fred scores simple reference forecasts on the same questions every round:
 - for conflict deaths, the **level-and-spread** distribution the prompt shows, a **twelve-month record** of counts, a version using only moves from the current level, and a pool of these;
 - **ViEWS**, whose point forecasts of conflict deaths are turned into distributions over Fred's bands (an indicative comparison, since the spread is Fred's assumption).
 
+Four more conflict-death references were added in December 2026, each scored and never shown to a model:
+- a **count-based** reference, which moves last month's death count by the proportional changes the country has seen, so that 480 deaths and 120 deaths are no longer treated alike because they share a band; a version takes those changes only from months of a similar size;
+- a **second reference pool**, three quarters the twelve-month record and one quarter the size-matched count reference. Replayed over five years of history at the timing Fred forecasts, it beat the first pool at every horizon, by about 2% where conflict is active;
+- the pool rebuilt with an **estimate of the month in progress**, weighted by how much of that month ACLED already holds;
+- the pool **tilted by the regime-change flag**, by exactly what that flag has been worth on past questions and no more.
 Skill against a reference is reported only on the months both scored, and with a range. References are never weighted or advised.
 
 ### Correcting each model's lean
 
 Before the ensemble is formed, each member's forecast is corrected for its model family's known lean. For each family, hazard and measure, Fred compares the probability the family put on each band with how often outcomes landed there, shrinks that comparison heavily toward "no correction" when it rests on few questions, and caps it. Nothing is fitted below ten questions. A correction is applied only to forecasts made under the same prompt version it was learned from; otherwise, or if half of its factors sit at the cap, it is computed and stored but not used. The uncorrected forecast is kept and scored too.
+
+For conflict deaths a second correction is tried on the side. It reads each forecast against the band the model's starting distribution put most weight on (two or more below, one below, on it, one above, two or more above), because the fault is spread around each country's own centre, not fixed to a band. On past questions every model put too little weight on that band and too much two or more bands away; leaving out each month in turn, the correction cut the ranked probability score from 0.076 to 0.063, where the per-band correction reached 0.072. It is stored and scored beside each forecast, never used.
 
 ### Calibration weights
 
@@ -446,6 +454,10 @@ Each ensemble member gets a weight per hazard and measure from its recent Brier 
 After each scoring round, Fred writes advice on where forecasts have been miscalibrated, for each hazard and measure and for each model. Advice is written as observations, not orders ("you assigned 9%; outcomes landed there 34% of the time") and asks the models to treat them as tendencies to check. It leaves out what the prompt already settles: where conflict-death models are told to copy the starting distribution, it does not argue with that. A model gets its own note only after twenty distinct questions; until then a new version is shown its family's findings, labelled and faded. A hazard with no advice gets none, never another hazard's.
 
 Half of all questions, chosen by a fixed rule on the question's name, get no advice at all, so its effect can be measured; the two halves are compared once each holds ten scored questions. A question meant to get advice that had none to give is recorded as such. In October 2026 no kind of question yet had advice to test.
+
+### What a signal has been worth
+
+Fred counts what its signals have meant for conflict deaths, in tables no prompt reads yet. Across 53 past questions, an upward regime-change flag was followed by a rise of at least one band 14% of the time, against 13% expected without it: no measurable effect so far. CrisisWatch tags are counted the same way, by size of conflict and months ahead, against untagged countries of the same size; the thirteen editions held are too few to say much. The direction of the VIEWS and conflictforecast.org forecasts, read against each source's own earlier forecasts rather than as death counts, has not yet shown any value either.
 
 ### Regime-change recall
 
@@ -608,6 +620,7 @@ This section summarises the changes from July to December 2026, the period in wh
 - **Floods and cyclones give no answer for a month in progress**, as drought already did.
 - **Performance page.** All three scores beside the toughest benchmark, a monthly trend, and a skill bar for each model; new models show as "awaiting first scores".
 - **Displacement admission recorded.** Each run records which source made a country eligible for displacement questions, and a newly counted source is held out of learning until six of its months have resolved.
+- **Conflict forecasting, statistics on stored data.** A second reference pool built partly on death counts beat the first over five years of history. A correction around each model's starting distribution is scored on the side. Regime-change flags, CrisisWatch tags and outside forecasts are now counted for what they have been worth; none has yet shown a clear effect.
 - **Conflict forecasting, first steps.** Every layer above the reference distribution had made conflict-death forecasts worse. From December an anchored forecast and two rewritten prompts are scored beside the ensemble, an experiments register tracks every test, and a hindcast tries prompts on past questions. Nothing published changes.
 
 ### October 2026

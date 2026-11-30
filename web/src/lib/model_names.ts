@@ -28,6 +28,7 @@ const GROUNDING_SENTINEL_LABELS: Record<string, string> = {
 // the corrected forecast where it was only shadowed. Neither is a member.
 const RECALIBRATION_SUFFIXES: Array<[string, string]> = [
   ["__raw", "uncorrected"],
+  ["__recal_rel", "recalibrated around the anchor, shadow"],
   ["__recal", "recalibrated, shadow"],
 ];
 

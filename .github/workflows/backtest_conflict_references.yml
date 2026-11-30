@@ -1,0 +1,118 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+---
+# Read-only: replay the ACE/FATALITIES references (the count bootstraps, the
+# reference pool and ref_pool_v2) over history at production timing and score
+# them against the reference pool (pythia/tools/conflict_backtest.py, Dec 2026,
+# conflict batch 2 Part A). Reads the
+# canonical DB, falling back to the published release DB, and writes nothing
+# back, so it is not in the pythia-resolver-db concurrency group and can never
+# queue behind or block a pipeline stage. It changes no production weight.
+name: Backtest conflict references
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "First forecast month (YYYY-MM)"
+        required: false
+        default: "2021-03"
+        type: string
+      end:
+        description: "Last forecast month (YYYY-MM)"
+        required: false
+        default: "2026-04"
+        type: string
+      countries:
+        description: "Optional comma-separated ISO3 list (blank: every country)"
+        required: false
+        default: ""
+        type: string
+      db_run_id:
+        description: "Optional: force the canonical DB from a specific Actions run ID"
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    paths:
+      - "pythia/tools/conflict_backtest.py"
+      - ".github/workflows/backtest_conflict_references.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          pip install -r python_library_requirements.txt
+
+      - name: Download canonical resolver DB
+        id: db
+        continue-on-error: true
+        uses: ./.github/actions/download-canonical-db
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          force-run-id: ${{ inputs.db_run_id }}
+
+      # The release copy carries every table the backtest reads
+      # (acled_monthly_fatalities); it is the fallback when no
+      # canonical artifact can be downloaded.
+      - name: Fall back to the published release DB
+        if: steps.db.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          if [ ! -f data/resolver.duckdb ]; then
+            gh release download pythia-data-latest -R "${GH_REPO}" \
+              -p resolver.duckdb -D data --clobber
+          fi
+
+      - name: Run the backtest
+        env:
+          IN_START: ${{ inputs.start || '2021-03' }}
+          IN_END: ${{ inputs.end || '2026-04' }}
+          IN_COUNTRIES: ${{ inputs.countries || '' }}
+        run: |
+          set -euo pipefail
+          rm -f data/resolver.duckdb.wal
+          python -m pythia.tools.conflict_backtest --db data/resolver.duckdb \
+            --out-dir diagnostics/conflict_backtest \
+            --start "${IN_START}" --end "${IN_END}" --countries "${IN_COUNTRIES}"
+
+      - name: Render the report into the step summary
+        if: always()
+        run: |
+          if [ -f diagnostics/conflict_backtest/count_backtest.md ]; then
+            cat diagnostics/conflict_backtest/count_backtest.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The backtest produced no report; check the previous step's log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the backtest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conflict-reference-backtest
+          path: diagnostics/conflict_backtest/
+          if-no-files-found: warn
+          retention-days: 14

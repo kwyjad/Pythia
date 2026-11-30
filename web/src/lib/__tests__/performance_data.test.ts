@@ -215,7 +215,8 @@ describe("headline", () => {
   it("counts individual forecasters only", () => {
     const names = [
       "gpt-6-sol", "claude-opus-5-5", "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash",
-      "sibyl", "__ext_climatology", "__ext_views", "gpt-6-sol__raw", "gemini-3.6-flash__recal", "",
+      "sibyl", "__ext_climatology", "__ext_views", "gpt-6-sol__raw", "gemini-3.6-flash__recal",
+      "gpt-6-sol__recal_rel", "",
     ];
     expect(names.filter(isIndividualForecaster)).toEqual(["gpt-6-sol", "claude-opus-5-5"]);
   });
