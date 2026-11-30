@@ -20,7 +20,7 @@
 #   metric (rps | brier), comparison (which arm minus which)
 #   stopping_rule {min_n_per_arm, early {n, rule}, review_by, proposed}
 #   decision {owner, date, outcome, commit}
-#   evidence: live | hindcast | both (hindcast alone never promotes a prompt)
+#   evidence: live | hindcast | both | backfill (hindcast or backfill alone never decides)
 #   measure: how the follow-up counts arms and computes the difference
 #     kind arm_column     - unpaired: the primary aggregate's score per question by arm
 #     kind paired_models  - paired: model a minus model b on the same (question, horizon)
@@ -294,6 +294,57 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: paired_models, a: track2_anchored_v1, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
+
+  - id: anchored_pool_v2_t1
+    title: Anchored pool on ref_pool_v2 against BayesMC, ACE/FATALITIES Track 1 (shadow)
+    status: running
+    hypothesis: Pooling the member mean with ref_pool_v2 lowers Track 1 RPS against ensemble_bayesmc_v2, and beats ensemble_anchored_v1.
+    origin: Conflict batch 2 Part A proposal (ref_pool_v2_reference), approved by the owner 2026-11-30
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_v2, ensemble_bayesmc_v2]}
+    flag: {name: PYTHIA_ANCHORED_POOL, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_v2 minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-03-15"
+      proposed: false
+      note: >-
+        Shadow beside ensemble_anchored_v1, own weights (anchored_pool_weights.pool_version
+        = v2) and own backfill (ensemble_anchored_v2_backfill). Live pairs only.
+        Backfill on the release DB of 27 Nov 2026 (117 pairs, 62 questions, every
+        weight the 0.25 default): 0.0437 against BayesMC 0.0744 and anchored v1 0.0458.
+    decision: {owner: Kevin Wyjad, date: "2026-11-30", outcome: "approved: run in shadow beside v1", commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_v2, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
+
+  - id: anchored_pool_v2_t2
+    title: Anchored pool on ref_pool_v2 against track2_flash, ACE/FATALITIES Track 2 (shadow)
+    status: running
+    hypothesis: Pooling the Track 2 model's forecast with ref_pool_v2 lowers Track 2 RPS, and beats track2_anchored_v1.
+    origin: Conflict batch 2 Part A proposal (ref_pool_v2_reference), approved by the owner 2026-11-30
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_v2, track2_flash]}
+    flag: {name: PYTHIA_ANCHORED_POOL, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: track2_anchored_v2 minus track2_flash
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-03-15"
+      proposed: false
+      note: >-
+        Shadow beside track2_anchored_v1. Live pairs only. Backfill on the release DB
+        of 27 Nov 2026 (97 pairs, 49 questions, every weight the 0.25 default): 0.0286
+        against track2_flash 0.0486 and anchored v1 0.0301.
+    decision: {owner: Kevin Wyjad, date: "2026-11-30", outcome: "approved: run in shadow beside v1", commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: track2_anchored_v2, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
 
   - id: ace_v2a_flash
     title: Prompt lane ace_v2a (reference-pool anchor only), flash model
@@ -607,11 +658,150 @@ experiments:
         -0.0003 RPS [-0.0005, -0.0002] over all countries, -0.0011 [-0.0014, -0.0008]
         over countries with conflict now, better at every horizon. The live count
         starts with windows from 2027-01 (the backtest overlaps earlier outcomes).
-        If it holds, the proposal is ensemble_anchored_v2 on this pool beside v1;
-        ensemble_anchored_v1 is not changed.
+        The proposal it carried, ensemble_anchored_v2 on this pool beside v1,
+        was approved by the owner on 2026-11-30 and runs in shadow (entries
+        anchored_pool_v2_t1 / anchored_pool_v2_t2); ensemble_anchored_v1 is not changed.
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: paired_models, a: __ext_ref_pool_v2, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES, window_from: "2027-01"}
+
+  - id: count_bootstrap_reference
+    title: Count bootstrap (unbanded) against the reference pool
+    status: running
+    hypothesis: Moving the level's count by the country's own log-count changes beats the reference pool.
+    origin: Conflict batch 2, Part A (pythia/tools/conflict_backtest.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_count_bootstrap, __ext_ref_pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: rps
+    comparison: __ext_count_bootstrap minus __ext_ref_pool
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: >-
+        A component of ref_pool_v2, scored on its own so its share can be read.
+        The backtest found it worse than the reference pool alone; kept to see
+        whether that holds on live windows (from 2027-01).
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: paired_models, a: __ext_count_bootstrap, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES, window_from: "2027-01"}
+
+  - id: count_bootstrap_banded_reference
+    title: Size-banded count bootstrap against the reference pool
+    status: running
+    hypothesis: The count bootstrap drawn from the level's size band beats the reference pool.
+    origin: Conflict batch 2, Part A (pythia/tools/conflict_backtest.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_count_bootstrap_banded, __ext_ref_pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: rps
+    comparison: __ext_count_bootstrap_banded minus __ext_ref_pool
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: "The 0.25 component of ref_pool_v2, scored on its own. Live windows from 2027-01."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: paired_models, a: __ext_count_bootstrap_banded, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES, window_from: "2027-01"}
+
+  # The anchored backfills (pythia/tools/anchored_pool.py report, monthly in
+  # the calibration chain). Evidence only: min_n_per_arm 0 means the follow-up
+  # never says decide on them; the live entries above decide.
+  - id: anchored_pool_backfill_t1
+    title: Backfilled anchored pool (v1) against BayesMC, Track 1 (evidence only)
+    status: running
+    hypothesis: The anchored pool would have beaten BayesMC on past Track 1 runs.
+    origin: Batch 1 Part B; backfill run by the calibration chain from Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_v1_backfill, ensemble_bayesmc_v2]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-11-30", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_v1_backfill minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 0
+      early: null
+      review_by: "2027-03-15"
+      proposed: false
+      note: "A backfill is never read as a live forecast; each run's weight was fitted only on outcomes known before it. Reviewed with anchored_pool_t1."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure: {kind: paired_models, a: ensemble_anchored_v1_backfill, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
+
+  - id: anchored_pool_backfill_t2
+    title: Backfilled anchored pool (v1) against track2_flash, Track 2 (evidence only)
+    status: running
+    hypothesis: The anchored pool would have beaten track2_flash on past Track 2 runs.
+    origin: Batch 1 Part B; backfill run by the calibration chain from Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_v1_backfill, track2_flash]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-11-30", run_id: null}
+    metric: rps
+    comparison: track2_anchored_v1_backfill minus track2_flash
+    stopping_rule:
+      min_n_per_arm: 0
+      early: null
+      review_by: "2027-03-15"
+      proposed: false
+      note: "Evidence only; reviewed with anchored_pool_t2."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure: {kind: paired_models, a: track2_anchored_v1_backfill, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
+
+  - id: anchored_pool_v2_backfill_t1
+    title: Backfilled anchored pool (v2) against BayesMC, Track 1 (evidence only)
+    status: running
+    hypothesis: The anchored pool on ref_pool_v2 would have beaten BayesMC on past Track 1 runs.
+    origin: Pre-13 December follow-up, Part A
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_v2_backfill, ensemble_bayesmc_v2]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-11-30", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_v2_backfill minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 0
+      early: null
+      review_by: "2027-03-15"
+      proposed: false
+      note: "Evidence only; reviewed with anchored_pool_v2_t1."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure: {kind: paired_models, a: ensemble_anchored_v2_backfill, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
+
+  - id: anchored_pool_v2_backfill_t2
+    title: Backfilled anchored pool (v2) against track2_flash, Track 2 (evidence only)
+    status: running
+    hypothesis: The anchored pool on ref_pool_v2 would have beaten track2_flash on past Track 2 runs.
+    origin: Pre-13 December follow-up, Part A
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_v2_backfill, track2_flash]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-11-30", run_id: null}
+    metric: rps
+    comparison: track2_anchored_v2_backfill minus track2_flash
+    stopping_rule:
+      min_n_per_arm: 0
+      early: null
+      review_by: "2027-03-15"
+      proposed: false
+      note: "Evidence only; reviewed with anchored_pool_v2_t2."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure: {kind: paired_models, a: track2_anchored_v2_backfill, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
 
   - id: nowcast_pool_reference
     title: Reference pool with a nowcast of the ACLED month in progress

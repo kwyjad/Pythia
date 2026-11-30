@@ -72,7 +72,16 @@ SUMMARY_COLUMNS = [
     "mean_cost_usd", "n_calls",
     "control_minus_live", "control_live_lo90", "control_live_hi90", "n_live_pairs", "live_models",
     "leak_flag",
+    # Pre-13 December follow-up (Dec 2026): the references, the anchored
+    # lane, breaks/stays and the leak verdict (pythia/tools/hindcast_rescore.py).
+    "n_ref_questions",
 ]
+try:
+    from pythia.tools.hindcast_rescore import RESCORE_COLUMNS as _RESCORE_COLUMNS
+
+    SUMMARY_COLUMNS += [c for c in _RESCORE_COLUMNS if c not in SUMMARY_COLUMNS]
+except Exception:  # pragma: no cover - defensive
+    pass
 #: The variant every batch 3 variant is also compared with, paired.
 V2B = "ace_v2b"
 DATING_CHECK_FILE = "dating_check.csv"
@@ -902,6 +911,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--wait-hours", type=float, default=20.0)
     ap.add_argument("--dry-run", action="store_true", help="plan and report eligibility; call nothing")
     ap.add_argument("--out-dir", default="diagnostics/hindcast")
+    ap.add_argument("--rescore", action="store_true",
+                    help="call nothing: score stored rows against the reference pools and write the "
+                         "summary, hindcast_vs_reference.md and hindcast_leak.csv")
+    ap.add_argument("--rows-csv", default=None,
+                    help="with --rescore: import a run's hindcast_forecasts.csv first")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     ensure_no_search()
@@ -916,6 +930,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     con = connect(read_only=False)
+    if args.rescore:
+        try:
+            from pythia.tools.hindcast_rescore import rescore
+
+            res = rescore(con, out, rows_csv=args.rows_csv, metric=args.metric)
+            print(json.dumps({"imported": res["imported"], "summary_rows": len(res["rows"]),
+                              "leak_verdicts": {f"{m}|{t}": v["verdict"] for (m, t), v in res["leaks"].items()}},
+                             indent=2))
+        finally:
+            con.close()
+        return 0
     try:
         variants = resolve_variants(args.variants)
         models = [m.strip() for m in args.models.split(",") if m.strip()]
@@ -947,6 +972,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps(stats, indent=2))
         rows = summarize(con, metric=args.metric)
         write_summary(rows, out / SUMMARY_FILE)
+        try:
+            # The references, the anchored lane and the leak verdict; rewrites
+            # the summary with the extra columns. Never fatal.
+            from pythia.tools.hindcast_rescore import rescore
+
+            rows = rescore(con, out, summary_rows=rows, metric=args.metric)["rows"]
+        except Exception as exc:  # noqa: BLE001
+            print(f"::warning title=Hindcast rescore::{exc}")
         try:
             report["blind_lanes"] = blind_summary(con, metric=args.metric)
         except Exception as exc:  # noqa: BLE001

@@ -25,6 +25,9 @@ class ForecastBundle(ExtraFriendlyModel):
     scenario_writer: List[Dict[str, Any]] = Field(default_factory=list)
     bucket_labels: List[str] = Field(default_factory=list)
     bucket_centroids: List[float] = Field(default_factory=list)
+    #: The aggregate shown as Fred's forecast: the run's stamp, else the
+    #: primary map (pythia/primary_aggregate.py). None when no aggregate exists.
+    primary_model: Optional[str] = None
 
 
 class ContextBundle(ExtraFriendlyModel):

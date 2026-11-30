@@ -459,8 +459,20 @@ _ATTENTION_FIG_KEYS = (
 )
 
 
-def _preferred_grid(record: dict[str, Any]) -> dict[str, Any] | None:
+def _preferred_grid(record: dict[str, Any], row: dict[str, Any] | None = None) -> dict[str, Any] | None:
     grids = record.get("ensemble") or {}
+    meta = row or record.get("question") or record
+    try:
+        # names.AGGREGATE_PREFERENCE with a primary-map override first
+        # (pythia/primary_aggregate.py).
+        from pythia import primary_aggregate as _pa
+
+        name = _pa.choose(meta.get("hazard_code"), meta.get("metric"), meta.get("track"), grids,
+                          base=names.AGGREGATE_PREFERENCE)
+        if name:
+            return grids[name]
+    except Exception:  # noqa: BLE001
+        pass
     for pref in names.AGGREGATE_PREFERENCE:
         if pref in grids:
             return grids[pref]
@@ -510,7 +522,7 @@ def question_figures(pack: Pack) -> dict[str, dict[str, Any]]:
             if value not in (None, ""):
                 figs[key] = value
         record = pack.records.get(qid) or {}
-        grid = _preferred_grid(record)
+        grid = _preferred_grid(record, row)
         vec = _mean_vector(grid) if grid else None
         if vec:
             if str(row.get("score_family") or "") == "binary":
@@ -528,10 +540,30 @@ def question_figures(pack: Pack) -> dict[str, dict[str, Any]]:
 def _weighted_skill(rows: list[dict[str, Any]], family: str) -> dict[str, float]:
     """Sample-weighted mean brier + skill for the preferred aggregate."""
     out: dict[str, float] = {}
-    for model in ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"):
+    # A primary-map override (pythia/primary_aggregate.py) replaces the model
+    # for its own (hazard, metric, track) rows; with none in force this is
+    # the order it always was.
+    try:
+        from pythia import primary_aggregate as _pa
+
+        _ov = _pa.overrides()
+        _chain = _pa.default_chain()
+    except Exception:  # noqa: BLE001
+        _ov, _chain = {}, ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+
+    def _override_for(r: dict[str, Any]) -> str | None:
+        if not _ov:
+            return None
+        try:
+            t = int(float(r.get("track"))) if r.get("track") not in (None, "") else None
+        except (TypeError, ValueError):
+            t = None
+        return _ov.get((str(r.get("hazard_code") or "").upper(), str(r.get("metric") or "").upper(), t))
+
+    for model in _chain:
         pool = [
             r for r in rows
-            if r.get("model_name") == model and r.get("score_type") == "brier"
+            if (r.get("model_name") == (_override_for(r) or model)) and r.get("score_type") == "brier"
             and r.get("score_family") == family and r.get("mean_value") not in (None, "")
         ]
         if not pool:
@@ -612,7 +644,7 @@ def question_distributions(pack: Pack) -> dict[str, dict[str, Any]]:
         if not qid:
             continue
         record = pack.records.get(qid) or {}
-        grid = _preferred_grid(record)
+        grid = _preferred_grid(record, row)
         vec = _mean_vector(grid) if grid else None
         if not vec:
             continue

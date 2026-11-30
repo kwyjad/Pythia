@@ -517,6 +517,32 @@ def test_fetch_hindcast_summary_trusts_only_our_own_main_runs():
     assert [r["id"] for r in trusted_runs(runs, "kwyjad/pythia")] == [2]
 
 
+def test_fetch_hindcast_summary_falls_back_to_the_pinned_copy(tmp_path, monkeypatch):
+    """Run 46430691859's artifact expires on 14 Dec 2026, a day after the first
+    live selection: with no artifact the committed copy is used, and the
+    selection records that it read it."""
+    from scripts.ci import fetch_hindcast_summary as fh
+    from forecaster.lane_selection import _hindcast_source
+
+    monkeypatch.setattr(fh, "fetch", lambda repo, out: {"found": False, "reason": "expired"})
+    out = tmp_path / "latest"
+    assert fh.main(["--repo", "kwyjad/pythia", "--out-dir", str(out)]) == 0
+    assert fh.summary_has_rows(out / "hindcast_summary.csv")
+    src = _hindcast_source(str(out / "hindcast_summary.csv"))
+    assert src == {"source": "pinned", "gh_run_id": "46430691859"}
+    assert _hindcast_source(None) == {"source": "db_only"}
+
+
+def test_the_pinned_summary_carries_the_columns_the_selection_reads():
+    import csv
+
+    from scripts.ci.fetch_hindcast_summary import PINNED_DIR
+
+    rows = list(csv.DictReader((PINNED_DIR / "hindcast_summary.csv").open(encoding="utf-8")))
+    assert rows and {"variant", "model", "track", "rps_diff_vs_v2b", "v2b_lo90", "v2b_hi90",
+                     "n_pairs_vs_v2b", "n_questions"} <= set(rows[0])
+
+
 def test_blind_report_pairs_against_the_full_prompt():
     good = [0, 0, 0, 1, 0, 0, 0]
     bad = [1, 0, 0, 0, 0, 0, 0]

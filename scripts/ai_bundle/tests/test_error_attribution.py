@@ -646,3 +646,21 @@ def test_a_binary_question_stamped_with_an_rc_arm_is_in_neither_arm(tmp_path):
     ctx = ea.build_context(con, ["S1", "B1"])
     assert ctx.qmeta["S1"]["rc_shift_arm"] == "shift"
     assert ctx.qmeta["B1"]["rc_shift_arm"] == "none"
+
+
+def test_headline_break_split_reports_breaks_and_stays(monkeypatch):
+    """Part D (Dec 2026): primary minus a reference on the months that moved."""
+    from scripts.ai_bundle import error_attribution as ea
+
+    scores = {}
+    items = []
+    for i in range(12):
+        q = f"q{i}"
+        scores[(q, "__ext_ref_pool", 1, "crps")] = 0.05
+        items.append((q, 1, "ensemble_bayesmc_v2", 0.08 if i < 3 else 0.04))
+    ctx = ea.Context(con=None, include_test=False, qmeta={}, outcomes={}, bundle_qids=[], scores=scores)
+    monkeypatch.setattr(ea, "_break_class", lambda ctx, qid, h: "break" if int(qid[1:]) < 3 else "stay")
+    out = ea._break_split(ctx, items, "__ext_ref_pool", "crps")
+    assert out["break"]["n_pairs"] == 3 and out["break"]["verdict"] == "too few"
+    assert out["stay"]["n_pairs"] == 9 and out["stay"]["verdict"] == "too few"
+    assert out["break"]["mean"] == pytest.approx(0.03)

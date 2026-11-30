@@ -215,7 +215,8 @@ jobs:
 
       # The anchored pool's per-horizon weights (Dec 2026, pythia/tools/
       # anchored_pool.py): the share given to the member mean against the
-      # reference pool in ensemble_anchored_v1 / track2_anchored_v1. Read by
+      # reference pool in ensemble_anchored_v1 / track2_anchored_v1 (and the
+      # ref_pool_v2 shadows ensemble_anchored_v2 / track2_anchored_v2). Read by
       # the forecaster at the next run; with no row it uses 0.25. Non-fatal.
       - name: Fit anchored pool weights
         continue-on-error: true
@@ -223,6 +224,17 @@ jobs:
           mkdir -p diagnostics
           python -m pythia.tools.anchored_pool fit --db-url "${RESOLVER_DB_URL}" \
             --report-json diagnostics/anchored_pool_fit.json
+
+      # The anchored backfill (both pools, every past production run, each
+      # run's weight fitted only on outcomes known before it), its scores, and
+      # the report beside the old primary and both reference pools (Dec 2026,
+      # pre-13 December follow-up). Idempotent, no model call, non-fatal.
+      - name: Backfill and report the anchored pool
+        continue-on-error: true
+        run: |
+          mkdir -p diagnostics/anchored_pool
+          python -m pythia.tools.anchored_pool report --db-url "${RESOLVER_DB_URL}" \
+            --out-dir diagnostics/anchored_pool
 
       # Conflict batch 2 (Dec 2026): tables only, read by no prompt and no
       # published forecast. What the RC flag has been worth (rc_transition),
@@ -448,7 +460,8 @@ jobs:
         run: |
           python -m scripts.ci.chain_diagnostics write --workflow compute_calibration \
             --db data/resolver.duckdb \
-            --started-at "${CHAIN_STARTED_AT:-}"
+            --started-at "${CHAIN_STARTED_AT:-}" \
+            --include diagnostics/anchored_pool
 
       - name: Upload chain diagnostics
         if: always()

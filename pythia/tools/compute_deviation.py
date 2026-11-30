@@ -397,7 +397,21 @@ def compute_deviation(db_url: str, run_id: Optional[str] = None) -> int:
                 LOGGER.info("compute_deviation: table %s not found; nothing to do.", table)
                 return 0
 
-        model_list = ",".join(f"'{m}'" for m in sorted(DEVIATION_MODEL_NAMES))
+        # Stamp the aggregate that is primary as this run publishes (and any
+        # unstamped history with the chain it was published under); then make
+        # sure an overridden primary gets deviation rows of its own
+        # (pythia/primary_aggregate.py). Never fatal.
+        names = set(DEVIATION_MODEL_NAMES)
+        try:
+            from pythia import primary_aggregate as _pa
+
+            if run_id is not None:
+                _pa.stamp_run(conn, run_id)
+            _pa.stamp_history(conn)
+            names |= set(_pa.overrides().values())
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("compute_deviation: primary stamp skipped: %s", exc)
+        model_list = ",".join(f"'{m}'" for m in sorted(names))
         if run_id is not None:
             rid_clause, rid_params = "AND fr.run_id = ?", [run_id]
         else:

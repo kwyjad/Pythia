@@ -85,8 +85,8 @@ def test_flag_on_other_hazards_write_nothing(monkeypatch):
 
 def test_flag_on_mixes_by_label(monkeypatch):
     monkeypatch.setenv("PYTHIA_ANCHORED_POOL", "1")
-    monkeypatch.setattr(ap, "reference_pool_by_horizon", lambda con, iso3, w, k: {1: [1.0, 0.0], 2: [1.0, 0.0]})
-    monkeypatch.setattr(ap, "load_weights", lambda con, t: {"1": 0.5, "2": 0.5, "3-6": 0.5})
+    monkeypatch.setattr(ap, "reference_pool_by_horizon", lambda con, iso3, w, k, pool="v1": {1: [1.0, 0.0], 2: [1.0, 0.0]})
+    monkeypatch.setattr(ap, "load_weights", lambda con, t, pool="v1": {"1": 0.5, "2": 0.5, "3-6": 0.5})
     q = {"question_id": "q", "hazard_code": "ACE", "metric": "FATALITIES", "iso3": "SDN",
          "window_start_date": "2026-12-01"}
     obj = ap.anchored_for_question(None, question=q, track=1,
@@ -143,3 +143,46 @@ def test_conflict_change_context_has_no_line_below_the_pool_floor(tmp_path):
     assert ctx["available"] is True
     assert len(ctx["values"]) == 12
     assert ctx["pooled_n"] < 30 and ctx["pooled_continuation_share"] is None
+
+
+# --- pre-13 December follow-up: the ref_pool_v2 shadow and the backfill report ---
+
+
+def test_v2_names_are_aggregates_never_members_and_not_deviation():
+    from pythia.forecast_names import ANCHORED_V2_T1, ANCHORED_V2_T2, is_non_member
+    from pythia.tools.compute_calibration_pythia import AGGREGATE_MODEL_NAMES
+
+    for name in (ANCHORED_V2_T1, ANCHORED_V2_T2, ANCHORED_V2_T1 + "_backfill", ANCHORED_V2_T2 + "_backfill"):
+        assert is_non_member(name)
+        assert name in AGGREGATE_MODEL_NAMES
+    assert ap.aggregate_name(1, "v2") == "ensemble_anchored_v2"
+    assert ap.backfill_name(2, "v2") == "track2_anchored_v2_backfill"
+
+
+def test_weights_are_kept_per_pool(tmp_path):
+    import duckdb
+
+    con = duckdb.connect(str(tmp_path / "w.duckdb"))
+    fits = [ap.GroupFit(g, 0.6 if g == "1" else 0.4, 0.6, 30, 0.1, 0.1, 0.1, 0.1, "fitted")
+            for g, _ in ap.HORIZON_GROUPS]
+    ap.write_fits(con, 1, fits, "2026-12", pool="v2")
+    assert ap.load_weights(con, 1, pool="v1") == {"1": 0.25, "2": 0.25, "3-6": 0.25}
+    assert ap.load_weights(con, 1, pool="v2")["1"] == 0.6
+    # A legacy v1 row with no pool_version is read as v1.
+    con.execute(f"UPDATE {ap.TABLE} SET pool_version = NULL")
+    assert ap.load_weights(con, 1, pool="v1")["1"] == 0.6
+
+
+def test_weight_sources_name_default_inherited_fitted():
+    fits = [ap.GroupFit("1", 0.25, 0.0, 5, None, None, None, None, "too_few:default"),
+            ap.GroupFit("2", 0.25, 0.0, 5, None, None, None, None, "too_few:shorter_group"),
+            ap.GroupFit("3-6", 0.25, 0.0, 5, None, None, None, None, "too_few:shorter_group")]
+    assert set(ap._weight_sources(fits).values()) == {"default"}
+    fits[0].status = "fitted"
+    assert ap._weight_sources(fits) == {"1": "fitted", "2": "inherited", "3-6": "inherited"}
+
+
+def test_weight_reading_says_members_add_nothing_at_zero():
+    lines = ap._weight_reading({"v1": [{"group": "1", "w": 0.25, "w_best": 0.0, "n_questions": 16,
+                                        "status": "too_few:default"}]})
+    assert "add nothing" in lines[0]

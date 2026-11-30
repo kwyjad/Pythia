@@ -312,3 +312,41 @@ def test_relative_formatter_is_silent_for_a_stale_source():
     assert format_conflict_forecasts_relative("AAA", con=con, today=date(2027, 3, 1)) == ""
     text = format_conflict_forecasts_relative("AAA", con=con, today=date(2026, 8, 13))
     assert "VIEWS (issued 2026-08)" in text and "not yet measured" in text
+
+
+# --- pre-13 December follow-up, Part E: does the flag predict that anything moves? ---
+
+
+def _mv(qid, level, start, outcome, h=1):
+    from pythia.tools import rc_transition as rt
+
+    return rt.Sample(qid, "AAA", h, level, "up", start, outcome, h, date(2026, 8, 13),
+                     date(2026, 10, 12), {0: 1.0})
+
+
+def test_movement_counts_a_question_once_and_compares_within_band():
+    from pythia.tools import rc_transition as rt
+
+    samples = []
+    # Band 2 (start bucket 3): 12 flagged, 9 move; 12 unflagged, 3 move.
+    for i in range(12):
+        samples.append(_mv(f"f{i}", 1, 3, 4 if i < 9 else 3))
+        samples.append(_mv(f"f{i}", 1, 3, 3, h=2))  # second horizon: the question still counts once
+        samples.append(_mv(f"u{i}", 0, 3, 4 if i < 3 else 3))
+    rows = rt.movement_cells(samples)
+    pooled = [r for r in rows if r["rc_level"] == rt.POOLED and r["band"] == rt.ALL_BANDS
+              and r["moved"] == "moved1"][0]
+    assert pooled["n_flagged"] == 12 and pooled["k_flagged"] == 9
+    assert pooled["n_unflagged"] == 12 and pooled["k_unflagged"] == 3
+    assert pooled["diff"] == pytest.approx(0.5)
+    assert pooled["called"] and pooled["separates"] and pooled["lo90"] > 0
+    assert "predicts movement" in rt.movement_sentence(rows)
+
+
+def test_movement_is_never_called_under_ten():
+    from pythia.tools import rc_transition as rt
+
+    samples = [_mv(f"f{i}", 2, 3, 5) for i in range(6)] + [_mv(f"u{i}", 0, 3, 3) for i in range(6)]
+    rows = rt.movement_cells(samples)
+    assert all(not r["called"] and not r["separates"] for r in rows)
+    assert "too few" in rt.movement_sentence(rows)

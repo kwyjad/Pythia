@@ -215,11 +215,16 @@ const SpdPanel = ({ bundle }: SpdPanelProps) => {
 
   const defaultSourceKey = useMemo(() => {
     if (!sources.length) return "";
+    // The API names the aggregate shown as Fred's forecast (the run's stamp,
+    // else the primary map); fall back to BayesMC for an older API.
+    const primary = (forecast as { primary_model?: string | null }).primary_model;
+    const primarySource = primary ? sources.find((source) => source.key === primary) : undefined;
+    if (primarySource) return primarySource.key;
     const bayesSource = sources.find((source) =>
       source.key.toLowerCase().includes("bayes")
     );
     return bayesSource?.key ?? sources[0].key;
-  }, [sources]);
+  }, [sources, forecast]);
 
   const [selectedSourceKey, setSelectedSourceKey] = useState(defaultSourceKey);
   const [selectedMonthIndex, setSelectedMonthIndex] = useState(1);

@@ -10,7 +10,8 @@ earns a calibration weight, advice and a recalibration factor. Everything
 else that ``forecasts_raw`` and ``scores`` carry is scored and never a member:
 
 * aggregates (``ensemble_mean_v2``, ``ensemble_bayesmc_v2``, ``track2_flash``,
-  ``sibyl``, and since Dec 2026 ``ensemble_anchored_v1`` / ``track2_anchored_v1``);
+  ``sibyl``, and since Dec 2026 ``ensemble_anchored_v1`` / ``track2_anchored_v1``
+  and their ``ref_pool_v2`` shadows ``ensemble_anchored_v2`` / ``track2_anchored_v2``);
 * external references (``__ext_*``);
 * family-recalibration copies (``<model>__raw``, ``<model>__recal``) and the
   relative-recalibration shadow (``<model>__recal_rel``, Dec 2026);
@@ -28,10 +29,14 @@ from typing import Optional
 #: Pooled forecasts that start from the reference pool (Part B, Dec 2026).
 ANCHORED_T1 = "ensemble_anchored_v1"
 ANCHORED_T2 = "track2_anchored_v1"
-ANCHORED_AGGREGATES = frozenset({ANCHORED_T1, ANCHORED_T2})
+#: The same pooled forecast on ``ref_pool_v2`` (owner decision 2026-11-30): a
+#: shadow beside v1 with its own weights and its own backfill.
+ANCHORED_V2_T1 = "ensemble_anchored_v2"
+ANCHORED_V2_T2 = "track2_anchored_v2"
+ANCHORED_AGGREGATES = frozenset({ANCHORED_T1, ANCHORED_T2, ANCHORED_V2_T1, ANCHORED_V2_T2})
 #: Backfilled copies (``pythia.tools.anchored_pool backfill``): a separate name
 #: so a backfilled score can never be read as a live one.
-ANCHORED_BACKFILL = frozenset({ANCHORED_T1 + "_backfill", ANCHORED_T2 + "_backfill"})
+ANCHORED_BACKFILL = frozenset(n + "_backfill" for n in ANCHORED_AGGREGATES)
 
 #: Every stored aggregate name. Never weighted, advised, fitted or counted.
 AGGREGATE_NAMES = frozenset(

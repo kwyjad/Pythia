@@ -82,7 +82,16 @@ DEFAULT_STALENESS_THRESHOLD_DAYS = 45
 # still be at most the eighth newest then, and one more is kept for a missed
 # cycle. At two vintages (the old value) the lead-1
 # vintage for a window was deleted before its second horizon could be scored.
-KEEP_VINTAGES_PER_SOURCE = 9
+#
+# Raised 9 -> 60 (five years) in Dec 2026: the outside-forecast backtest
+# (pythia/tools/outside_forecasts.py) judges each source's direction against
+# what ACLED later recorded, and nine vintages could never reach far back. A
+# vintage is ~2,300 rows for VIEWS, ~550 for conflictforecast.org and ~1,750
+# for ACLED CAST; sixty of each is ~270,000 rows, a few MB against a 280 MB
+# release and its 2 GB asset limit (measured on the release DB of 27 Nov 2026:
+# 13,650 rows for ten vintages). Kept bounded rather than unpruned so the
+# table cannot grow without limit.
+KEEP_VINTAGES_PER_SOURCE = 60
 
 #: What each connector found on its last fetch (target months, dropped
 #: country-months, duplicates), keyed by source name, for the run summary.

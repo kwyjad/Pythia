@@ -71,6 +71,10 @@ _AGGREGATE_MODEL_NAMES_FALLBACK = (
     "track2_anchored_v1",
     "ensemble_anchored_v1_backfill",
     "track2_anchored_v1_backfill",
+    "ensemble_anchored_v2",
+    "track2_anchored_v2",
+    "ensemble_anchored_v2_backfill",
+    "track2_anchored_v2_backfill",
 )
 
 

@@ -479,3 +479,76 @@ def test_the_analysis_reports_sync_reads_drive_with_its_own_remote():
     assert upload.index("--clobber\n            echo") < upload.index("reports_out/index.json")
     assert "gh release delete" not in text and "delete-asset" not in text
     assert "pythia-data-latest" not in text
+
+
+def _steps(text):
+    """Yield (first line number, step text) for every `- ` step in a jobs list.
+
+    Stdlib only: a step starts at a line `<indent>- name:` or `<indent>- uses:`
+    / `<indent>- run:` and runs to the next such line at the same indent, or to
+    the first line indented less.
+    """
+
+    lines = text.splitlines()
+    starts = []
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*)- (name|uses|run|id|if|shell|env):", line)
+        if m:
+            starts.append((i, len(m.group(1))))
+    for k, (i, indent) in enumerate(starts):
+        body = [lines[i]]
+        j = i + 1
+        while j < len(lines):
+            line = lines[j]
+            if line.strip():
+                ind = len(line) - len(line.lstrip())
+                if ind < indent or (ind == indent and line.lstrip().startswith("- ")):
+                    break
+            body.append(line)
+            j += 1
+        yield i + 1, "\n".join(body)
+
+
+_PYTEST_CALL = re.compile(r"(?<![\w/-])(?:python3? -m )?pytest(?:\s|$)")
+_SWALLOW = re.compile(r"\|\|\s*(?:true|:|exit\s+0|echo\b)")
+
+
+def test_a_pytest_step_cannot_pass_with_no_tests_or_a_usage_error():
+    """Every step that runs pytest fails on exit 4 (usage error) and exit 5 (no
+    tests collected).
+
+    GitHub runs `run:` under `bash -e`, so a bare pytest call already does. What
+    breaks it: a `|| true` (or `|| echo`) after the call, a pipe without
+    `pipefail`, a check that forgives exit 5, or `continue-on-error` on the step
+    with nothing later in the job reading the step's outcome. A misspelt test
+    path is a usage error, and a step that forgives it runs nothing and goes green.
+    """
+
+    problems = []
+    for path, text in _workflow_texts():
+        for lineno, step in _steps(text):
+            runs = [body for _s, body in _run_blocks(step)]
+            if not runs:
+                continue
+            body = "\n".join(runs)
+            calls = [ln for ln in body.splitlines()
+                     if _PYTEST_CALL.search(ln) and not ln.lstrip().startswith("#")
+                     and "pip install" not in ln and "pytest-of-" not in ln]
+            if not calls:
+                continue
+            for ln in calls:
+                if _SWALLOW.search(ln):
+                    problems.append(f"{path}:{lineno}: pytest failure swallowed: {ln.strip()}")
+                if "|" in ln.replace("||", "") and "pipefail" not in body:
+                    problems.append(f"{path}:{lineno}: pytest piped without pipefail: {ln.strip()}")
+            if re.search(r"(?:-eq|==)\s*['\"]?5\b", body):
+                problems.append(f"{path}:{lineno}: exit 5 (no tests collected) is forgiven")
+            if re.search(r"^\s*continue-on-error:\s*true", step, re.M):
+                m = re.search(r"^\s*id:\s*([\w-]+)", step, re.M)
+                ok = bool(m) and re.search(
+                    rf"steps\.{re.escape(m.group(1))}\.(?:outcome|conclusion)", text)
+                if not ok:
+                    problems.append(
+                        f"{path}:{lineno}: continue-on-error on a pytest step and no later step "
+                        "reads its outcome")
+    assert not problems, "\n".join(problems)

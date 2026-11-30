@@ -32,14 +32,25 @@ from interpreter import config, gating, names
 LOGGER = logging.getLogger(__name__)
 
 
+def _order_whens() -> str:
+    """names.AGGREGATE_PREFERENCE, with a primary-map override for the row's
+    (hazard, metric, track) first (pythia/primary_aggregate.py)."""
+    try:
+        from pythia.primary_aggregate import sql_order_whens
+
+        return sql_order_whens(
+            "forecast_deviation.model_name", "forecast_deviation.hazard_code", "forecast_deviation.metric",
+            "(SELECT _pq.track FROM questions _pq WHERE _pq.question_id = forecast_deviation.question_id)",
+            base=names.AGGREGATE_PREFERENCE)
+    except Exception:  # noqa: BLE001
+        return " ".join(f"WHEN model_name = '{m}' THEN {i}" for i, m in enumerate(names.AGGREGATE_PREFERENCE))
+
+
 def _rows_for_run(con, run_id: str, *, include_test: bool) -> list[dict[str, Any]]:
     """One deviation row per question, best-available aggregate, as the pack
     builder would see them."""
     test_clause = "" if include_test else " AND COALESCE(is_test, FALSE) = FALSE"
-    order = " ".join(
-        f"WHEN model_name = '{m}' THEN {i}"
-        for i, m in enumerate(names.AGGREGATE_PREFERENCE)
-    )
+    order = _order_whens()
     # The v4 movement columns are added by migration, so a DB from before it
     # will not have them. Their absence is the finding, not a crash: the gate
     # can admit nothing as worsening and the caller is told so by name.

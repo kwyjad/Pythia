@@ -365,6 +365,22 @@ def latest_selection(con) -> Optional[Dict[str, Any]]:
     return load_selection(con, row[0]) if row else None
 
 
+def _hindcast_source(hindcast_path: Optional[str]) -> Dict[str, Any]:
+    """Which summary the selection read: the newest hindcast artifact, the
+    pinned copy (scripts/ci/fetch_hindcast_summary.py), or none (only what the
+    DB already held)."""
+    if not hindcast_path:
+        return {"source": "db_only"}
+    p = Path(hindcast_path)
+    if not p.is_file():
+        return {"source": "db_only", "reason": f"no file at {hindcast_path}"}
+    try:
+        src = json.loads(p.with_name("source.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        src = {}
+    return {"source": src.get("source") or "artifact", "gh_run_id": src.get("gh_run_id")}
+
+
 def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd: float,
                    candidates: Sequence[str], opus_fallback: Iterable[str],
                    hindcast_path: Optional[str] = None, is_test: bool = False) -> Dict[str, Any]:
@@ -387,6 +403,7 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
                  call_usd=call_cost_estimates(con), n_questions=n_questions, cap_usd=cap_usd,
                  opus_fallback=opus_fallback)
     sel["hindcast_run_id"] = hc_id
+    sel["hindcast_source"] = _hindcast_source(hindcast_path)
     sel["run_id"] = run_id
     con.execute(
         f"INSERT INTO {SELECTION_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
