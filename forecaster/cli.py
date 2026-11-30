@@ -4962,7 +4962,58 @@ def _maybe_write_anchored(
 #: In-process lane spend (realised, or estimated at submit) and the questions
 #: whose lane the cap dropped. Reported at run end and in diagnostics.
 _LANE_STATE: Dict[str, Any] = {"spent_usd": 0.0, "dropped": [], "written": 0, "unfinished": 0,
-                               "skipped_no_anchor": 0, "calls": 0}
+                               "skipped_no_anchor": 0, "calls": 0, "by_variant": {},
+                               "skipped": [], "dating": {"calls": 0, "cost_usd": 0.0, "failed": 0,
+                                                         "items": 0},
+                               "dated_items": [], "dated_checks": [], "movecall": {"composed": 0,
+                                                                                    "unparsed": 0,
+                                                                                    "point_outside": 0}}
+
+
+def _lane_variant_stat(variant: str, key: str, inc: float = 1) -> None:
+    d = _LANE_STATE["by_variant"].setdefault(variant, {})
+    d[key] = d.get(key, 0) + inc
+
+
+def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, Any]]) -> None:
+    """``PYTHIA_PROMPT_LANES=auto``: decide (or, in a collect stage, read back)
+    which batch 3 variants run in this forecaster run. Never raises; with no
+    decision the lanes are ace_v2a and ace_v2b."""
+    try:
+        from forecaster import prompt_lanes as _pl
+
+        if not _pl.auto_configured():
+            return
+        from forecaster.lane_selection import select_for_run
+        from forecaster.prompt_variants import VARIANTS
+
+        ace = [q for q in questions
+               if _pl.lane_applies(q.get("hazard_code"), q.get("metric"))]
+        n_q = {"google": len(ace), "anthropic": sum(1 for q in ace if int(q.get("track") or 0) == 1)}
+        con = connect(read_only=False)
+        try:
+            sel = select_for_run(
+                con, run_id=run_id, n_questions=n_q, cap_usd=_pl.lanes_max_usd(),
+                candidates=list(_pl.BATCH3_LANES),
+                opus_fallback=[v for v, d in VARIANTS.items() if d.get("opus_fallback")],
+                hindcast_path=os.getenv("PYTHIA_HINDCAST_SUMMARY_PATH") or None,
+                is_test=_IS_TEST,
+            )
+        finally:
+            con.close()
+        _pl.set_selection(sel)
+        print(f"[prompt-lanes] selection ({sel.get('mode')}): lanes={sel.get('lanes')} "
+              f"opus={sel.get('opus_lanes')} projected~${sel.get('projected_usd')}")
+        try:
+            _diag = Path("diagnostics")
+            _diag.mkdir(parents=True, exist_ok=True)
+            (_diag / f"prompt_lane_selection__{run_id}.json").write_text(
+                json.dumps(sel, indent=2, default=str), encoding="utf-8"
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        LOG.warning("prompt-lane selection failed; running ace_v2a and ace_v2b only", exc_info=True)
 
 
 def _lane_cost_estimate(ms: ModelSpec, prompt: str) -> float:
@@ -5032,10 +5083,19 @@ async def _run_prompt_lanes(
                     con, iso3=iso3, window_ym=window, known_at=known_at,
                     forecast_keys=keys, variant=v,
                 )
+            if "ace_dated" in data_by_variant and data_by_variant["ace_dated"].get("level_ym"):
+                await _date_lane_evidence(con, run_id=run_id, qid=qid, data=data_by_variant["ace_dated"],
+                                          prompt_text=(prompt_prefix or "") + (prompt_suffix or ""),
+                                          known_at=known_at)
         finally:
             con.close()
         cap = lanes_max_usd()
-        for ms, variant in order_for_cap(lane_specs(specs, track, lanes)):
+        _skipped: List[Dict[str, Any]] = []
+        _pairs = order_for_cap(lane_specs(specs, track, lanes, skipped=_skipped))
+        for _sk in _skipped:
+            _sk.update({"question_id": qid, "track": track})
+            _LANE_STATE["skipped"].append(_sk)
+        for ms, variant in _pairs:
             data = data_by_variant.get(variant) or {}
             if not data.get("anchor_block"):
                 # No reference pool: the variant prompt would not differ
@@ -5070,8 +5130,10 @@ async def _run_prompt_lanes(
                 prompt_cache_key=lane_prompt_cache_key(base_cache_key, variant),
             )
             _LANE_STATE["calls"] += 1
+            _lane_variant_stat(variant, "calls")
             if _batch_submit_active():
                 _LANE_STATE["spent_usd"] += est
+                _lane_variant_stat(variant, "estimated_usd", est)
                 continue
             unfinished = any(
                 str(rc.get("error") or "") == _BATCH_SENTINEL_LANE_UNFINISHED
@@ -5080,11 +5142,14 @@ async def _run_prompt_lanes(
             if unfinished:
                 _LANE_STATE["unfinished"] += 1
                 continue
+            per_model = _postprocess_lane_answer(variant, per_model, raw_calls, data, keys, qid)
             for call in raw_calls:
                 if not isinstance(call, dict) or not isinstance(call.get("model_spec"), ModelSpec):
                     continue
                 cost = float(((call.get("usage") or {}).get("cost_usd")) or 0.0)
                 _LANE_STATE["spent_usd"] += cost
+                _lane_variant_stat(variant, "cost_usd", cost)
+                _lane_variant_stat(variant, "elapsed_ms", int(((call.get("usage") or {}).get("elapsed_ms")) or 0))
                 await log_forecaster_llm_call(
                     run_id=run_id,
                     question_id=qid,
@@ -5100,7 +5165,7 @@ async def _run_prompt_lanes(
                     call_type=f"spd_lane_{variant}",
                     hs_run_id=hs_run_id,
                 )
-            if not per_model:
+            if not per_model or not any(per_model):
                 continue
             _write_spd_members_v2_to_db(
                 run_id=run_id,
@@ -5115,8 +5180,123 @@ async def _run_prompt_lanes(
             )
             _stamp_prompt_variant(run_id, qid, lane_ms.name, variant, data.get("block_version"))
             _LANE_STATE["written"] += 1
+            _lane_variant_stat(variant, "written")
     except Exception:  # noqa: BLE001
         LOG.warning("prompt lanes failed for %s", rec.get("question_id"), exc_info=True)
+
+
+async def _date_lane_evidence(con, *, run_id: str, qid: str, data: Dict[str, Any], prompt_text: str,
+                              known_at: str) -> None:
+    """ace_dated: date the question's evidence items with one cheap call
+    (submit or sync run) or read back the dating the submit stage stored
+    (collect stage: the replayed answer never depends on the prompt rebuilt
+    here, so no second call is paid for). Never raises."""
+    from forecaster.prompt_lanes import attach_dating
+    from forecaster.prompt_variants import (
+        date_items,
+        dating_model_spec,
+        extract_items,
+        load_stored_dating,
+        store_dating,
+    )
+
+    try:
+        stored = load_stored_dating(con, context="live", question_id=qid, source_call_id=run_id)
+        if stored is None and _batch_collect_active():
+            return
+        if stored is None:
+            items = extract_items(prompt_text)
+            dated, meta = await date_items(items, known_at)
+            _LANE_STATE["dating"]["calls"] += 1 if items else 0
+            _LANE_STATE["dating"]["cost_usd"] += float(meta.get("cost_usd") or 0.0)
+            _LANE_STATE["dating"]["items"] += len(dated)
+            _LANE_STATE["spent_usd"] += float(meta.get("cost_usd") or 0.0)
+            if meta.get("status") == "error":
+                _LANE_STATE["dating"]["failed"] += 1
+            store_dating(con, context="live", run_id=run_id, question_id=qid,
+                         level_ym=data.get("level_ym") or "", items=dated,
+                         model_id=str(meta.get("model_id") or ""), cost_usd=float(meta.get("cost_usd") or 0.0),
+                         status=str(meta.get("status") or "ok"), source_call_id=run_id)
+            if items and meta.get("prompt"):
+                try:
+                    await log_forecaster_llm_call(
+                        run_id=run_id, question_id=qid, iso3=None, hazard_code="ACE", metric="FATALITIES",
+                        model_spec=dating_model_spec(),
+                        prompt_text=str(meta.get("prompt") or ""), response_text=str(meta.get("text") or ""),
+                        usage=meta.get("usage") or {}, error_text=meta.get("error"),
+                        phase="spd_lane_dating", call_type="spd_lane_dating",
+                    )
+                except Exception:  # noqa: BLE001
+                    LOG.debug("dating call log failed", exc_info=True)
+            stored = dated
+        if len(_LANE_STATE["dated_items"]) < 2000:
+            _LANE_STATE["dated_items"].extend({**it, "question_id": qid} for it in stored)
+        attach_dating(data, stored)
+    except Exception:  # noqa: BLE001
+        LOG.warning("lane evidence dating failed for %s", qid, exc_info=True)
+
+
+def _postprocess_lane_answer(variant: str, per_model: list, raw_calls: list, data: Dict[str, Any],
+                             keys: Sequence[str], qid: Any) -> list:
+    """Move-call lanes: compose the six-month SPD from the member's ten
+    probabilities. Dated lanes: record which evidence group each update
+    cites. Never raises; returns the per-model SPD list to write."""
+    try:
+        from forecaster.prompt_variants import cited_groups, compose_lane_answer, response_kind
+
+        if response_kind(variant) == "move_call":
+            out = []
+            for call in raw_calls:
+                if not isinstance(call, dict) or call.get("error"):
+                    out.append({})
+                    continue
+                spds, trace = compose_lane_answer(str(call.get("text") or ""), data.get("anchor_spds") or {},
+                                                  list(keys))
+                if spds:
+                    call["reasoning_trace"] = trace
+                    _LANE_STATE["movecall"]["composed"] += 1
+                    if (trace or {}).get("move_call", {}).get("point_outside_most_likely_class"):
+                        _LANE_STATE["movecall"]["point_outside"] += 1
+                else:
+                    _LANE_STATE["movecall"]["unparsed"] += 1
+                out.append(spds)
+            return out
+        if variant == "ace_dated":
+            for call in raw_calls:
+                if isinstance(call, dict) and isinstance(call.get("reasoning_trace"), dict):
+                    chk = cited_groups(call["reasoning_trace"])
+                    call["reasoning_trace"] = {**call["reasoning_trace"], "lane_check": chk}
+                    _LANE_STATE["dated_checks"].append({"question_id": qid, **chk})
+    except Exception:  # noqa: BLE001
+        LOG.warning("lane post-processing failed for %s %s", qid, variant, exc_info=True)
+    return per_model
+
+
+def lane_diagnostics() -> Dict[str, Any]:
+    """The run's lane record for ``diagnostics/prompt_lanes__<run>.json``:
+    spend and outcome per variant, skips, the move-call and dating-pass
+    counts, the share of dated-lane updates that cite group A, and the
+    dating pass checked on a seeded sample of 50 items."""
+    from forecaster.prompt_variants import check_sample
+
+    out = {k: v for k, v in _LANE_STATE.items() if k not in ("dated_items", "dated_checks")}
+    checks = _LANE_STATE["dated_checks"]
+    n_up = sum(int(c.get("n_updates") or 0) for c in checks)
+    n_a = sum(sum(1 for g in (c.get("groups") or []) if g == "A") for c in checks)
+    out["dated_lane"] = {"forecasts": len(checks), "updates": n_up,
+                         "share_updates_citing_group_a": (n_a / n_up) if n_up else None}
+    try:
+        chk = check_sample(_LANE_STATE["dated_items"], 50)
+        out["dating_check"] = chk
+    except Exception as exc:  # noqa: BLE001
+        out["dating_check"] = {"error": str(exc)}
+    try:
+        from forecaster.prompt_lanes import current_selection
+
+        out["selection"] = current_selection()
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def _stamp_prompt_variant(run_id: str, question_id: str, model_name: str,
@@ -7270,6 +7450,7 @@ def main() -> None:
         n_track1 = sum(1 for q in questions if q.get("track") == 1)
         n_track2 = sum(1 for q in questions if q.get("track") == 2)
         print(f"[v2] run_id={run_id} | questions={len(questions)} (track1={n_track1}, track2={n_track2})")
+        _init_prompt_lane_selection(run_id, questions)
 
         async def _run_v2_pipeline_async() -> None:
             spd_sem = asyncio.Semaphore(MAX_SPD_WORKERS)
@@ -7459,7 +7640,7 @@ def main() -> None:
                 _diag = Path("diagnostics")
                 if _diag.is_dir():
                     (_diag / f"prompt_lanes__{run_id}.json").write_text(
-                        json.dumps(_LANE_STATE, indent=2, default=str), encoding="utf-8"
+                        json.dumps(lane_diagnostics(), indent=2, default=str), encoding="utf-8"
                     )
             except Exception:  # noqa: BLE001
                 pass

@@ -666,6 +666,7 @@ def format_conflict_forecasts_relative(
     con: Any = None,
     db_url: Optional[str] = None,
     today: Optional[date] = None,
+    as_of: Optional[date] = None,
 ) -> str:
     """The outside forecasts read against themselves, for a prompt lane.
 
@@ -677,7 +678,9 @@ def format_conflict_forecasts_relative(
     source on what it has been worth in the backtest. Nothing for a source
     older than ``RELATIVE_MAX_AGE_DAYS``; ACLED CAST is left out while its
     vintage is stale. Production keeps ``format_conflict_forecasts_for_prompt``;
-    nothing calls this yet. Returns '' when nothing qualifies. Never raises.
+    the ``ace_hitrates`` prompt lane calls this. With ``as_of`` (a hindcast)
+    only issues dated in or before that month and hit rates fitted by then
+    are read. Returns '' when nothing qualifies. Never raises.
     """
     try:
         from pythia.tools.outside_forecasts import (
@@ -698,9 +701,12 @@ def format_conflict_forecasts_relative(
             con = duckdb.connect(path, read_only=True)
         try:
             today = today or date.today()
-            rates = latest_hit_rates(con)
+            cap_ym = as_of.strftime("%Y-%m") if as_of else None
+            rates = latest_hit_rates(con, cap_ym)
             parts: list[str] = []
             vint = views_vintages(con, iso3).get(iso3.upper(), {})
+            if cap_ym:
+                vint = {i: v for i, v in vint.items() if i <= cap_ym}
             if vint:
                 issue = max(vint)
                 age = (today - date(int(issue[:4]), int(issue[5:7]), 1)).days
@@ -712,6 +718,8 @@ def format_conflict_forecasts_relative(
                     parts.append(_worth_line(rates, "VIEWS", "VIEWS"))
             for metric, label in zip(CF_METRICS, ("armed-conflict risk", "violence intensity")):
                 ser = cf_series(con, metric, iso3).get(iso3.upper(), {})
+                if cap_ym:
+                    ser = {i: v for i, v in ser.items() if i <= cap_ym}
                 if not ser:
                     continue
                 issue = max(ser)

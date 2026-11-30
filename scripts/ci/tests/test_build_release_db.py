@@ -297,6 +297,8 @@ class TestLicensedAndInternalTables:
             "sibyl_evidence",
             # Hindcast forecasts (Dec 2026): never a forecast of record.
             "hindcast_forecasts",
+            # Prompt-lane internals and the dating pass's evidence text (Dec 2026).
+            "hindcast_summary", "prompt_lane_selection", "lane_evidence_dating",
             # ACLED by event day and the partial month in progress (Dec 2026).
             "acled_daily_fatalities", "acled_partial_month_snapshots",
             "acled_partial_snapshot_runs",

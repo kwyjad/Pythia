@@ -7,7 +7,7 @@
       "title": "Introductory System Overview",
       "file": "0_overview.pptx",
       "last_checked": "2026-11-30",
-      "last_checked_commit": "c8ae750",
+      "last_checked_commit": "15d51dd",
       "overview_sections": [
         "Fred in brief",
         "1. Purpose",
@@ -63,7 +63,7 @@
       "title": "Forecast: Tracks 1 and 2",
       "file": "3_forecast_tracks.pptx",
       "last_checked": "2026-11-30",
-      "last_checked_commit": "247c8e8",
+      "last_checked_commit": "15d51dd",
       "overview_sections": [
         "4. Questions",
         "5. Forecasting"
@@ -96,7 +96,7 @@
       "title": "Resolution and Calibration (plus performance note)",
       "file": "5_resolution_calibration.pptx",
       "last_checked": "2026-11-30",
-      "last_checked_commit": "247c8e8",
+      "last_checked_commit": "15d51dd",
       "overview_sections": [
         "7. Grading",
         "8. Scoring"
@@ -116,8 +116,8 @@
       "number": 6,
       "title": "Scenarios",
       "file": "6_scenarios.pptx",
-      "last_checked": "2026-11-26",
-      "last_checked_commit": "fda2635",
+      "last_checked": "2026-11-30",
+      "last_checked_commit": "15d51dd",
       "overview_sections": [
         "5. Forecasting"
       ],

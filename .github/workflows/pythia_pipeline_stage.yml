@@ -217,8 +217,12 @@ env:
   # model answers each ACE/FATALITIES SPD question again under a variant
   # prompt; written as <model>__lane_<variant>, never pooled. Empty = none.
   # Keep in lockstep across both workflows.
-  PYTHIA_PROMPT_LANES: "ace_v2a,ace_v2b"
-  PYTHIA_PROMPT_LANES_MAX_USD: "5"
+  # "auto" (Dec 2026, conflict batch 3): ace_v2a and ace_v2b, plus the batch 3
+  # variants forecaster/lane_selection.py admits each run from live lane
+  # scores and the newest hindcast, best first, within the cap.
+  PYTHIA_PROMPT_LANES: "auto"
+  PYTHIA_PROMPT_LANES_MAX_USD: "8"
+  PYTHIA_HINDCAST_SUMMARY_PATH: "diagnostics/hindcast_latest/hindcast_summary.csv"
   # Relative recalibration (Dec 2026, conflict batch 2 Part D,
   # pythia/tools/relative_recalibration.py): ACE/FATALITIES members corrected
   # around the modal bucket of the anchor they were shown, written as
@@ -971,6 +975,17 @@ jobs:
           set -e
           python -m scripts.ci.assert_hs_outputs --db "${RESOLVER_DB_URL}" --hs-run-id "${HS_RUN_ID}" --stage questions
 
+      - name: Fetch the newest hindcast summary (prompt-lane selection)
+        # PYTHIA_PROMPT_LANES=auto chooses the batch 3 lanes from live lane
+        # scores and the newest hindcast (forecaster/lane_selection.py). The
+        # hindcast writes to a copy of the DB, so its summary travels as an
+        # artifact; the forecaster loads it into hindcast_summary. Non-fatal:
+        # with nothing found the selection uses its fallback rule.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m scripts.ci.fetch_hindcast_summary --repo "${GITHUB_REPOSITORY}" --out-dir diagnostics/hindcast_latest
+
       - name: Run Forecaster — phase submit
         env:
           PYTHIA_LLM_PROFILE: prod
@@ -1148,6 +1163,9 @@ jobs:
             diagnostics/stage_health__*.json
             diagnostics/post_run__*.txt
             diagnostics/provider_preflight.json
+            diagnostics/prompt_lane_selection__*.json
+            diagnostics/prompt_lanes__*.json
+            diagnostics/hindcast_latest/
           # error, not warn: hs_stdout.txt always exists once the stage ran,
           # so this fires only when the whole diagnostics set went missing.
           if-no-files-found: error
@@ -1311,6 +1329,17 @@ jobs:
         run: |
           set -e
           python -m scripts.ci.assert_hs_outputs --db "${RESOLVER_DB_URL}" --hs-run-id "${HS_RUN_ID}" --stage questions
+
+      - name: Fetch the newest hindcast summary (prompt-lane selection)
+        # PYTHIA_PROMPT_LANES=auto chooses the batch 3 lanes from live lane
+        # scores and the newest hindcast (forecaster/lane_selection.py). The
+        # hindcast writes to a copy of the DB, so its summary travels as an
+        # artifact; the forecaster loads it into hindcast_summary. Non-fatal:
+        # with nothing found the selection uses its fallback rule.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m scripts.ci.fetch_hindcast_summary --repo "${GITHUB_REPOSITORY}" --out-dir diagnostics/hindcast_latest
 
       - name: Run Forecaster — phase submit
         env:
@@ -1477,6 +1506,9 @@ jobs:
             diagnostics/stage_health__*.json
             diagnostics/post_run__*.txt
             diagnostics/provider_preflight.json
+            diagnostics/prompt_lane_selection__*.json
+            diagnostics/prompt_lanes__*.json
+            diagnostics/hindcast_latest/
           # error, not warn: hs_stdout.txt always exists once the stage ran,
           # so this fires only when the whole diagnostics set went missing.
           if-no-files-found: error
@@ -1903,6 +1935,8 @@ jobs:
             diagnostics/post_run__*.txt
             diagnostics/provider_preflight.json
             diagnostics/experiment_arms__*.json
+            diagnostics/prompt_lane_selection__*.json
+            diagnostics/prompt_lanes__*.json
           # error, not warn: see the HS stages' upload.
           if-no-files-found: error
 

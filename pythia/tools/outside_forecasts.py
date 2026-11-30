@@ -234,12 +234,16 @@ def write(con, as_of_month: Optional[str] = None) -> Dict[str, Any]:
     return {"as_of_month": as_of, "rows": res["rows"], "vintages": res.get("vintages")}
 
 
-def latest_hit_rates(con) -> Dict[Tuple[str, str], Dict[str, Any]]:
+def latest_hit_rates(con, as_of_month: Optional[str] = None) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """The newest backtest rows; with ``as_of_month``, the newest fitted on
+    or before it (a hindcast reads the rate as it stood then)."""
     if not _table_exists(con, TABLE):
         return {}
+    cap = " WHERE as_of_month <= ?" if as_of_month else ""
     rows = con.execute(
         f"SELECT source, signal, n, hit_share, unconditional_share, diff_lo, diff_hi, verdict "
-        f"FROM {TABLE} WHERE as_of_month = (SELECT MAX(as_of_month) FROM {TABLE})"
+        f"FROM {TABLE} WHERE as_of_month = (SELECT MAX(as_of_month) FROM {TABLE}{cap})",
+        [as_of_month] if as_of_month else [],
     ).fetchall()
     return {(s, g): {"n": n, "hit": h, "uncond": u, "lo": lo, "hi": hi, "verdict": v}
             for s, g, n, h, u, lo, hi, v in rows}

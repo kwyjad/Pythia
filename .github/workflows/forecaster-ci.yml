@@ -54,6 +54,8 @@ on:
       - "resolver/cli/acled_to_duckdb.py"
       - "resolver/ingestion/acled_client.py"
       - "horizon_scanner/conflict_forecasts.py"
+      # Batch 3 lanes read the hindcast summary through this fetcher.
+      - "scripts/ci/fetch_hindcast_summary.py"
       - "pythia/llm_batch.py"
       - "pythia/secret_scrub.py"
       - "pythia/model_costs.json"
@@ -445,7 +447,10 @@ jobs:
           # their weights (PYTHIA_ANCHORED_POOL), the paired prompt lanes
           # (PYTHIA_PROMPT_LANES; production prompts byte-identical, every
           # section anchor found, lanes never members), and the hindcast
-          # harness (cutoffs, no search, pairing, the leak flag). The
+          # harness (cutoffs, no search, pairing, the leak flag). Batch 3
+          # (Dec 2026): the five prompt variants built on ace_v2b, move-call
+          # composition, the dating pass, hit rates, the blind lanes, the
+          # lower-effort sub-arm and the monthly lane selection. The
           # experiments register's guard and follow-up run in the
           # scripts/ai_bundle/tests/ step.
           pytest -vv \
@@ -453,7 +458,10 @@ jobs:
             pythia/tests/test_hindcast.py \
             forecaster/tests/test_prompt_lanes.py \
             forecaster/tests/test_lanes_and_anchored_e2e.py \
-            pythia/tests/test_conflict_batch2.py
+            pythia/tests/test_conflict_batch2.py \
+            forecaster/tests/test_prompt_variants.py \
+            forecaster/tests/test_batch3_lanes_e2e.py \
+            pythia/tests/test_hindcast_batch3.py
 
       - name: Run conflict prior-anchor tests
         run: |

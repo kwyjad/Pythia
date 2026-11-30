@@ -17,14 +17,14 @@ on:
   workflow_dispatch:
     inputs:
       variants:
-        description: "Comma-separated variants (forecaster/prompt_lanes.py)"
+        description: "Comma-separated variants (forecaster/prompt_lanes.py), or all"
         required: false
-        default: "ace_v2a,ace_v2b"
+        default: "all"
         type: string
       models:
         description: "Comma-separated model ids; only those with a documented cutoff are eligible"
         required: false
-        default: "claude-opus-5-5"
+        default: "claude-opus-5-5,gemini-3.8-flash"
         type: string
       max_usd:
         description: "Spend cap in USD"
@@ -51,6 +51,7 @@ on:
     paths:
       - "pythia/tools/hindcast.py"
       - "forecaster/prompt_lanes.py"
+      - "forecaster/prompt_variants.py"
       - ".github/workflows/hindcast.yml"
 
 permissions:
@@ -88,8 +89,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.ANTHROPIC_API_KEY || '' }}
           OPENAI_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.OPENAI_API_KEY || '' }}
           GEMINI_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.GEMINI_API_KEY || '' }}
-          IN_VARIANTS: ${{ inputs.variants || 'ace_v2a,ace_v2b' }}
-          IN_MODELS: ${{ inputs.models || 'claude-opus-5-5' }}
+          IN_VARIANTS: ${{ inputs.variants || 'all' }}
+          IN_MODELS: ${{ inputs.models || 'claude-opus-5-5,gemini-3.8-flash' }}
           IN_MAX_USD: ${{ inputs.max_usd || '10' }}
           IN_MODE: ${{ inputs.mode || 'batch' }}
           IN_DRY: ${{ (github.event_name != 'workflow_dispatch' || inputs.dry_run == true || inputs.dry_run == 'true') && '1' || '0' }}

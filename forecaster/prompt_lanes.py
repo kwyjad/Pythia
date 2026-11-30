@@ -47,27 +47,77 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 LOG = logging.getLogger(__name__)
 
-LANE_IDS = ("ace_v2a", "ace_v2b")
+BATCH1_LANES = ("ace_v2a", "ace_v2b")
+#: Batch 3 variants (``forecaster/prompt_variants.py``), each built on ace_v2b.
+BATCH3_LANES = (
+    "ace_movecall", "ace_dated", "ace_hitrates", "ace_blind_numbers", "ace_blind_text",
+    "ace_short", "ace_short_low",
+)
+LANE_IDS = BATCH1_LANES + BATCH3_LANES
+#: ``PYTHIA_PROMPT_LANES=auto``: ace_v2a and ace_v2b plus the batch 3 variants
+#: ``forecaster/lane_selection.py`` chose for this run.
+AUTO_TOKEN = "auto"
 LANE_BLOCK_VERSION = "prior_anchor_v3_refpool"
 LANE_HAZARD = "ACE"
 LANE_METRIC = "FATALITIES"
 #: The lane batch family (non-blocking, like ``hs_rc_shadow``).
 LANE_BATCH_FAMILY = "spd_lane"
-DEFAULT_MAX_USD = 5.0
+DEFAULT_MAX_USD = 8.0
 #: The Opus lane: ``ace_v2b`` on the ensemble's Claude member, Track 1 only.
 STRONG_MEMBER_PROVIDER = "anthropic"
 STRONG_MEMBER_LANE = "ace_v2b"
 
 
-def configured_lanes() -> List[str]:
-    """``PYTHIA_PROMPT_LANES`` as a list of known lane ids (empty = none)."""
+#: The run's selection when ``auto`` is configured (set by the forecaster at
+#: run start from ``lane_selection.select_for_run``; None until then).
+_SELECTION: Optional[Dict[str, Any]] = None
+
+
+def set_selection(selection: Optional[Dict[str, Any]]) -> None:
+    global _SELECTION
+    _SELECTION = selection
+
+
+def current_selection() -> Optional[Dict[str, Any]]:
+    return _SELECTION
+
+
+def auto_configured() -> bool:
     raw = os.getenv("PYTHIA_PROMPT_LANES", "") or ""
-    out = []
+    return AUTO_TOKEN in [p.strip().lower() for p in raw.split(",")]
+
+
+def configured_lanes() -> List[str]:
+    """``PYTHIA_PROMPT_LANES`` as a list of known lane ids (empty = none).
+
+    ``auto`` expands to ace_v2a, ace_v2b and the variants the run's selection
+    admitted (only ace_v2a and ace_v2b before a selection exists)."""
+    raw = os.getenv("PYTHIA_PROMPT_LANES", "") or ""
+    out: List[str] = []
     for part in raw.split(","):
         p = part.strip().lower()
+        if p == AUTO_TOKEN:
+            picked = list((_SELECTION or {}).get("lanes") or BATCH1_LANES)
+            for v in picked:
+                if v in LANE_IDS and v not in out:
+                    out.append(v)
+            continue
         if p in LANE_IDS and p not in out:
             out.append(p)
     return out
+
+
+def strong_member_lanes(lanes: Sequence[str]) -> List[str]:
+    """The lanes the Claude member carries: ace_v2b, plus the batch 3
+    variants the selection admitted on Opus (``auto``) or every
+    ``opus_fallback`` variant listed explicitly."""
+    from forecaster.prompt_variants import VARIANTS
+
+    if auto_configured() and _SELECTION is not None:
+        allowed = set(_SELECTION.get("opus_lanes") or [STRONG_MEMBER_LANE])
+    else:
+        allowed = {STRONG_MEMBER_LANE} | {v for v, d in VARIANTS.items() if d.get("opus_fallback")}
+    return [v for v in lanes if v in allowed]
 
 
 def lanes_max_usd() -> float:
@@ -248,29 +298,79 @@ def render_change_lines(ctx: Dict[str, Any]) -> str:
     return "".join(lines)
 
 
+def _as_date(x: Any) -> date:
+    if isinstance(x, datetime):
+        return x.date()
+    if isinstance(x, date):
+        return x
+    try:
+        return date.fromisoformat(str(x)[:10])
+    except ValueError:
+        return date.today()
+
+
 def variant_data(con, *, iso3: str, window_ym: str, known_at: Any,
                  forecast_keys: Sequence[str], variant: str) -> Dict[str, Any]:
-    """What ``variant`` needs from the database, as of ``known_at``. Never raises."""
+    """What ``variant`` needs from the database, as of ``known_at``. Never raises.
+
+    ``ace_dated`` also needs its evidence dated, which takes a model call:
+    the caller runs ``prompt_variants.date_items`` and passes the result to
+    :func:`attach_dating`."""
     from pythia.tools.base_rate_spd import conflict_change_context, reference_pool_spds
 
     out: Dict[str, Any] = {"variant": variant, "known_at": str(known_at)}
+    detail: Dict[str, Any] = {}
     try:
         spds, _src, detail = reference_pool_spds(con, iso3, window_ym, known_at=known_at)
         if 1 in spds and 6 in spds:
             out["anchor_block"] = render_refpool_anchor_block(spds, detail, list(forecast_keys))
             out["block_version"] = LANE_BLOCK_VERSION
+            out["anchor_spds"] = {int(h): list(v) for h, v in spds.items()}
+            cdet = detail.get("conflictology") or {}
+            out["level_ym"] = str(cdet.get("level_month") or "")
+            out["level_value"] = float(cdet.get("level_value") or 0.0)
         else:
             out["anchor_reason"] = detail.get("reason") or "no reference pool"
     except Exception as exc:  # noqa: BLE001
         out["anchor_reason"] = f"reference pool failed: {exc}"
-    if variant == "ace_v2b":
+    if variant == "ace_v2b" or variant in BATCH3_LANES:
         try:
             out["change_lines"] = render_change_lines(
                 conflict_change_context(con, iso3, window_ym, known_at=known_at)
             )
         except Exception as exc:  # noqa: BLE001
             out["change_reason"] = f"change context failed: {exc}"
+    if variant == "ace_movecall" and out.get("anchor_spds"):
+        from forecaster.prompt_variants import render_move_classes
+
+        out["move_classes_block"] = render_move_classes(out["anchor_spds"], list(forecast_keys))
+    if variant == "ace_hitrates":
+        from forecaster.prompt_variants import hitrate_line
+
+        when = _as_date(known_at)
+        if out.get("level_ym"):
+            out["hitrate_line"] = hitrate_line(con, iso3=iso3, known_at=when, level_ym=out["level_ym"],
+                                               level_value=out.get("level_value") or 0.0)
+        try:
+            from horizon_scanner.conflict_forecasts import format_conflict_forecasts_relative
+
+            out["relative_forecasts"] = format_conflict_forecasts_relative(
+                iso3, con=con, today=when, as_of=when
+            )
+        except Exception as exc:  # noqa: BLE001
+            out["relative_reason"] = f"relative forecasts failed: {exc}"
     return out
+
+
+def attach_dating(data: Dict[str, Any], items: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Put the dated evidence block into ``data`` (ace_dated)."""
+    from forecaster.prompt_variants import render_dated
+
+    if items and data.get("level_ym"):
+        block, lane_ids = render_dated(items, data["level_ym"])
+        data["dated_block"] = block
+        data["dated_lane_ids"] = lane_ids
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +404,7 @@ def _apply_one(text: str, variant: str, data: Dict[str, Any], applied: List[str]
 
             text = text[: m.start()] + _PRIOR_ANCHOR_STEP1.format(ref=m.group(1)) + text[m.end():]
             applied.append("step1_copy_prior")
-    if variant != "ace_v2b":
+    if variant != "ace_v2b" and variant not in BATCH3_LANES:
         return text
     from forecaster.hazard_prompts import _ACE_FATALITIES_V2
 
@@ -334,6 +434,10 @@ def _apply_one(text: str, variant: str, data: Dict[str, Any], applied: List[str]
         if m:
             text = text[: m.start(2)] + lines + text[m.end(2):]
             applied.append("trend_lines")
+    if variant in BATCH3_LANES:
+        from forecaster.prompt_variants import apply_variant
+
+        text = apply_variant(text, variant, data, applied)
     return text
 
 
@@ -347,10 +451,16 @@ def build_variant_prompt(prefix: str, suffix: str, variant: str,
     new_prefix = _apply_one(prefix, variant, data, applied) if prefix else prefix
     new_suffix = _apply_one(suffix, variant, data, applied) if suffix else suffix
     expected = ["anchor_swapped|anchor_inserted"] if data.get("anchor_block") else []
-    if variant == "ace_v2b":
+    if variant == "ace_v2b" or variant in BATCH3_LANES:
         expected += ["hazard_guidance", "step2", "step3", "step5b", "rc_lines"]
-        if data.get("change_lines"):
+        if data.get("change_lines") and variant not in ("ace_blind_text",):
             expected.append("trend_lines")
+    if variant in BATCH3_LANES:
+        from forecaster.prompt_variants import EXPECTED
+
+        expected += list(EXPECTED.get(variant) or [])
+        if variant == "ace_dated" and data.get("dated_block"):
+            expected.append("dated_evidence")
     missing = [e for e in expected if not any(a in applied for a in e.split("|"))]
     return new_prefix, new_suffix, {"variant": variant, "applied": applied, "missing": missing}
 
@@ -360,13 +470,21 @@ def lane_prompt_cache_key(base_key: Optional[str], variant: str) -> Optional[str
     return f"{base_key}:lane_{variant}" if base_key else None
 
 
-def lane_specs(specs: Sequence[Any], track: int, lanes: Sequence[str]) -> List[Tuple[Any, str]]:
+def lane_specs(specs: Sequence[Any], track: int, lanes: Sequence[str],
+               skipped: Optional[List[Dict[str, Any]]] = None) -> List[Tuple[Any, str]]:
     """``[(model_spec, variant)]`` to run for one question.
 
     The flash model (the member or Track 2 model in the ``gemini_flash``
     family) carries every configured lane; the ensemble's Claude member
-    carries ``ace_v2b`` on Track 1 only.
+    carries ``strong_member_lanes`` on Track 1 only. A variant marked
+    ``thinking: lower`` gets its model's level one below the usual; a model
+    with no lower level known is skipped and the reason appended to
+    ``skipped``.
     """
+    from dataclasses import replace as _replace
+
+    from forecaster.prompt_variants import VARIANTS, lower_thinking
+
     out: List[Tuple[Any, str]] = []
     flash = None
     strong = None
@@ -379,16 +497,44 @@ def lane_specs(specs: Sequence[Any], track: int, lanes: Sequence[str]) -> List[T
             flash = ms
         if strong is None and prov == STRONG_MEMBER_PROVIDER:
             strong = ms
+
+    def _add(ms, v):
+        if (VARIANTS.get(v) or {}).get("thinking") == "lower":
+            low = lower_thinking(ms)
+            if not low:
+                if skipped is not None:
+                    skipped.append({"model": getattr(ms, "model_id", None), "variant": v,
+                                    "reason": "no lower thinking level known"})
+                return
+            try:
+                ms = _replace(ms, thinking=low)
+            except Exception:  # noqa: BLE001
+                return
+        out.append((ms, v))
+
     if flash is not None:
-        out.extend((flash, v) for v in lanes)
-    if int(track) < 2 and strong is not None and STRONG_MEMBER_LANE in lanes:
-        out.append((strong, STRONG_MEMBER_LANE))
+        for v in lanes:
+            _add(flash, v)
+    if int(track) < 2 and strong is not None:
+        for v in strong_member_lanes(lanes):
+            _add(strong, v)
     return out
 
 
 def order_for_cap(pairs: Sequence[Tuple[Any, str]]) -> List[Tuple[Any, str]]:
-    """Flash lanes first: when the cap binds the Opus lane is dropped first."""
-    return sorted(pairs, key=lambda p: 1 if str(getattr(p[0], "provider", "")).lower() == STRONG_MEMBER_PROVIDER else 0)
+    """Flash lanes first, then Opus; within each, ace_v2a and ace_v2b first and
+    the batch 3 variants in the selection's rank (registry order otherwise).
+    When the per-run cap binds, the Opus lanes and the lowest-ranked
+    variants are dropped first."""
+    rank: Dict[str, int] = {v: i for i, v in enumerate(BATCH1_LANES)}
+    dec = (_SELECTION or {}).get("decisions") or {}
+    for i, v in enumerate(BATCH3_LANES):
+        rank[v] = 10 + int((dec.get(v) or {}).get("rank") or (50 + i))
+    return sorted(
+        pairs,
+        key=lambda p: (1 if str(getattr(p[0], "provider", "")).lower() == STRONG_MEMBER_PROVIDER else 0,
+                       rank.get(p[1], 999)),
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -104,6 +104,12 @@ EXCLUDED_TABLES = frozenset(
         # Hindcast forecasts (Dec 2026, pythia/tools/hindcast.py): re-asked
         # past prompts, never a forecast of record; kept out of the release.
         "hindcast_forecasts",
+        # Prompt-lane internals (Dec 2026, conflict batch 3): the hindcast
+        # summary the lane selection reads, the selection itself, and the
+        # dating pass's copy of the evidence text (third-party news).
+        "hindcast_summary",
+        "prompt_lane_selection",
+        "lane_evidence_dating",
         # ACLED by event day and the partial month in progress (Dec 2026,
         # pythia/tools/acled_nowcast.py): finer than the monthly totals the
         # release carries, and read by no API route.
