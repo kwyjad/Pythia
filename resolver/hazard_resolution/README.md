@@ -906,8 +906,9 @@ flows through, and `resolution_vintages` keeps the `first` and `at_freeze`
 readings); `NO_DATA` and no row leave the horizon unresolved, with no
 fall-back to the IFRC rows the ladder already read. `source_desc` names the
 answering rung and value type (`haz_resolutions:idmc_idu:displaced_lower_bound`
-for an IDMC win, which is scored as the answer and is a lower bound on
-people affected; `haz_resolutions:detection_absence:zero` for a zero). The
+for an IDMC win, which is a lower bound on people affected and, since 30
+November 2026, is scored as one: "at least this bucket", under the censored
+score types; `haz_resolutions:detection_absence:zero` for a zero). The
 Phase 6 block states this rule to the forecaster. Drought answers are still
 shadow: DR questions resolve on IPC Phase 3+ (`PHASE3PLUS_IN_NEED`), not on
 this machine. On the canonical DB of 12 Oct 2026 the switch took FL/PA from

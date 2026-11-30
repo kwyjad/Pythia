@@ -213,8 +213,9 @@ This question asks about people affected by flooding as resolved by Pythia's \
 people-affected resolution machine. In a month with a qualifying flood it takes the \
 first figure on a fixed ladder of sources: EM-DAT (not read today), figures stated in ReliefWeb \
 reports, IFRC GO, then IDMC displacement records. When an IDMC displacement count is \
-the best figure available it IS the answer, and it is a floor on people affected \
-(only those displaced), not an estimate of everyone affected. A month with no \
+the best figure available it is a floor on people affected (only those displaced): \
+the month is scored only on whether people affected reached at least that count's \
+bucket, so forecast everyone affected, not the displaced alone. A month with no \
 qualifying flood and no ReliefWeb report of one resolves to ZERO. The resolution \
 machine's base-rate block, where present, states the exact rule.
 
@@ -398,8 +399,9 @@ This question asks about people affected by tropical cyclones as resolved by Pyt
 people-affected resolution machine. In a month with a qualifying storm track it takes \
 the first figure on a fixed ladder of sources: EM-DAT (not read today), figures stated in ReliefWeb \
 reports, IFRC GO, then IDMC displacement records. When an IDMC displacement count \
-(often pre-emptive evacuations) is the best figure available it IS the answer, and it \
-is a floor on people affected, not an estimate of everyone affected. A month with no \
+(often pre-emptive evacuations) is the best figure available it is a floor on people \
+affected: the month is scored only on whether people affected reached at least that \
+count's bucket, so forecast everyone affected, not the displaced alone. A month with no \
 qualifying storm and no ReliefWeb report of one resolves to ZERO. The resolution \
 machine's base-rate block, where present, states the exact rule.
 

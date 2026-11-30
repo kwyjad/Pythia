@@ -361,8 +361,8 @@ export function skillBarGeometry(
   return { side: c > 0 ? "pos" : "neg", widthPct: (Math.abs(c) / sc) * 50, clipped };
 }
 
-/** Score types written for an ACE/PA outcome that is only a LOWER BOUND
- *  (the IOM DTM rung). Their own scale; never pooled with brier/log/crps,
+/** Score types written for an ACE/PA, FL/PA or TC/PA outcome that is only a
+ *  LOWER BOUND (the IOM DTM rung; the IDMC displacement rung). Their own scale; never pooled with brier/log/crps,
  *  never in a headline, shown as their own line. */
 export const CENSORED_SCORE_TYPES = ["brier_censored", "log_censored", "crps_censored"] as const;
 export const CENSORED_SCORE_LABELS: Record<(typeof CENSORED_SCORE_TYPES)[number], string> = {

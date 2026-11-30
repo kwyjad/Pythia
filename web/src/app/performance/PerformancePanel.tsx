@@ -1240,7 +1240,8 @@ export default function PerformancePanel({
           )}
           {!loading && censored.length ? (
             <p className="mt-3 text-xs text-fred-muted" data-testid="censored-scores-line">
-              Conflict displacement months known only as a lower bound (IOM DTM), scored on
+              People-affected and conflict displacement months known only as a lower bound
+              (an IOM DTM rise or an IDMC displacement count), scored on
               &ldquo;at least this many&rdquo;, apart from the cards above:{" "}
               {censored
                 .map((c) => `${CENSORED_SCORE_LABELS[c.scoreType]} ${c.value.toFixed(3)}`)

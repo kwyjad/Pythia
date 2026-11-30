@@ -149,7 +149,8 @@ _LOG = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 #
 # A resolution whose value is a LOWER BOUND (the IOM DTM rung of the ACE/PA
-# ladder: the rise in an IDP stock between two rounds) says the outcome is
+# ladder: the rise in an IDP stock between two rounds; an IDMC displacement
+# count answering a flood or cyclone people-affected question) says the outcome is
 # at least that bucket, not that bucket. compute_scores scores it as a
 # censored outcome under its own score types, never under brier/log/crps,
 # and every reader that LEARNS from outcomes (calibration weights, advice,
@@ -159,10 +160,11 @@ _LOG = logging.getLogger(__name__)
 #: Score types written for a lower-bound outcome. Never pooled with the
 #: exact types.
 CENSORED_SCORE_TYPES = ("brier_censored", "log_censored", "crps_censored")
-#: Where censored scoring applies. FL/PA and TC/PA also carry IDMC
-#: displacement wins labelled as lower bounds, but those are scored as the
-#: answer by owner decision (2026-10-12), so they are not censored here.
-CENSORED_HAZARD_METRICS = frozenset({("ACE", "PA")})
+#: Where censored scoring applies: the ACE/PA DTM rung, and the IDMC
+#: displacement rung of the PA resolution machine for FL/PA and TC/PA
+#: (owner decision 2026-11-30, replacing the 2026-10-12 decision to score
+#: those as the answer).
+CENSORED_HAZARD_METRICS = frozenset({("ACE", "PA"), ("FL", "PA"), ("TC", "PA")})
 #: source_desc markers of a lower-bound value.
 LOWER_BOUND_MARKERS = ("displaced_lower_bound", ":lower_bound")
 

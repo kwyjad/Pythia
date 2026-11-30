@@ -3,11 +3,12 @@
 # Licensed under the Pythia Non-Commercial Public License v1.0.
 # See the LICENSE file in the project root for details.
 
-"""Before and after for the ACE/PA outcomes that are only a lower bound.
+"""Before and after for the PA outcomes that are only a lower bound.
 
 Read-only (``duckdb.connect(read_only=True)``; nothing created). For every
-ACE/PA resolution whose ``source_desc`` names a lower bound (the IOM DTM
-rung), lists per scored model the exact scores stored today (brier, log,
+ACE/PA, FL/PA or TC/PA resolution whose ``source_desc`` names a lower
+bound (the IOM DTM rung for conflict, the IDMC displacement rung of the PA
+machine for flood and cyclone), lists per scored model the exact scores stored today (brier, log,
 crps, computed as if the bound were the answer) beside the censored scores
 ``compute_scores`` now writes (brier_censored, log_censored, crps_censored),
 recomputed here from the stored forecasts with the same functions. A bound
@@ -46,7 +47,8 @@ def build(con) -> Dict[str, Any]:
     pairs = ", ".join(f"('{h}', '{m}')" for h, m in sorted(CENSORED_HAZARD_METRICS))
     res = con.execute(
         f"""
-        SELECT r.question_id, r.horizon_m, r.value, r.source_desc, upper(q.metric)
+        SELECT r.question_id, r.horizon_m, r.value, r.source_desc, upper(q.metric),
+               upper(q.hazard_code)
         FROM resolutions r JOIN questions q ON q.question_id = r.question_id
         WHERE (upper(q.hazard_code), upper(q.metric)) IN ({pairs})
         ORDER BY r.question_id, r.horizon_m
@@ -54,7 +56,7 @@ def build(con) -> Dict[str, Any]:
     ).fetchall()
     rows: List[Dict[str, Any]] = []
     bucket0 = 0
-    for qid, h, value, desc, metric in res:
+    for qid, h, value, desc, metric, hazard in res:
         if not is_lower_bound_source(desc) or value is None:
             continue
         k = cs._bucket_index(float(value), metric)
@@ -73,13 +75,13 @@ def build(con) -> Dict[str, Any]:
         ).fetchall() if _table_exists(con, "forecasts_raw") else []
         if k == 0:
             bucket0 += 1
-        bins = cs._class_bins(metric, "ACE")
+        bins = cs._class_bins(metric, hazard)
         for model, run_id in sorted(models, key=lambda m: (str(m[0]), str(m[1]))):
             spd = cs._load_spd(con, question_id=qid, horizon_m=h, class_bins=bins,
                                model_name=model, run_id=run_id)
             before = stored.get((model, run_id), {})
             row = {
-                "question_id": qid, "horizon_m": h, "value": value, "bucket": k,
+                "question_id": qid, "hazard": hazard, "horizon_m": h, "value": value, "bucket": k,
                 "source_desc": desc, "model": model, "run_id": run_id,
                 "before": {t: before.get(t) for t in ("brier", "log", "crps")},
                 "after": None,
@@ -102,7 +104,7 @@ def _f(v) -> str:
 
 
 def render(rep: Dict[str, Any]) -> str:
-    out = ["# ACE/PA lower-bound outcomes: exact scores before, censored scores after", ""]
+    out = ["# PA lower-bound outcomes (ACE, FL, TC): exact scores before, censored scores after", ""]
     if rep.get("stub"):
         return "\n".join(out + [f"**{rep['reason']}.**", ""])
     rows = rep["rows"]

@@ -332,15 +332,17 @@ def resolution_process_text(rulebook: Rulebook, hazard: str) -> str:
     # on this machine's answer (pythia/tools/compute_resolutions.py,
     # MACHINE_PA_HAZARDS), so the block states it as the resolution rule, not
     # as background. The displacement sentence names the lower-bound rungs
-    # from the rulebook: a forecaster who does not know a displacement count
-    # can be the answer will forecast the wrong quantity.
+    # from the rulebook: such a month is scored as "at least this bucket"
+    # (censored scoring, since 2026-11-30), so the forecaster should forecast
+    # everyone affected, not the displaced alone.
     lower = [str(r) for r in (rulebook.get("lower_bound_rungs") or [])]
     lower_names = " / ".join(
         _RUNG_LABEL.get(r, r).replace(" (lower bound)", "") for r in lower
     )
     lower_clause = (
-        f" {lower_names}, when it is the best figure, IS the answer and a "
-        f"LOWER BOUND on people affected."
+        f" {lower_names}, when it is the best figure, is a LOWER BOUND on "
+        f"people affected: the month is scored only on reaching at least its "
+        f"bucket."
         if lower_names else ""
     )
     return (

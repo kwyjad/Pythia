@@ -64,8 +64,11 @@ def test_lower_bound_markers():
     assert not sc.is_lower_bound_source("idmc_conflict:new_displacements")
     assert not sc.is_lower_bound_source(None)
     assert sc.censored_applies("ACE", "PA", True)
-    # FL/TC IDMC wins are scored as the answer (owner decision 2026-10-12).
-    assert not sc.censored_applies("FL", "PA", True)
+    # FL/TC IDMC wins are lower bounds too (owner decision 2026-11-30).
+    assert sc.censored_applies("FL", "PA", True)
+    assert sc.censored_applies("TC", "PA", True)
+    assert not sc.censored_applies("FL", "PA", False)
+    assert not sc.censored_applies("DR", "PHASE3PLUS_IN_NEED", True)
     assert not sc.censored_applies("ACE", "PA", False)
 
 
@@ -148,7 +151,9 @@ def test_a_dtm_lower_bound_is_scored_censored_and_never_exact(tmp_path, monkeypa
         ("SDN_ACE_PA_2026-08", "ACE", "PA", 1, 20000, DTM),          # bucket 2
         ("SDN_ACE_PA_2026-08", "ACE", "PA", 2, 20000, "idmc_conflict"),  # exact
         ("SDN_FL_PA_2026-08", "FL", "PA", 1, 20000,
-         "haz_resolutions:idmc_idu:displaced_lower_bound"),           # FL: exact by decision
+         "haz_resolutions:idmc_idu:displaced_lower_bound"),           # FL: censored
+        ("SDN_FL_PA_2026-09", "FL", "PA", 1, 20000,
+         "haz_resolutions:reliefweb_extracted:affected"),            # FL: exact
     ])
     report = cs.compute_scores(url)
     s = _scores(url)
@@ -157,10 +162,13 @@ def test_a_dtm_lower_bound_is_scored_censored_and_never_exact(tmp_path, monkeypa
     assert s[(q, 1, "crps_censored")] == pytest.approx(0.02)
     assert s[(q, 1, "brier_censored")] == pytest.approx(0.09)
     assert {st for (qq, h, st) in s if qq == q and h == 2} == {"brier", "log", "crps"}
-    assert {st for (qq, h, st) in s if qq == "SDN_FL_PA_2026-08"} == {"brier", "log", "crps"}
+    # A flood IDMC win is a floor too (owner decision 2026-11-30).
+    assert {st for (qq, h, st) in s if qq == "SDN_FL_PA_2026-08"} == set(sc.CENSORED_SCORE_TYPES)
+    assert s[("SDN_FL_PA_2026-08", 1, "crps_censored")] == pytest.approx(0.02)
+    assert {st for (qq, h, st) in s if qq == "SDN_FL_PA_2026-09"} == {"brier", "log", "crps"}
     assert report["lower_bound_resolutions"] == 2  # ACE DTM and FL IDMC both marked
-    assert report["censored"]["exact_rows_replaced"] == 1
-    assert report["censored"]["scored_rows"] == 3
+    assert report["censored"]["exact_rows_replaced"] == 2
+    assert report["censored"]["scored_rows"] == 6
 
 
 def test_a_bound_in_bucket_0_scores_nothing_and_says_why(tmp_path, monkeypatch):
