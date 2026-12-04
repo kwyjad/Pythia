@@ -753,9 +753,16 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
     if early and row.get("lo90") is not None and n_min >= int(early.get("n") or 0):
         if early.get("rule") == "interval_below_zero":
             early_met = row["hi90"] < 0
+        elif early.get("rule") == "interval_above_zero":
+            early_met = row["lo90"] > 0
         else:
             early_met = row["hi90"] < 0 or row["lo90"] > 0
-    decide = (min_n and n_min >= min_n) or early_met
+    # A watch (Dec 2026: the published conflict figure against BayesMC) is
+    # decided by its early rule alone; reaching min_n is not a reason to act.
+    if rule.get("watch"):
+        decide = early_met
+    else:
+        decide = (min_n and n_min >= min_n) or early_met
     if status == "planned" or not started:
         row["next_action"] = "wait"
         notes.append(f"not started; first run {first}" if first else "not started")
@@ -772,6 +779,8 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
             row["rule_says"] = f"interval entirely above zero: {b} scores better"
         else:
             row["rule_says"] = "interval straddles zero: no evidence either way"
+        if early_met and rule.get("on_trigger"):
+            row["rule_says"] += "; " + str(rule["on_trigger"])
         if (row.get("rounds_in_decide") or 0) >= 2:
             row["next_action"] = "overdue"
     else:

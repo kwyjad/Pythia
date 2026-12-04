@@ -382,6 +382,35 @@ def _anchor_ym(window_start: Any, target_month: Any) -> Optional[str]:
     return None
 
 
+def _report_fallbacks(conn, run_id: str) -> None:
+    """Questions an override covers that fell back to the default chain:
+    written to ``diagnostics/primary_fallbacks__<run>.json`` (or
+    ``PYTHIA_PRIMARY_FALLBACK_JSON``) and warned about above
+    ``primary_aggregate.FALLBACK_WARN_ABOVE``. Never raises."""
+    try:
+        import json
+        import os
+        from pathlib import Path
+
+        from pythia import primary_aggregate as _pa
+
+        rep = _pa.fallback_report(conn, run_id)
+        if not rep.get("n_overridden"):
+            return
+        path = Path(os.getenv("PYTHIA_PRIMARY_FALLBACK_JSON")
+                    or f"diagnostics/primary_fallbacks__{run_id}.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rep, indent=1, default=str), encoding="utf-8")
+        LOGGER.info("compute_deviation: %d of %d overridden question(s) fell back to the default chain",
+                    rep["n_fallback"], rep["n_overridden"])
+        if rep.get("warn"):
+            print(f"::warning title=Primary aggregate fallback::{rep['n_fallback']} of "
+                  f"{rep['n_overridden']} question(s) the published-forecast override covers fell back "
+                  f"to the default chain (limit {rep['warn_above']}); see {path}")
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("compute_deviation: fallback report skipped: %s", exc)
+
+
 def compute_deviation(db_url: str, run_id: Optional[str] = None) -> int:
     """Compute and write forecast_deviation rows. Returns rows written."""
     if not duckdb_io.DUCKDB_AVAILABLE:
@@ -407,6 +436,7 @@ def compute_deviation(db_url: str, run_id: Optional[str] = None) -> int:
 
             if run_id is not None:
                 _pa.stamp_run(conn, run_id)
+                _report_fallbacks(conn, run_id)
             _pa.stamp_history(conn)
             names |= set(_pa.overrides().values())
         except Exception as exc:  # noqa: BLE001

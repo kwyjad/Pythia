@@ -174,11 +174,14 @@ def sql_choice(model_expr: str, hazard_expr: str, metric_expr: str, track_expr: 
 
 
 def sql_chosen_model_cte(name: str, source: str, *, run_col: Optional[str] = None,
-                         stamped: bool = False, metric_literal: Optional[str] = None) -> str:
+                         stamped: bool = False, metric_literal: Optional[str] = None,
+                         track_expr: str = "_pq.track") -> str:
     """A CTE ``name(question_id, chosen_model)`` over ``source`` (which has
     ``question_id`` and ``model_name``): one aggregate per question by the
     map, the stamp first where ``stamped`` and ``run_col`` are given.
-    ``metric_literal`` stands in for a source without a usable metric column."""
+    ``metric_literal`` stands in for a source without a usable metric column;
+    ``track_expr`` is ``"NULL"`` for a ``questions`` table without ``track``
+    (a track-scoped override then never matches and the chain decides)."""
     metric_expr = metric_literal if metric_literal else "_pq.metric"
     stamp_join = ""
     stamp_expr = None
@@ -186,7 +189,7 @@ def sql_chosen_model_cte(name: str, source: str, *, run_col: Optional[str] = Non
         stamp_join = (f" LEFT JOIN {TABLE} _ps ON _ps.run_id = {source}.{run_col} "
                       f"AND _ps.question_id = {source}.question_id")
         stamp_expr = "_ps.model_name"
-    case = sql_choice(f"{source}.model_name", "_pq.hazard_code", metric_expr, "_pq.track", stamp_expr)
+    case = sql_choice(f"{source}.model_name", "_pq.hazard_code", metric_expr, track_expr, stamp_expr)
     return (f"{name} AS (SELECT {source}.question_id, {case} AS chosen_model "
             f"FROM {source} LEFT JOIN questions _pq ON _pq.question_id = {source}.question_id{stamp_join} "
             f"GROUP BY {source}.question_id)")
@@ -361,3 +364,50 @@ def sql_rank(model_expr: str, hazard: Any, metric: Any, track: Any,
     names = chain(hazard, metric, track, base)
     return ("CASE " + " ".join(f"WHEN {model_expr} = {_q(n)} THEN {i}" for i, n in enumerate(names))
             + f" ELSE {len(names)} END")
+
+
+# ---------------------------------------------------------------------------
+# Fallbacks: questions an override covers that were published under another
+# aggregate (Dec 2026, the anchored pool published for ACE/FATALITIES)
+# ---------------------------------------------------------------------------
+
+#: More fallbacks than this in one run raise a warning issue.
+FALLBACK_WARN_ABOVE = 5
+
+
+def fallback_report(con, run_id: str) -> Dict[str, Any]:
+    """Every question of ``run_id`` whose (hazard, metric, track) has an
+    override but whose published aggregate is not the override.
+
+    ``reason``: ``no_row`` (the override aggregate wrote nothing for the
+    question, e.g. no reference pool or no member forecast, so the default
+    chain answered) or ``stamped_other`` (a row exists but the stamp names
+    another aggregate). The published aggregate is the stamp where there is
+    one, else the map. Never raises."""
+    report: Dict[str, Any] = {"run_id": run_id, "map": describe(), "n_overridden": 0,
+                              "n_fallback": 0, "fallbacks": [], "warn_above": FALLBACK_WARN_ABOVE,
+                              "warn": False}
+    ov = overrides()
+    if not ov or con is None:
+        return report
+    try:
+        rows = _run_rows(con, run_id)
+    except Exception as exc:  # noqa: BLE001
+        report["error"] = str(exc)
+        return report
+    stamps = load_stamps(con)
+    for (run, qid), r in sorted(rows.items()):
+        name = ov.get(_key(r["hazard"], r["metric"], r["track"]))
+        if not name:
+            continue
+        report["n_overridden"] += 1
+        used = stamps.get((run, qid)) or choose(r["hazard"], r["metric"], r["track"], r["names"])
+        if used == name:
+            continue
+        report["fallbacks"].append({
+            "question_id": qid, "override": name, "published": used,
+            "reason": "no_row" if name not in set(r["names"]) else "stamped_other",
+        })
+    report["n_fallback"] = len(report["fallbacks"])
+    report["warn"] = report["n_fallback"] > FALLBACK_WARN_ABOVE
+    return report

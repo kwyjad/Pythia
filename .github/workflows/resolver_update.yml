@@ -28,7 +28,8 @@ concurrency:
           Core: acled_client, idmc, ifrc_go_client.
           Resolution: fewsnet_ipc (see fewsnet_months), ipc_api (see ipc_api_months), gdacs (see gdacs_months).
           Structured: conflict (views+cf+cast), acaps, reliefweb, acled_political, nmme, gdelt.
-          Context: enso, seasonal_tc, hdx_signals, crisiswatch.
+          Context: enso, seasonal_tc, hdx_signals, crisiswatch (crisiswatch_deep: a one-off
+          five-year edition backfill with larger budgets).
           History: acled_history (ACLED monthly fatalities from 2018-01 to the month before last,
           one API year at a time, then the reference scores re-run; months_back is ignored).
           Conflict displacement: displacement_sources (ReliefWeb extraction for the trailing
@@ -1248,7 +1249,10 @@ jobs:
       # latest-edition guard is untouched; a hole the archive cannot fill is
       # named and the step still passes.
       - name: "Phase 4: Backfill missing CrisisWatch editions"
-        timeout-minutes: 25
+        # crisiswatch_deep (Dec 2026): a one-off dispatch that walks the five
+        # years with larger budgets (300 downloads, 100 minutes) inside a
+        # 110-minute step; every other run keeps 40 downloads and 20 minutes.
+        timeout-minutes: ${{ contains(inputs.only_connector, 'crisiswatch_deep') && 110 || 25 }}
         if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'crisiswatch') }}
         continue-on-error: true
         env:
@@ -1259,6 +1263,8 @@ jobs:
           # (40 downloads, 20 minutes) bound every run, and an edition the
           # archive cannot supply stops being asked after three fruitless runs.
           PYTHIA_CRISISWATCH_BACKFILL_MONTHS: "60"
+          PYTHIA_CRISISWATCH_BACKFILL_MAX_DOWNLOADS: ${{ contains(inputs.only_connector, 'crisiswatch_deep') && '300' || '40' }}
+          PYTHIA_CRISISWATCH_BACKFILL_DEADLINE_SEC: ${{ contains(inputs.only_connector, 'crisiswatch_deep') && '6000' || '1200' }}
         run: |
           set -euo pipefail
           MISSING=$(python -c "

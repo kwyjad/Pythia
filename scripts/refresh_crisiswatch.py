@@ -178,8 +178,20 @@ _CDX_TIMEOUT_SEC = 60
 # nine wanted editions. Probing the month AFTER each edition turns a walk
 # over the whole archive into a handful of downloads per edition.
 _BACKFILL_PROBES_PER_EDITION = 6
-_BACKFILL_MAX_DOWNLOADS = 40
-_BACKFILL_DEADLINE_SEC = 1200
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, "") or default)
+    except ValueError:
+        return default
+
+
+# A one-off deep backfill (Resolver Update dispatched with
+# ``only_connector=crisiswatch_deep``, Dec 2026) raises the two budgets for
+# that dispatch through these variables; the standing run keeps 40 and 1200.
+_BACKFILL_MAX_DOWNLOADS = _env_int("PYTHIA_CRISISWATCH_BACKFILL_MAX_DOWNLOADS", 40)
+_BACKFILL_DEADLINE_SEC = _env_int("PYTHIA_CRISISWATCH_BACKFILL_DEADLINE_SEC", 1200)
 # archive.org starts refusing connections when a walk leans on it. Three
 # downloads in a row that fetch nothing is the source saying stop; grinding
 # on spends the remaining budget to learn the same thing.

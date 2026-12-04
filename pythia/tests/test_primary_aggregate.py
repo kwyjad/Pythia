@@ -21,6 +21,14 @@ from pythia import primary_aggregate as pa
 ENV = "PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1"
 
 
+@pytest.fixture(autouse=True)
+def _config_without_overrides(request, monkeypatch):
+    # These tests describe the env mechanism against an empty config map; the
+    # shipped config's own overrides are tested below by name.
+    if "shipped_config" not in request.keywords:
+        monkeypatch.setattr(pa, "_config_block", lambda: {"default": list(pa.DEFAULT_CHAIN), "overrides": {}})
+
+
 @pytest.fixture
 def con(tmp_path):
     c = duckdb.connect(str(tmp_path / "p.duckdb"))
@@ -162,3 +170,52 @@ def test_an_unknown_override_is_ignored(monkeypatch):
     monkeypatch.setenv(ENV, "not_an_aggregate")
     assert pa.overrides() == {}
     assert pa.chain("ACE", "FATALITIES", 1) == pa.DEFAULT_CHAIN
+
+
+# --- Dec 2026: the anchored pool on ref_pool_v2 is published --------------
+
+@pytest.mark.shipped_config
+def test_shipped_config_publishes_the_v2_anchored_pool_for_ace_fatalities_only(monkeypatch):
+    for env in pa.ENV_OVERRIDES.values():
+        monkeypatch.delenv(env, raising=False)
+    ov = pa.overrides()
+    assert ov == {("ACE", "FATALITIES", 1): "ensemble_anchored_v2",
+                  ("ACE", "FATALITIES", 2): "track2_anchored_v2"}
+    for hz, met in (("FL", "PA"), ("TC", "PA"), ("DR", "PHASE3PLUS_IN_NEED"), ("ACE", "PA"),
+                    ("FL", "EVENT_OCCURRENCE"), ("DR", "EVENT_OCCURRENCE"), ("TC", "EVENT_OCCURRENCE")):
+        for track in (1, 2):
+            assert pa.chain(hz, met, track) == pa.DEFAULT_CHAIN, (hz, met, track)
+
+
+@pytest.mark.shipped_config
+def test_the_workflows_set_the_same_names_as_the_config(monkeypatch):
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    for wf in ("pythia_pipeline_stage.yml", "run_horizon_scanner.yml"):
+        text = (root / ".github" / "workflows" / wf).read_text()
+        assert 'PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1: "ensemble_anchored_v2"' in text, wf
+        assert 'PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T2: "track2_anchored_v2"' in text, wf
+
+
+def test_a_question_with_no_anchored_row_falls_back_and_is_counted(con, monkeypatch):
+    monkeypatch.setenv(ENV, "ensemble_anchored_v1")
+    con.execute("INSERT INTO questions VALUES ('ACE_T1B', 'SOM', 'ACE', 'FATALITIES', 1, "
+                "DATE '2026-12-01', FALSE)")
+    for name in ("ensemble_bayesmc_v2", "ensemble_mean_v2"):
+        con.execute("INSERT INTO forecasts_ensemble VALUES ('fc_2', 'ACE_T1B', ?, 1, 1, 0.5, "
+                    "TIMESTAMP '2026-12-13', FALSE)", [name])
+    assert _chosen(con)["ACE_T1B"] == "ensemble_bayesmc_v2"
+    assert _chosen(con)["ACE_T1"] == "ensemble_anchored_v1"
+    pa.stamp_run(con, "fc_2")
+    rep = pa.fallback_report(con, "fc_2")
+    assert rep["n_overridden"] == 2
+    assert rep["n_fallback"] == 1
+    assert rep["fallbacks"][0] == {"question_id": "ACE_T1B", "override": "ensemble_anchored_v1",
+                                   "published": "ensemble_bayesmc_v2", "reason": "no_row"}
+    assert rep["warn"] is False
+
+
+def test_fallback_report_is_empty_with_no_override(con, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    assert pa.fallback_report(con, "fc_2")["n_overridden"] == 0

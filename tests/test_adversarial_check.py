@@ -22,6 +22,14 @@ from pythia.web_research.web_research import _is_hs_country_pack, _build_hs_retr
 # Sample RC results
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _no_hazard_excluded(monkeypatch):
+    # These tests exercise the check's mechanics with ACE as the example.
+    # Since Dec 2026 the check does not run for ACE by default; that rule is
+    # tested in forecaster/tests/test_adversarial_ace_off.py.
+    monkeypatch.setenv("PYTHIA_ADVERSARIAL_EXCLUDED_HAZARDS", "none")
+
+
 _RC_ACE_UP = {
     "likelihood": 0.75,
     "magnitude": 0.65,

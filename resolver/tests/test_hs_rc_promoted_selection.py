@@ -5,7 +5,9 @@ pytest.importorskip("duckdb")
 from horizon_scanner.horizon_scanner import _select_rc_promoted_hazards
 
 
-def test_hs_rc_promoted_selection_limits_and_ordering():
+def test_hs_rc_promoted_selection_limits_and_ordering(monkeypatch):
+    # The cap and ordering, with no hazard excluded.
+    monkeypatch.setenv("PYTHIA_ADVERSARIAL_EXCLUDED_HAZARDS", "none")
     triage = {
         "country": "USA",
         "hazards": {
@@ -53,3 +55,9 @@ def test_hs_rc_promoted_selection_limits_and_ordering():
     assert len(selected) <= 2
     assert [item["hazard_code"] for item in selected] == ["ACE", "DI"]
     assert all(item["rc_level"] >= 2 for item in selected)
+
+    # By default ACE is dropped AFTER the cap (Dec 2026): DR, third in line,
+    # does not take the slot ACE held, so other hazards are selected as before.
+    monkeypatch.delenv("PYTHIA_ADVERSARIAL_EXCLUDED_HAZARDS")
+    selected = _select_rc_promoted_hazards(triage, expected_hazards=["ACE", "DI", "DR", "FL", "HW", "TC"])
+    assert [item["hazard_code"] for item in selected] == ["DI"]

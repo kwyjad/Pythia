@@ -456,6 +456,34 @@ def _aggregate_sources(packs: list[dict]) -> list[dict]:
 # Main entry point
 # ---------------------------------------------------------------------------
 
+#: Hazards the counter-evidence step does not run for (Dec 2026, owner decision
+#: 4 December 2026). On conflict the regime-change flag that triggers it
+#: carries no information about the direction or the occurrence of a move
+#: (``rc_transition``, Dec 2026), the updates members attributed to the block
+#: moved ACE forecasts away from outcomes (+0.006 RPS a update over 204
+#: updates, November 2026 scored bundle), and since the 13 December 2026 run
+#: the published conflict figure gives the Track 1 members near-zero weight
+#: (``ensemble_anchored_v1``). So for ACE there is no search, no synthesis
+#: call and no prompt block. ``PYTHIA_ADVERSARIAL_EXCLUDED_HAZARDS`` (comma
+#: list, default ``ACE``; ``none`` runs it for every hazard) overrides.
+DEFAULT_EXCLUDED_HAZARDS = ("ACE",)
+
+
+def adversarial_excluded_hazards() -> frozenset:
+    raw = os.getenv("PYTHIA_ADVERSARIAL_EXCLUDED_HAZARDS")
+    if raw is None:
+        return frozenset(DEFAULT_EXCLUDED_HAZARDS)
+    raw = raw.strip()
+    if not raw or raw.lower() == "none":
+        return frozenset()
+    return frozenset(h.strip().upper() for h in raw.split(",") if h.strip())
+
+
+def adversarial_applies(hazard_code: str | None) -> bool:
+    """Whether the counter-evidence step runs for this hazard at all."""
+    return str(hazard_code or "").upper() not in adversarial_excluded_hazards()
+
+
 def run_adversarial_check(
     iso3: str,
     country_name: str,
@@ -497,6 +525,9 @@ def run_adversarial_check(
     level = compute_level(likelihood, magnitude, score)
 
     if level < 1:
+        return None
+    if not adversarial_applies(hazard_code):
+        logger.info("Adversarial check skipped for %s %s: hazard excluded", iso3, hazard_code)
         return None
 
     iso3_up = (iso3 or "").upper()

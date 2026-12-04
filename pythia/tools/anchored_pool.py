@@ -76,6 +76,9 @@ HORIZON_GROUPS: Tuple[Tuple[str, Tuple[int, ...]], ...] = (
     ("3-6", (3, 4, 5, 6)),
 )
 BACKFILL_SUFFIX = "_backfill"
+#: The production fit admits forecasts that read a partial ACLED month
+#: (Dec 2026); the counts of each kind are stamped on every fit row.
+FIT_INCLUDES_PARTIAL = True
 TABLE = "anchored_pool_weights"
 AGGREGATE_BY_TRACK = {1: ANCHORED_T1, 2: ANCHORED_T2}
 #: The reference pools an anchored aggregate can start from. ``v1`` is the
@@ -189,6 +192,10 @@ def ensure_table(con) -> None:
     )
     # Added for the v2 pool (Dec 2026); a row without it is v1.
     con.execute(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS pool_version TEXT")
+    # How many of a group's questions read only complete months, and how many
+    # read a partial month (Dec 2026, the production fit admits both).
+    con.execute(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS n_complete_input INTEGER")
+    con.execute(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS n_partial_input INTEGER")
 
 
 def _table_exists(con, name: str) -> bool:
@@ -217,14 +224,40 @@ def _pool_sql(con) -> str:
 def load_weights(con, track: int, hazard: str = HAZARD, metric: str = METRIC,
                  pool: str = "v1") -> Dict[str, float]:
     """``{group: w}`` from the newest ``as_of_month``; DEFAULT_WEIGHT where absent."""
-    out = {name: DEFAULT_WEIGHT for name, _ in HORIZON_GROUPS}
+    return {g: d["w"] for g, d in load_weight_details(con, track, hazard, metric, pool).items()}
+
+
+#: What a weight rests on: ``fitted`` (this group's own fit), ``inherited``
+#: (too few questions, the shorter group's weight), ``default`` (no fit row,
+#: or the first group with too few questions: DEFAULT_WEIGHT).
+WEIGHT_FITTED = "fitted"
+WEIGHT_INHERITED = "inherited"
+WEIGHT_DEFAULT = "default"
+
+
+def _weight_source(status: Any) -> str:
+    s = str(status or "")
+    if s == "fitted":
+        return WEIGHT_FITTED
+    if s == "too_few:shorter_group":
+        return WEIGHT_INHERITED
+    return WEIGHT_DEFAULT
+
+
+def load_weight_details(con, track: int, hazard: str = HAZARD, metric: str = METRIC,
+                        pool: str = "v1") -> Dict[str, Dict[str, Any]]:
+    """``{group: {"w", "source", "status", "as_of_month"}}`` from the newest
+    ``as_of_month``; DEFAULT_WEIGHT with source ``default`` where absent."""
+    out: Dict[str, Dict[str, Any]] = {
+        name: {"w": DEFAULT_WEIGHT, "source": WEIGHT_DEFAULT, "status": "no_row", "as_of_month": None}
+        for name, _ in HORIZON_GROUPS}
     if con is None or not _table_exists(con, TABLE):
         return out
     try:
         psql = _pool_sql(con)
         rows = con.execute(
             f"""
-            SELECT horizon_group, w FROM {TABLE}
+            SELECT horizon_group, w, status, as_of_month FROM {TABLE}
             WHERE upper(hazard_code) = ? AND upper(metric) = ? AND track = ?
               AND NOT COALESCE(is_test, FALSE){psql}
               AND as_of_month = (
@@ -237,9 +270,10 @@ def load_weights(con, track: int, hazard: str = HAZARD, metric: str = METRIC,
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[anchored] weights unreadable, using %.2f: %s", DEFAULT_WEIGHT, exc)
         return out
-    for g, w in rows:
+    for g, w, status, as_of in rows:
         if w is not None and str(g) in out:
-            out[str(g)] = float(w)
+            out[str(g)] = {"w": float(w), "source": _weight_source(status), "status": status,
+                           "as_of_month": as_of}
     return out
 
 
@@ -314,17 +348,24 @@ def anchored_for_question(
                 by_h[h] = list(vec)
                 label_for_h[h] = label
         ref = reference_pool_by_horizon(con, iso3, window, known, pool=pool)
-        weights = load_weights(con, track, pool=pool)
+        details = load_weight_details(con, track, pool=pool)
+        weights = {g: d["w"] for g, d in details.items()}
         mixed, missing = anchored_vectors(by_h, ref, weights)
-        if missing:
-            LOG.info("[anchored] %s: no reference pool for horizon(s) %s; no row written for them",
-                     question.get("question_id"), missing)
-        if not mixed:
+        if missing or not mixed:
+            # Whole question or nothing (Dec 2026): since the 13 December 2026
+            # run the anchored aggregate is the published conflict forecast,
+            # and a question with some horizons missing would be published
+            # with holes. With no row the question falls back to the default
+            # chain (pythia/primary_aggregate.py), counted per run.
+            LOG.info("[anchored] %s: no reference pool for horizon(s) %s; no row written, the "
+                     "question falls back to the default chain", question.get("question_id"),
+                     missing or sorted(by_h))
             return None
         return {
             "spds": {label_for_h[h]: {"probs": v} for h, v in mixed.items()},
             "anchored": {
                 "weights": weights,
+                "weight_sources": {g: d["source"] for g, d in details.items()},
                 "missing_horizons": missing,
                 "known_at": str(known),
                 "reference": REFERENCE_LABEL.get(str(pool), REFERENCE_LABEL["v1"]),
@@ -364,6 +405,10 @@ class GroupFit:
     rps_ref_pool: Optional[float]
     loo_month_rps: Optional[float]
     status: str
+    #: Questions whose forecast read only complete ACLED months, and those
+    #: that read a partial month as the last one (``include_partial``).
+    n_complete_input: Optional[int] = None
+    n_partial_input: Optional[int] = None
 
 
 def _mean_rps(samples: Sequence[Sample], w: float) -> float:
@@ -411,6 +456,7 @@ def fit_groups(samples: Sequence[Sample]) -> List[GroupFit]:
                 n_train = len({s.question_id for s in train})
                 w_m = _shrunk(_best_w(train), n_train) if n_train >= MIN_QUESTIONS else previous_w
                 loo_vals.extend(rps(mix(s.member, s.ref, w_m), s.outcome) for s in test)
+        partial_q = {s.question_id for s in gs if s.extra.get("partial_input") is True}
         fits.append(GroupFit(
             group=name,
             w=w,
@@ -421,6 +467,8 @@ def fit_groups(samples: Sequence[Sample]) -> List[GroupFit]:
             rps_ref_pool=_mean_rps(gs, 0.0),
             loo_month_rps=(sum(loo_vals) / len(loo_vals)) if loo_vals else None,
             status=status,
+            n_complete_input=n - len(partial_q),
+            n_partial_input=len(partial_q),
         ))
         previous_w = w
     return fits
@@ -556,7 +604,8 @@ def load_samples(
         fdate = dates.get((run, qid))
         if fdate is None:
             continue
-        if _partial_input(fdate) is True and not include_partial:
+        partial = _partial_input(fdate) is True
+        if partial and not include_partial:
             continue
         if member_source == "members":
             if track == 1:
@@ -579,7 +628,7 @@ def load_samples(
             samples.append(Sample(
                 question_id=qid, run_id=run, horizon=h, member=vec, ref=r, outcome=j,
                 target_ym=_ym_add(g["window"], h - 1), forecast_date=fdate,
-                extra={"iso3": g["iso3"], "window": g["window"]},
+                extra={"iso3": g["iso3"], "window": g["window"], "partial_input": partial},
             ))
     return samples
 
@@ -597,11 +646,12 @@ def write_fits(con, track: int, fits: Sequence[GroupFit], as_of_month: str, is_t
         con.execute(
             f"""INSERT INTO {TABLE} (hazard_code, metric, track, horizon_group, w, w_best, n_questions,
                 rps_at_w, rps_member_mean, rps_ref_pool, loo_month_rps, status, as_of_month, fitted_at,
-                is_test, pool_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                is_test, pool_version, n_complete_input, n_partial_input)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [HAZARD, METRIC, int(track), f.group, f.w, f.w_best, f.n_questions,
              f.rps_at_w, f.rps_member_mean, f.rps_ref_pool, f.loo_month_rps,
-             f.status, as_of_month, now, bool(is_test), str(pool)],
+             f.status, as_of_month, now, bool(is_test), str(pool),
+             f.n_complete_input, f.n_partial_input],
         )
 
 
@@ -614,7 +664,11 @@ def fit(con, as_of_month: Optional[str] = None, pools: Sequence[str] = POOL_VERS
         per: Dict[str, Any] = {}
         for track in (1, 2):
             try:
-                samples = load_samples(con, track, pool=pool)
+                # Partial-input forecasts are admitted (Dec 2026): complete-input
+                # ones alone left 16 questions a track, under the floor, so every
+                # pair took the default. A partial month handicapped the members,
+                # so admitting them can only UNDERSTATE the member weight.
+                samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL)
                 fits = fit_groups(samples)
                 write_fits(con, track, fits, as_of, pool=pool)
                 per[str(track)] = {
@@ -1171,3 +1225,44 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())
+
+
+def weight_sources_for_run(con, run_id: str) -> Dict[str, Dict[str, Any]]:
+    """``{model_name: {"weights": {...}, "sources": {...}, "n_questions": n}}``
+    for the anchored aggregates a forecast run wrote, read from the stored
+    rows (``spd_json.anchored``). A group whose source is ``default`` used
+    DEFAULT_WEIGHT, which the cycle summary says. Never raises."""
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        from pythia.forecast_names import ANCHORED_AGGREGATES
+
+        names = sorted(ANCHORED_AGGREGATES)
+        rows = con.execute(
+            f"SELECT model_name, question_id, ANY_VALUE(spd_json) FROM forecasts_raw "
+            f"WHERE run_id = ? AND model_name IN ({', '.join('?' for _ in names)}) GROUP BY 1, 2",
+            [run_id, *names]).fetchall()
+    except Exception as exc:  # noqa: BLE001
+        LOG.debug("[anchored] weight sources unreadable for %s: %s", run_id, exc)
+        return out
+    for model, _qid, raw in rows:
+        try:
+            block = (json.loads(raw) if isinstance(raw, str) else (raw or {})).get("anchored") or {}
+        except Exception:  # noqa: BLE001
+            block = {}
+        d = out.setdefault(str(model), {"weights": block.get("weights") or {},
+                                        "sources": block.get("weight_sources") or {},
+                                        "n_questions": 0})
+        d["n_questions"] += 1
+    return out
+
+
+def default_weight_groups(con, run_id: str) -> List[str]:
+    """``["<aggregate>:<group>", ...]`` where a run's anchored aggregate used
+    DEFAULT_WEIGHT (no fit, or too few questions in the first group). Rows
+    written before ``weight_sources`` existed say nothing and are skipped."""
+    out: List[str] = []
+    for model, d in sorted(weight_sources_for_run(con, run_id).items()):
+        for g, src in sorted((d.get("sources") or {}).items()):
+            if src == WEIGHT_DEFAULT:
+                out.append(f"{model}:{g}")
+    return out

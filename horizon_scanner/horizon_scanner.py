@@ -315,6 +315,15 @@ def _select_rc_promoted_hazards(triage: dict[str, Any], expected_hazards: list[s
         )
     )
     selected = candidates[: max(0, HS_ADVERSARIAL_MAX_PER_COUNTRY)]
+    # Excluded hazards (ACE since Dec 2026) are dropped AFTER the per-country
+    # cap, so every other hazard is selected exactly as before: a slot an
+    # excluded hazard held is not handed to another one.
+    try:
+        from pythia.adversarial_check import adversarial_applies
+
+        selected = [c for c in selected if adversarial_applies(c.get("hazard_code"))]
+    except Exception:  # noqa: BLE001
+        pass
     if selected:
         logger.debug(
             "HS RC-promoted hazard selection (adversarial checks): %s",

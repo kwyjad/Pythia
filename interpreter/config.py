@@ -50,7 +50,7 @@ from __future__ import annotations
 import os
 
 ROLE = "interpreter"
-DEFAULT_TEMPLATE_VERSION = "v4"
+DEFAULT_TEMPLATE_VERSION = "v5"
 SCHEMA_VERSION = "1"
 
 # --- Attention selection (report sections) ---------------------------------

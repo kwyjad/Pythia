@@ -44,6 +44,7 @@ Read-only; must never fail the pipeline — wire with continue-on-error.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import os
@@ -689,7 +690,49 @@ ATTENTION_FIELDS = [
     "baserate_p50_peak", "baserate_p90_peak", "delta_p50", "delta_p90",
     "movement_threshold", "material_movement", "movement_shape",
     "passed_worsening",
+    # Dec 2026: the published conflict-death figure blends the models with a
+    # reference pool; how much weight the models carry, and in which pool.
+    "primary_aggregate", "anchored_member_weight", "anchored_weight_group",
+    "anchored_member_weights_json", "anchored_reference",
 ]
+
+
+def _stamp_anchored_blend(con, run_id: str, rows: list[dict[str, Any]]) -> None:
+    """For a row whose published aggregate is an anchored pool (ACE/FATALITIES
+    since the 13 December 2026 run), stamp the member weight by horizon group,
+    the weight at the peak horizon, and the reference pool's name, read from
+    the stored row (``spd_json.anchored``). The Interpreter says from these
+    how much of the figure is the models' and how much the historical
+    pattern. Never raises; a row it cannot read stays unstamped."""
+    try:
+        from pythia.forecast_names import ANCHORED_AGGREGATES
+        from pythia.tools.anchored_pool import group_for_horizon
+    except Exception:  # noqa: BLE001
+        return
+    for r in rows:
+        model = r.get("deviation_model")
+        if model not in ANCHORED_AGGREGATES:
+            continue
+        try:
+            raw = con.execute(
+                "SELECT ANY_VALUE(spd_json) FROM forecasts_raw WHERE run_id = ? AND question_id = ? "
+                "AND model_name = ?", [run_id, r["question_id"], model]).fetchone()
+            block = (json.loads(raw[0]) if raw and raw[0] else {}).get("anchored") or {}
+        except Exception:  # noqa: BLE001
+            continue
+        weights = block.get("weights") or {}
+        if not weights:
+            continue
+        peak = r.get("peak_horizon")
+        try:
+            group = group_for_horizon(int(peak)) if peak not in (None, "") else "1"
+        except (TypeError, ValueError):
+            group = "1"
+        r["primary_aggregate"] = model
+        r["anchored_member_weights_json"] = json.dumps(weights, sort_keys=True)
+        r["anchored_member_weight"] = weights.get(group)
+        r["anchored_weight_group"] = group
+        r["anchored_reference"] = block.get("reference")
 
 
 # ---------------------------------------------------------------------------
@@ -1872,6 +1915,10 @@ def build_bundle(
             per_capita_floor=per_capita_floor,
             scoring_classes=_ace_pa_scoring_classes(con, questions),
         )
+
+        # Conflict deaths since 13 December 2026: which reference the published
+        # figure starts from and the weight the models carry in it, per row.
+        _stamp_anchored_blend(con, run_id, attention_rows)
 
         # The second reader runs before the deltas because it stamps each
         # attention row with its tag, and the deltas read those rows.

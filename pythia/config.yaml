@@ -227,13 +227,21 @@ forecaster:
   # (pythia/primary_aggregate.py). `default` is the chain every
   # (hazard, metric, track) falls back through; `overrides` names one
   # aggregate for one (hazard, metric, track) as "HAZARD/METRIC/TRACK": name.
-  # Empty overrides = the behaviour before Dec 2026. The env vars
-  # PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1 / _T2 win over this block
-  # (unset in both production workflows). Each forecast run stamps the
-  # aggregate that was primary when it published (primary_aggregate_stamp).
+  # The env vars PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1 / _T2 win over
+  # this block (set to the same names in both production workflows). The
+  # overrides live HERE too because the map is read by every reader, not only
+  # the forecast run: the Sibyl job's Interpreter pack, the calibration chain's
+  # bundles and the API on Render carry no workflow env. Since the 13 December
+  # 2026 run (owner decision 4 December 2026) ACE/FATALITIES publishes the
+  # anchored pool on ref_pool_v2 on both tracks; a question with no anchored
+  # row falls back to `default`. Each forecast run stamps the aggregate that
+  # was primary when it published (primary_aggregate_stamp), so history keeps
+  # what it published. Empty overrides restore BayesMC everywhere.
   primary_aggregate:
     default: ["ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"]
-    overrides: {}
+    overrides:
+      "ACE/FATALITIES/1": "ensemble_anchored_v2"
+      "ACE/FATALITIES/2": "track2_anchored_v2"
 
 api:
   host: "0.0.0.0"
