@@ -52,6 +52,9 @@ on:
       - "pythia/primary_aggregate.py"
       - "pythia/data/hindcast_pinned/**"
       - ".github/workflows/anchored_pool_backfill.yml"
+      # Prompt 7 (Dec 2026): the escalation targets' workflow, and the routing
+      # date gate the tests read from both production workflows.
+      - ".github/workflows/escalation_signals.yml"
       # Batch 2 (Dec 2026): the ACLED nowcast's ingest hook and the relative
       # outside-forecast formatter live outside pythia/tools.
       - "resolver/cli/acled_to_duckdb.py"
@@ -465,6 +468,7 @@ jobs:
             forecaster/tests/test_lanes_and_anchored_e2e.py \
             pythia/tests/test_conflict_batch2.py \
             pythia/tests/test_conflict_batch4.py \
+            pythia/tests/test_escalation_targets.py \
             forecaster/tests/test_prompt_variants.py \
             forecaster/tests/test_batch3_lanes_e2e.py \
             pythia/tests/test_hindcast_batch3.py \

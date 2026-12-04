@@ -226,9 +226,13 @@ env:
   # Which ACE/FATALITIES questions go to Track 1 (Dec 2026, Part H,
   # pythia/tools/ace_routing.py): "rc" (the regime-change flag) or
   # "baseline_uncertainty" (where the reference pool is least sure, same
-  # Track 1 count). Built and backtested; "rc" until the owner switches.
+  # Track 1 count; uncertainty routing, not escalation detection). "rc" here
+  # means the flag unless the date gate below says otherwise.
   # Keep in lockstep.
   PYTHIA_ACE_ROUTING: "rc"
+  # Date gate (prompt 7 Part D, 4 Dec 2026): runs whose window opens in
+  # 2027-02 or later (the 13 January 2027 run on) route by uncertainty.
+  PYTHIA_ACE_ROUTING_FROM: "2027-02"
   # Paired prompt lanes (Dec 2026, forecaster/prompt_lanes.py): the same
   # model answers each ACE/FATALITIES SPD question again under a variant
   # prompt; written as <model>__lane_<variant>, never pooled. Empty = none.

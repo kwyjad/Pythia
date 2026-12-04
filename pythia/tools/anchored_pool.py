@@ -633,6 +633,32 @@ def load_samples(
     return samples
 
 
+#: Resolved questions of the uncertainty-routed population a track needs before
+#: the fit reads that population alone (Dec 2026, prompt 7 Part D).
+ROUTED_MIN_QUESTIONS = 20
+
+
+def routing_population(samples: Sequence[Sample]) -> Tuple[List[Sample], str]:
+    """Keep the fit to ONE routed population. From the date gate
+    (``ace_routing.routing_from``) Track 1 holds the questions where the
+    reference pool is least sure, not the ones the regime-change flag chose,
+    and Track 2 the rest; a weight fitted on a mix would describe neither. The
+    fit reads the routed questions alone once a track has
+    ``ROUTED_MIN_QUESTIONS`` of them resolved, and until then the questions
+    routed by the flag alone (the weights the first routed runs use)."""
+    try:
+        from pythia.tools.ace_routing import routed_by_uncertainty
+    except Exception:  # noqa: BLE001
+        return list(samples), "unsplit"
+    routed = [x for x in samples if routed_by_uncertainty((x.extra or {}).get("window"))]
+    if not routed:
+        return list(samples), "rc_routed"
+    if len({x.question_id for x in routed}) >= ROUTED_MIN_QUESTIONS:
+        return routed, "uncertainty_routed"
+    ids = {id(x) for x in routed}
+    return [x for x in samples if id(x) not in ids], "rc_routed_until_routed_has_enough"
+
+
 def write_fits(con, track: int, fits: Sequence[GroupFit], as_of_month: str, is_test: bool = False,
                pool: str = "v1") -> None:
     ensure_table(con)
@@ -669,10 +695,11 @@ def fit(con, as_of_month: Optional[str] = None, pools: Sequence[str] = POOL_VERS
                 # pair took the default. A partial month handicapped the members,
                 # so admitting them can only UNDERSTATE the member weight.
                 samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL)
+                samples, population = routing_population(samples)
                 fits = fit_groups(samples)
                 write_fits(con, track, fits, as_of, pool=pool)
                 per[str(track)] = {
-                    "n_samples": len(samples),
+                    "n_samples": len(samples), "routing_population": population,
                     "groups": [f.__dict__ for f in fits],
                 }
             except Exception as exc:  # noqa: BLE001

@@ -3,8 +3,11 @@
 # Licensed under the Pythia Non-Commercial Public License v1.0.
 # See the LICENSE file in the project root for details.
 
-"""Route conflict-death questions to Track 1 by the baseline's uncertainty
-(Dec 2026, Part H). Built and backtested; OFF in production.
+"""Uncertainty routing for conflict-death questions (Dec 2026, Part H;
+rechecked in prompt 7 Part D). It sends the five-model ensemble where the
+baseline is least sure. It is not escalation detection: scored against onset
+and major escalation (``pythia.tools.escalation_signals``) it catches no more
+than the reference pool's own probability does.
 
 Today a question goes to the five-model ensemble (Track 1) when the horizon
 scan flags a regime change, and that flag carries no measured information on
@@ -31,8 +34,11 @@ Track 1, against random selection at the same share, and, on the production
 questions, against the RC flag at the same count. Intervals resample countries
 (questions on the production set).
 
-``assign_tracks`` applies it at question creation under
-``PYTHIA_ACE_ROUTING=baseline_uncertainty`` (production value ``rc``): among
+``assign_tracks`` applies it at question creation when ``routing_mode`` says
+``baseline_uncertainty``: forced by ``PYTHIA_ACE_ROUTING=baseline_uncertainty``,
+or by the date gate ``PYTHIA_ACE_ROUTING_FROM`` (YYYY-MM; config
+``forecaster.ace_routing.from``), which routes every run whose window opens
+in that month or later, so nobody has to remember the switch. Among
 the ACE/FATALITIES questions of a run, the k with the highest score go to
 Track 1 and the rest to Track 2, where k is the number the RC flag would have
 put on Track 1, so the Track 1 count is unchanged. ACE/PA keeps RC routing.
@@ -66,11 +72,48 @@ TEST_START = "2024-01"
 BREAK_HORIZONS = (1, 2, 3)
 SEED = 20261204
 ROUTING_ENV = "PYTHIA_ACE_ROUTING"
+#: A month (YYYY-MM): runs whose window opens in that month or later route by
+#: uncertainty; earlier runs keep the flag. Env wins over
+#: ``forecaster.ace_routing.from`` in pythia/config.yaml; "off" disables it.
+ROUTING_FROM_ENV = "PYTHIA_ACE_ROUTING_FROM"
 
 
-def routing_mode() -> str:
+def _valid_ym(v: Any) -> Optional[str]:
+    s = str(v or "").strip()
+    if len(s) >= 7 and s[4] == "-" and s[:4].isdigit() and s[5:7].isdigit() and 1 <= int(s[5:7]) <= 12:
+        return s[:7]
+    return None
+
+
+def routing_from() -> Optional[str]:
+    """The first window month routed by uncertainty, or None."""
+    env = os.getenv(ROUTING_FROM_ENV)
+    if env is not None and env.strip():
+        return None if env.strip().lower() in ("off", "none", "never") else _valid_ym(env)
+    try:
+        from pythia.config import load
+
+        v = (((load() or {}).get("forecaster") or {}).get("ace_routing") or {}).get("from")
+    except Exception:  # noqa: BLE001
+        return None
+    return _valid_ym(v)
+
+
+def routed_by_uncertainty(window_start: Any) -> bool:
+    """Whether a run whose window opens at ``window_start`` falls on the
+    uncertainty side of the date gate (the gate alone, not the force flag)."""
+    frm, w = routing_from(), _valid_ym(window_start)
+    return bool(frm and w and w >= frm)
+
+
+def routing_mode(window_start: Any = None) -> str:
+    """``baseline_uncertainty`` when ``PYTHIA_ACE_ROUTING`` forces it, or when
+    the run's window opens on or after ``PYTHIA_ACE_ROUTING_FROM``; else ``rc``.
+    With no window given only the force flag counts."""
     v = os.getenv(ROUTING_ENV, "rc").strip().lower()
-    return v if v in ("rc", "baseline_uncertainty") else "rc"
+    if v == "baseline_uncertainty":
+        return v
+    return "baseline_uncertainty" if routed_by_uncertainty(window_start) else "rc"
 
 
 def _ym_add(ym: str, k: int) -> str:
@@ -82,11 +125,18 @@ def _ym_add(ym: str, k: int) -> str:
 def signals_for(con, iso3: str, window_ym: str, known_at: Any) -> Optional[Dict[str, float]]:
     """The routing signals for one country and window, as of ``known_at``,
     or None when the country has no reference pool."""
-    from pythia.buckets import interior_thresholds_for
     from pythia.tools import base_rate_spd as brs
 
     ref, _s, _d = brs.reference_pool_v2_spds(con, iso3, window_ym, (1,), known_at)
-    v1 = ref.get(1)
+    return signals_from_vector(con, iso3, window_ym, known_at, ref.get(1))
+
+
+def signals_from_vector(con, iso3: str, window_ym: str, known_at: Any,
+                        v1: Optional[Sequence[float]]) -> Optional[Dict[str, float]]:
+    """``signals_for`` given the reference pool's month-1 vector already in hand."""
+    from pythia.buckets import interior_thresholds_for
+    from pythia.tools import base_rate_spd as brs
+
     if not v1:
         return None
     state, _why = brs._acled_level(con, iso3, window_ym, known_at)
@@ -294,7 +344,7 @@ def production_rows(con) -> List[Dict[str, Any]]:
                 brk = bool(brk) or j != lb
         if brk is None:
             continue
-        out.append({"question_id": qid, "iso3": iso, "month": str(run), **sig, "track": track,
+        out.append({"question_id": qid, "iso3": iso, "month": str(run), "window_ym": w7, **sig, "track": track,
                     "rc_level": rc.get((str(hs_run), iso)), "break": brk, "ref_rps": float(np.mean(rps_vals))})
     return out
 
@@ -374,7 +424,7 @@ def render(rep: Mapping[str, Any]) -> str:
     def d(x):
         return "n/a" if x is None else f"{x:+.1%}"
 
-    lines = ["# Routing by the baseline's uncertainty (Part H)", "",
+    lines = ["# Uncertainty routing (Part H): Track 1 where the baseline is least sure", "",
              f"Track 1 share of ACE/FATALITIES questions today: {p(rep['track1_share'])}. "
              f"Rule chosen on outcomes to {TRAIN_END}: `{'+'.join(rep['chosen_rule'])}`.", "",
              "Training (break share caught at the Track 1 share, by rule):", "",
@@ -397,6 +447,164 @@ def render(rep: Mapping[str, Any]) -> str:
         lines.append(f"| {k} | {p(r.get('rule_share'))} | {p(r.get('rc_share'))} | {d(r.get('diff'))} | "
                      f"[{d(r.get('lo90'))}, {d(r.get('hi90'))}] | {r.get('n')} |")
     lines += ["", f"Proposal: {rep['proposal']}."]
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Recheck against onset and major escalation (Dec 2026, prompt 7 Part D)
+# ---------------------------------------------------------------------------
+
+RECHECK_TARGETS = ("break", "onset", "escalation")
+RECHECK_TEST_FIRST_MONTH = "2023-12"     # targets from 2024-01
+
+
+def _rules_to_recheck() -> Dict[str, Tuple[str, ...]]:
+    out = {"full": tuple(SIGNALS)}
+    for drop in SIGNALS:
+        out[f"no_{drop}"] = tuple(x for x in SIGNALS if x != drop)
+    return out
+
+
+def _routing_population(frame: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """Frame rows a run could ask: a reference pool and some deaths in the
+    year (as ``build_history``), each tagged with break / onset / escalation."""
+    from pythia.tools.escalation_events import bucket_of
+
+    out = []
+    for d in frame:
+        if d.get("mass") is None:
+            continue
+        if (d.get("level") or 0) <= 0 and (d.get("vol") or 0) <= 0:
+            continue
+        lb = bucket_of(float(d.get("level") or 0.0))
+        out.append({**d, "break": any(bucket_of(t) != lb for t in d.get("targets") or []),
+                    "onset": bool(d.get("onset")), "escalation": bool(d.get("escalation"))})
+    return out
+
+
+def _paired_rule_diff(rows: Sequence[Mapping[str, Any]], a: Iterable[int], b: Iterable[int], key: str,
+                      draws: int = 2000) -> Dict[str, Any]:
+    """Catch share under selection ``a`` minus under ``b`` over the rows with
+    ``key``; 90% interval resampling countries."""
+    sa, sb = set(a), set(b)
+    by_c: Dict[str, List[float]] = {}
+    hits = [(i, r) for i, r in enumerate(rows) if r.get(key)]
+    if not hits:
+        return {"n": 0}
+    for i, r in hits:
+        by_c.setdefault(str(r["iso3"]), []).append(float(i in sa) - float(i in sb))
+    cs = sorted(by_c)
+    sums = np.array([sum(by_c[c]) for c in cs])
+    cnt = np.array([len(by_c[c]) for c in cs], dtype=float)
+    rng = np.random.default_rng(SEED)
+    idx = rng.integers(0, len(cs), size=(draws, len(cs)))
+    boot = sums[idx].sum(axis=1) / cnt[idx].sum(axis=1)
+    lo, hi = np.quantile(boot, (0.05, 0.95))
+    return {"n": len(hits), "a_share": sum(1 for i, _ in hits if i in sa) / len(hits),
+            "b_share": sum(1 for i, _ in hits if i in sb) / len(hits),
+            "diff": float(sums.sum() / cnt.sum()), "lo90": float(lo), "hi90": float(hi)}
+
+
+def recheck(con, frame: Optional[Sequence[Mapping[str, Any]]] = None) -> Dict[str, Any]:
+    """Part D: the routing backtest with break, onset and major escalation as
+    targets, every measure dropped in turn, on all forecast months and on the
+    test period; the edge decision; and the rule against the RC flag on the
+    resolved production questions (breaks and major escalation)."""
+    from pythia.tools import escalation_events as ee
+    from pythia.tools import escalation_signals as es
+
+    frame = list(frame) if frame is not None else es.build_frame(con)
+    prod = production_rows(con)
+    share = (sum(1 for r in prod if int(r.get("track") or 0) == 1) / len(prod)) if prod else 0.46
+    pop = _routing_population(frame)
+    rules = _rules_to_recheck()
+    out: Dict[str, Any] = {"track1_share": share, "n_rows": len(pop), "periods": {}}
+    for period, rows in (("all", pop), ("test", [r for r in pop if r["month"] >= RECHECK_TEST_FIRST_MONTH])):
+        sel = {name: _select_by_month(rows, rule, share) for name, rule in rules.items()}
+        per: Dict[str, Any] = {"n_rows": len(rows), "targets": {}}
+        for key in RECHECK_TARGETS:
+            t: Dict[str, Any] = {"n": sum(1 for r in rows if r.get(key)), "rules": {}}
+            for name in rules:
+                c, n = catch_share(rows, sel[name], key)
+                t["rules"][name] = {"caught": c, "share": (c / n) if n else None,
+                                    "minus_random": ((c / n) - share) if n else None}
+                if name != "full":
+                    t["rules"][name]["full_minus_this"] = _paired_rule_diff(rows, sel["full"], sel[name], key)
+            per["targets"][key] = t
+        out["periods"][period] = per
+    # The edge decision, on every forecast month (the test period holds too few events).
+    edge_needed = {}
+    for key in ("onset", "escalation"):
+        d = out["periods"]["all"]["targets"][key]["rules"]["no_edge"]["full_minus_this"]
+        edge_needed[key] = bool(d.get("n")) and d.get("lo90") is not None and d["lo90"] > 0
+    out["edge_adds_something"] = edge_needed
+    out["drop_edge"] = not any(edge_needed.values())
+    new_rule = tuple(x for x in SIGNALS if x != "edge") if out["drop_edge"] else tuple(SIGNALS)
+    out["rule_after_recheck"] = list(new_rule)
+    # Production questions: the rule against the RC flag at the same count per run.
+    series = ee.load_series(con)
+    for r in prod:
+        w = ee.ym_add(str(r.get("window_ym") or ""), 0) if r.get("window_ym") else None
+        row = ee.classify(series, r["iso3"], ee.ym_add(w, -1)) if w else None
+        r["escalation"] = bool(row and row.escalation)
+        r["escalation_known"] = row is not None
+    out["production"] = {"n": len(prod), "rule": list(new_rule),
+                         "breaks": _paired_vs_rc(prod, new_rule, "break"),
+                         "escalation": _paired_vs_rc([r for r in prod if r["escalation_known"]], new_rule,
+                                                     "escalation"),
+                         "escalation_known_questions": sum(1 for r in prod if r["escalation_known"])}
+    b = out["production"]["breaks"]
+    e = out["production"]["escalation"]
+    breaks_ok = b.get("lo90") is not None and b["lo90"] > 0
+    esc_ok = (not e.get("n")) or (e.get("rule_share", 0.0) >= e.get("rc_share", 0.0))
+    out["switch"] = {"breaks_clear_of_zero": breaks_ok, "escalation_not_worse": esc_ok,
+                     "escalation_events_on_questions": e.get("n", 0),
+                     "set_from": SWITCH_FROM_MONTH if (breaks_ok and esc_ok) else None}
+    return out
+
+
+#: The first window month routed by uncertainty when the recheck passes: the
+#: run on 13 January 2027 forecasts from February.
+SWITCH_FROM_MONTH = "2027-02"
+
+
+def render_recheck(rep: Mapping[str, Any]) -> str:
+    def p(x):
+        return "n/a" if x is None else f"{x:.1%}"
+
+    def d(x):
+        return "n/a" if x is None else f"{x:+.1%}"
+
+    lines = ["# Uncertainty routing rechecked against onset and major escalation", "",
+             f"Track 1 share {p(rep['track1_share'])}; {rep['n_rows']} country-forecasts a run could ask "
+             "(a reference pool and some deaths in the year).", ""]
+    for period, per in rep["periods"].items():
+        lines += [f"## {'All forecast months' if period == 'all' else 'Test period (targets from 2024)'} "
+                  f"({per['n_rows']} rows)", "",
+                  "| Target | event rows | rule | caught | minus chance | full minus this rule | 90% interval |",
+                  "|---|---|---|---|---|---|---|"]
+        for key, t in per["targets"].items():
+            for name, r in t["rules"].items():
+                f = r.get("full_minus_this") or {}
+                lines.append(f"| {key} | {t['n']} | {name} | {p(r['share'])} | {d(r['minus_random'])} | "
+                             f"{d(f.get('diff')) if f else ''} | "
+                             f"{'[' + d(f.get('lo90')) + ', ' + d(f.get('hi90')) + ']' if f.get('n') else ''} |")
+        lines.append("")
+    lines += [f"Edge measure needed for onset: {rep['edge_adds_something']['onset']}; for major escalation: "
+              f"{rep['edge_adds_something']['escalation']}. Rule after the recheck: "
+              f"`{'+'.join(rep['rule_after_recheck'])}`.", ""]
+    pr = rep["production"]
+    lines += [f"Resolved production questions ({pr['n']}), the rule against the RC flag at the same Track 1 "
+              "count per run:", "", "| Target | rule | RC flag | difference | 90% interval | n |",
+              "|---|---|---|---|---|---|"]
+    for key in ("breaks", "escalation"):
+        r = pr.get(key) or {}
+        lines.append(f"| {key} | {p(r.get('rule_share'))} | {p(r.get('rc_share'))} | {d(r.get('diff'))} | "
+                     f"[{d(r.get('lo90'))}, {d(r.get('hi90'))}] | {r.get('n')} |")
+    sw = rep["switch"]
+    lines += ["", f"Switch: {'set PYTHIA_ACE_ROUTING_FROM=' + sw['set_from'] if sw['set_from'] else 'not set'} "
+              f"(breaks clear of zero: {sw['breaks_clear_of_zero']}; escalation no worse: "
+              f"{sw['escalation_not_worse']} on {sw['escalation_events_on_questions']} event(s))."]
     return "\n".join(lines) + "\n"
 
 

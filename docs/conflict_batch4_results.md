@@ -127,7 +127,7 @@ one-off deep mode was added: Resolver Update dispatched with
 100 minutes. The answer to Part G and the text-coder entry follow once that
 run and the calibration chain that rebuilds `signal_hit_rates` have finished.
 
-## Part H: routing by the baseline's uncertainty
+## Part H: uncertainty routing (Track 1 where the baseline is least sure)
 
 `pythia/tools/ace_routing.py`, off in production (`PYTHIA_ACE_ROUTING=rc`).
 
@@ -144,6 +144,10 @@ run and the calibration chain that rebuilds `signal_hit_rates` have finished.
 |---|---|---|---|---|---|
 | break questions | 84.2% | 57.9% | +26.3 points | [+10.4, +42.1] | 38 |
 | worst-scored quarter | 82.1% | 57.1% | +25.0 points | [+3.6, +46.4] | 28 |
+
+Uncertainty routing sends the ensemble where the baseline is least sure; it is not
+escalation detection (`docs/escalation_signals.md`, 4 December 2026, which also
+rechecks this rule and sets the switch for windows from February 2027).
 
 Registered (`ace_baseline_routing`) with a proposed switch on the 13 January
 2027 run. The nowcast signal has no history and is not in the backtest.
