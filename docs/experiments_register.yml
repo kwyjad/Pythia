@@ -317,7 +317,14 @@ experiments:
         = v2) and own backfill (ensemble_anchored_v2_backfill). Live pairs only.
         Backfill on the release DB of 27 Nov 2026 (117 pairs, 62 questions, every
         weight the 0.25 default): 0.0437 against BayesMC 0.0744 and anchored v1 0.0458.
-    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "published as the ACE/FATALITIES primary from the 13 December 2026 run (approved in shadow 2026-11-30; the out-of-sample test passed v2 on 2026-12-04). Watched by anchored_primary_live_t1", commit: ebe9537}
+        That backfill used four size bands. Rescored on 4 Dec 2026 with the three bands
+        now in production (canonical DB of 4 Dec 2026, run 47351757158; same 117
+        pairs, every weight still the 0.25 default): 0.0446; minus BayesMC -0.0298
+        [-0.0357, -0.0244] all months, -0.0206 [-0.0342, -0.0068] on 30 break months;
+        minus its own pool +0.0032 [+0.0020, +0.0044]. Rule of the pre-13-December
+        check: keep the switch while the three-band v2 beats the old primary with the
+        interval clear of zero. It does, so the switch stands.
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "published as the ACE/FATALITIES primary from the 13 December 2026 run (approved in shadow 2026-11-30; the out-of-sample test passed v2 on 2026-12-04). Watched by anchored_primary_live_t1. Rechecked 2026-12-04 with three size bands: still beats BayesMC (-0.0298 [-0.0357, -0.0244]), switch kept", commit: ebe9537}
     evidence: live
     measure: {kind: paired_models, a: ensemble_anchored_v2, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
 
@@ -341,8 +348,14 @@ experiments:
       note: >-
         Shadow beside track2_anchored_v1. Live pairs only. Backfill on the release DB
         of 27 Nov 2026 (97 pairs, 49 questions, every weight the 0.25 default): 0.0286
-        against track2_flash 0.0486 and anchored v1 0.0301.
-    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "published as the ACE/FATALITIES primary from the 13 December 2026 run (approved in shadow 2026-11-30; the out-of-sample test passed v2 on 2026-12-04). Watched by anchored_primary_live_t2", commit: ebe9537}
+        against track2_flash 0.0486 and anchored v1 0.0301. That backfill used four size
+        bands. Rescored on 4 Dec 2026 with the three bands now in production (same 97
+        pairs, weights still the default): 0.0280; minus track2_flash -0.0206 [-0.0284,
+        -0.0129] all months, -0.0096 [-0.0297, +0.0097] on 23 break months; minus its
+        own pool -0.0008 [-0.0033, +0.0014]. Rule of the pre-13-December check: keep the
+        switch while the three-band v2 beats the old primary with the interval clear of
+        zero. It does on all months, so the switch stands.
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "published as the ACE/FATALITIES primary from the 13 December 2026 run (approved in shadow 2026-11-30; the out-of-sample test passed v2 on 2026-12-04). Watched by anchored_primary_live_t2. Rechecked 2026-12-04 with three size bands: still beats track2_flash (-0.0206 [-0.0284, -0.0129]), switch kept", commit: ebe9537}
     evidence: live
     measure: {kind: paired_models, a: track2_anchored_v2, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
 

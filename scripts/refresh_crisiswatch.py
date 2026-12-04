@@ -196,6 +196,10 @@ _BACKFILL_DEADLINE_SEC = _env_int("PYTHIA_CRISISWATCH_BACKFILL_DEADLINE_SEC", 12
 # downloads in a row that fetch nothing is the source saying stop; grinding
 # on spends the remaining budget to learn the same thing.
 _BACKFILL_MAX_CONSECUTIVE_FAILURES = 3
+# Seconds between two snapshot downloads of the backfill, doubled after each
+# download that fetched nothing (up to _MAX_BACKOFF_SEC) and reset by one that
+# worked. 0 in code (tests); the workflow sets it.
+_BACKFILL_PAUSE_SEC = _env_int("PYTHIA_CRISISWATCH_BACKFILL_PAUSE_SEC", 0)
 
 # SVG xlink:href value → (arrow, alert_type) mapping.
 # The CrisisWatch page encodes status via SVG <use xlink:href="#...">
@@ -527,6 +531,45 @@ def _fetch_with_system_chrome(
 # ---------------------------------------------------------------------------
 
 
+#: The last refusal ``_get_with_retries`` gave up on, so a long walk can stop
+#: cleanly rather than keep asking a host that has said no: ``{"url",
+#: "reason", "retry_after"}`` or empty. Cleared by the caller before each
+#: request it wants to judge (Dec 2026: archive.org refused the five-year
+#: backfill after 11 downloads and the walk went on asking).
+_LAST_REFUSAL: dict[str, Any] = {}
+
+#: Statuses that mean "not now, not for you": the walk stops on them once the
+#: retries are spent. 404 is not one: it says the capture does not exist.
+_REFUSAL_STATUSES = (403, 429, 503)
+
+#: The longest Retry-After the walk will sleep through. Longer than this and it
+#: stops and leaves the rest to the next run, with the wait recorded.
+_MAX_RETRY_AFTER_SEC = 300
+
+#: Ceiling on one exponential back-off step.
+_MAX_BACKOFF_SEC = 300
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    """Seconds a ``Retry-After`` header asks for (integer or HTTP date)."""
+    if not value:
+        return None
+    value = value.strip()
+    try:
+        return max(0.0, float(int(value)))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
 def _get_with_retries(
     url: str,
     *,
@@ -537,10 +580,18 @@ def _get_with_retries(
 ) -> requests.Response | None:
     """GET with a polite UA and retries on connection errors/429/5xx.
 
+    The wait between attempts doubles each time (``backoff_sec``, then twice
+    it, ...) up to ``_MAX_BACKOFF_SEC``, and a ``Retry-After`` the server
+    sends is honoured when it is longer. A Retry-After beyond
+    ``_MAX_RETRY_AFTER_SEC``, a 403, or a refusal that outlasts the retries
+    is recorded in ``_LAST_REFUSAL`` so a long walk can stop cleanly.
+
     Returns ``None`` when all attempts fail — callers decide fatality.
     """
     headers = {"User-Agent": _WAYBACK_USER_AGENT}
+    refusal: dict[str, Any] = {}
     for attempt in range(1, max_attempts + 1):
+        retry_after: float | None = None
         try:
             resp = requests.get(
                 url, params=params, headers=headers, timeout=timeout_sec,
@@ -551,28 +602,48 @@ def _get_with_retries(
                 url, attempt, max_attempts, exc,
             )
             resp = None
+            if isinstance(exc, requests.ConnectionError):
+                refusal = {"url": url, "reason": "connection refused", "retry_after": None}
         if resp is not None:
             if resp.status_code < 400:
                 return resp
+            retry_after = _retry_after_seconds(resp.headers.get("Retry-After"))
+            if resp.status_code == 403:
+                log.warning("GET %s returned HTTP 403 (refused; not retrying)", url)
+                _LAST_REFUSAL.update({"url": url, "reason": "HTTP 403", "retry_after": None})
+                return None
             if resp.status_code not in (429,) and resp.status_code < 500:
-                # Non-retryable client error (403, 404, ...).
+                # Non-retryable client error (404, ...).
                 log.warning(
                     "GET %s returned HTTP %d (not retrying)",
                     url, resp.status_code,
                 )
                 return None
             log.warning(
-                "GET %s returned HTTP %d on attempt %d/%d",
+                "GET %s returned HTTP %d on attempt %d/%d%s",
                 url, resp.status_code, attempt, max_attempts,
+                f" (Retry-After {retry_after:.0f}s)" if retry_after is not None else "",
             )
+            if resp.status_code in _REFUSAL_STATUSES:
+                refusal = {"url": url, "reason": f"HTTP {resp.status_code}",
+                           "retry_after": retry_after}
+            else:
+                refusal = {}
+            if retry_after is not None and retry_after > _MAX_RETRY_AFTER_SEC:
+                log.warning(
+                    "GET %s asks us to wait %.0fs, longer than %ds: stopping here",
+                    url, retry_after, _MAX_RETRY_AFTER_SEC,
+                )
+                _LAST_REFUSAL.update(refusal or {"url": url, "reason": f"HTTP {resp.status_code}",
+                                                 "retry_after": retry_after})
+                return None
         if attempt < max_attempts:
-            delay = backoff_sec
-            if resp is not None and resp.headers.get("Retry-After"):
-                try:
-                    delay = min(120, int(resp.headers["Retry-After"]))
-                except ValueError:
-                    pass
+            delay = min(_MAX_BACKOFF_SEC, backoff_sec * (2 ** (attempt - 1)))
+            if retry_after is not None:
+                delay = max(delay, retry_after)
             time.sleep(delay)
+    if refusal:
+        _LAST_REFUSAL.update(refusal)
     return None
 
 
@@ -1399,6 +1470,7 @@ def backfill_editions(
     max_downloads: int = _BACKFILL_MAX_DOWNLOADS,
     probes_per_edition: int = _BACKFILL_PROBES_PER_EDITION,
     deadline_sec: int = _BACKFILL_DEADLINE_SEC,
+    pause_sec: float | None = None,
 ) -> dict[str, Any]:
     """Recover named editions from the Wayback archive, one JSON each.
 
@@ -1421,19 +1493,38 @@ def backfill_editions(
     cleanly and reports what is still missing rather than being killed by
     the step timeout with nothing written.
 
+    Editions are walked in the order ``spec`` gives them (Dec 2026), so the
+    caller decides where a run starts: ``crisiswatch.backfill_order`` puts
+    the editions no earlier run reached first. The walk is polite: it pauses
+    ``pause_sec`` between downloads, doubling the pause after a download
+    that fetched nothing, and it stops at the first refusal the retries
+    could not ride out (HTTP 403/429/503, a refused connection, a
+    Retry-After longer than ``_MAX_RETRY_AFTER_SEC``), naming it in
+    ``refused``. ``tried`` lists the editions whose candidate captures were
+    walked to the end, ``not_reached`` the ones a stop left unwalked: only
+    the first count as a fruitless attempt.
+
     Writes ``crisiswatch_YYYY-MM.json`` per recovered edition and never
     touches ``crisiswatch_latest.json``. Returns the accounting; never
     raises on a single snapshot's failure.
     """
 
-    wanted = set(_wanted_editions(spec))
+    wanted_list: list[tuple[int, int]] = []
+    for key in _wanted_editions(spec):
+        if key not in wanted_list:
+            wanted_list.append(key)
+    wanted = set(wanted_list)
+    pause = float(_BACKFILL_PAUSE_SEC if pause_sec is None else pause_sec)
     result: dict[str, Any] = {
-        "wanted": sorted(f"{y:04d}-{m:02d}" for y, m in wanted),
+        "wanted": [f"{y:04d}-{m:02d}" for y, m in wanted_list],
         "recovered": [],
         "written": {},
         "snapshots_tried": 0,
         "snapshots_downloaded": 0,
         "still_missing": [],
+        "tried": [],
+        "not_reached": [],
+        "refused": {},
         "stopped_early": "",
     }
     if not wanted:
@@ -1446,6 +1537,8 @@ def backfill_editions(
     # timestamp -> edition key it carried (None when it parsed to nothing).
     probed: dict[str, tuple[int, int] | None] = {}
     consecutive_failures = 0
+    tried: set[tuple[int, int]] = set()
+    downloads_done = 0
 
     def budget_spent() -> str:
         """The budget that has run out, or ``""`` while there is room."""
@@ -1455,6 +1548,14 @@ def backfill_editions(
             return f"download budget of {max_downloads} spent"
         if time.monotonic() - started >= deadline_sec:
             return f"deadline of {deadline_sec}s reached"
+        if result["refused"]:
+            r = result["refused"]
+            wait = r.get("retry_after")
+            return (
+                f"archive.org refused ({r.get('reason')}"
+                + (f", Retry-After {wait:.0f}s" if isinstance(wait, (int, float)) else "")
+                + "); the next run resumes on what is still missing"
+            )
         if consecutive_failures >= _BACKFILL_MAX_CONSECUTIVE_FAILURES:
             return (
                 f"{consecutive_failures} downloads in a row fetched nothing "
@@ -1464,11 +1565,17 @@ def backfill_editions(
 
     def probe(timestamp: str) -> tuple[int, int] | None:
         """Download, parse and bank one capture. Returns its edition key."""
-        nonlocal consecutive_failures
+        nonlocal consecutive_failures, downloads_done
         if timestamp in probed:
             return probed[timestamp]
+        if downloads_done and pause > 0:
+            # Polite: a pause between downloads, doubled after each one that
+            # fetched nothing, so a host under strain is asked less often.
+            time.sleep(min(_MAX_BACKOFF_SEC, pause * (2 ** consecutive_failures)))
+        downloads_done += 1
         result["snapshots_tried"] += 1
         result["snapshots_downloaded"] += 1
+        _LAST_REFUSAL.clear()
         try:
             html = _fetch_snapshot_html(timestamp, timeout_sec=timeout_sec)
         except Exception as exc:  # noqa: BLE001 - one bad capture is not fatal
@@ -1477,6 +1584,12 @@ def backfill_editions(
         if html is None:
             consecutive_failures += 1
             probed[timestamp] = None
+            if _LAST_REFUSAL:
+                result["refused"] = dict(_LAST_REFUSAL)
+                log.warning(
+                    "archive.org refused snapshot %s (%s): stopping the walk",
+                    timestamp, _LAST_REFUSAL.get("reason"),
+                )
             return None
         consecutive_failures = 0
         try:
@@ -1520,18 +1633,25 @@ def backfill_editions(
         )
         return key
 
-    # Pass 1: for each wanted edition, probe the months that can carry it.
-    for year, month in sorted(wanted):
+    # Pass 1: for each wanted edition, in the order given, probe the months
+    # that can carry it.
+    for year, month in wanted_list:
         if (year, month) not in outstanding:
             continue  # a neighbour's probe already banked it
         stop = budget_spent()
         if stop:
             result["stopped_early"] = stop
             break
+        _LAST_REFUSAL.clear()
         candidates = _candidate_snapshots_for_edition(
             year, month, timeout_sec=min(timeout_sec, _CDX_TIMEOUT_SEC),
         )
+        if not candidates and _LAST_REFUSAL:
+            result["refused"] = dict(_LAST_REFUSAL)
+            result["stopped_early"] = budget_spent()
+            break
         if not candidates:
+            tried.add((year, month))
             log.warning(
                 "No archive captures in %04d-%02d or the month after it — "
                 "edition %04d-%02d cannot be recovered",
@@ -1543,6 +1663,7 @@ def backfill_editions(
             "two months", year, month, len(candidates),
         )
         probes = 0
+        walked = True
         for timestamp in candidates:
             if (year, month) not in outstanding:
                 break
@@ -1557,9 +1678,18 @@ def backfill_editions(
             stop = budget_spent()
             if stop:
                 result["stopped_early"] = stop
+                walked = False
                 break
             probes += 1
             probe(timestamp)
+            if result["refused"]:
+                walked = False
+                result["stopped_early"] = budget_spent()
+                break
+        if walked:
+            # Every candidate looked at, or the probe cap reached: a genuine
+            # walk, which is what counts toward giving the edition up.
+            tried.add((year, month))
         if result["stopped_early"]:
             break
 
@@ -1588,8 +1718,14 @@ def backfill_editions(
                 result["stopped_early"] = stop
                 break
             probe(timestamp)
+            if result["refused"]:
+                result["stopped_early"] = budget_spent()
+                break
 
-    result["still_missing"] = sorted(f"{y:04d}-{m:02d}" for y, m in outstanding)
+    result["still_missing"] = [f"{y:04d}-{m:02d}" for y, m in wanted_list if (y, m) in outstanding]
+    result["tried"] = [f"{y:04d}-{m:02d}" for y, m in wanted_list
+                       if (y, m) in outstanding and (y, m) in tried]
+    result["not_reached"] = [e for e in result["still_missing"] if e not in result["tried"]]
     _record_backfill_accounting(result)
     if result["stopped_early"]:
         log.warning(
@@ -1911,6 +2047,11 @@ def main() -> None:
              "reports rather than being killed (default: %(default)s)",
     )
     parser.add_argument(
+        "--backfill-report", type=str, default="",
+        help="Also write the backfill accounting (recovered, tried, "
+             "not_reached, refused, stopped_early) to this JSON file",
+    )
+    parser.add_argument(
         "--expect-edition-by-day", type=int, default=0,
         help="Exit non-zero when the previous month's edition is still "
              "missing after this day of the month. Catches a single missed "
@@ -1938,6 +2079,15 @@ def main() -> None:
         # the missing ones are named. Exiting non-zero here would take a
         # best-effort recovery step down with it.
         print(json.dumps(outcome, indent=2, sort_keys=True))
+        if args.backfill_report:
+            try:
+                Path(args.backfill_report).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.backfill_report).write_text(
+                    json.dumps(outcome, indent=2, sort_keys=True, default=str) + "\n",
+                    encoding="utf-8",
+                )
+            except OSError as exc:
+                log.warning("Could not write the backfill report: %s", exc)
         return
 
     run(

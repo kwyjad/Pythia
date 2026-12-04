@@ -125,6 +125,37 @@ def test_baseline_routing_keeps_the_track1_count_and_ranks_by_uncertainty(monkey
     assert out == {"A": 2, "B": 1, "C": 1, "D": 2}
 
 
+def test_routing_reports_countries_that_kept_their_flag_track(monkeypatch, tmp_path):
+    # A country with no signals keeps its flag track, so Track 1 can exceed
+    # the target. Behaviour unchanged; the run diagnostic now says so.
+    from pythia.tools import ace_routing
+
+    sig = {"A": {"mass": 0.1, "vol": 0.1}, "B": {"mass": 0.6, "vol": 0.9}}
+    monkeypatch.setattr(ace_routing, "signals_for", lambda con, iso, w, k: sig.get(iso))
+    items = [{"iso3": "A", "track": 1}, {"iso3": "B", "track": 2},
+             {"iso3": "X", "track": 1}, {"iso3": "Y", "track": 2}]
+    report: dict = {}
+    out = ace_routing.assign_tracks(None, items, window_start="2027-01",
+                                    rule=("mass", "vol"), report=report)
+    # Target 2 (the RC Track 1 count). A and B ranked: B and A both on Track 1
+    # (k=2, two ranked); X keeps Track 1 for want of signals: 3 on Track 1.
+    assert out == {"A": 1, "B": 1}
+    assert report["track1_target"] == 2
+    assert report["track1_actual"] == 3
+    assert report["track1_over_target"] == 1
+    assert report["kept_flag_track"] == [{"iso3": "X", "track": 1}, {"iso3": "Y", "track": 2}]
+
+    import json
+
+    from scripts.create_questions_from_triage import _write_routing_diagnostic
+
+    monkeypatch.setenv("PYTHIA_DIAGNOSTICS_DIR", str(tmp_path))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    _write_routing_diagnostic(report, "hs_x")
+    rec = json.loads((tmp_path / "ace_routing__hs_x.json").read_text())
+    assert rec["track1_actual"] == 3 and rec["hs_run_id"] == "hs_x"
+
+
 def test_a_signal_failure_falls_back_to_rc(monkeypatch):
     from pythia.tools import ace_routing
 

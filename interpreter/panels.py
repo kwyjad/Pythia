@@ -131,7 +131,9 @@ def selection_panel(counts: dict[str, Any]) -> dict[str, Any]:
         "tests": [
             (
                 f"Unusual: the forecast departs from its own history by more "
-                f"than {pct * 100:.0f}% of this month's other forecasts do."
+                f"than {pct * 100:.0f}% of this month's other forecasts of the "
+                f"same hazard and measure do, so a change in one hazard's "
+                f"forecasts never moves another hazard's tags."
             ),
             worsening_test,
             (

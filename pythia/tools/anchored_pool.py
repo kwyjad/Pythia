@@ -785,8 +785,13 @@ def backfill(con, *, dry_run: bool = False, pools: Sequence[str] = POOL_VERSIONS
         for track in (1, 2):
             source = BACKFILL_MEMBER_SOURCE[track]
             # Training samples: every production run's resolved forecasts,
-            # member mean recomputed from raw members (the fit's own definition).
-            train_all = load_samples(con, track, all_production_runs=True, pool=pool)
+            # member mean recomputed from raw members (the fit's own definition),
+            # admitting partial-input forecasts exactly as the live fit does
+            # (FIT_INCLUDES_PARTIAL). Until Dec 2026 the backfill left them out
+            # while the live fit took them in, so every backfill pair carried the
+            # default weight and none carried the weight the published figure uses.
+            train_all = load_samples(con, track, all_production_runs=True, pool=pool,
+                                     include_partial=FIT_INCLUDES_PARTIAL)
             # What to write: every production run's stored member mean.
             track_sql = " AND q.track = ?" if _has_column(con, "questions", "track") else ""
             params: List[Any] = [HAZARD, METRIC] + ([track] if track_sql else []) + [source]
@@ -1073,10 +1078,12 @@ def backfill_report(con, pairs: Sequence[BackfillPair]) -> Dict[str, Any]:
         fits_partial: Dict[str, Any] = {}
         for pool in POOL_VERSIONS:
             try:
-                fits_now[pool] = [f.__dict__ for f in fit_groups(load_samples(con, track, pool=pool))]
-                # Sensitivity only: admit the partial-input runs the fit leaves out.
+                # The live fit's own rule (FIT_INCLUDES_PARTIAL).
+                fits_now[pool] = [f.__dict__ for f in fit_groups(
+                    load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL))]
+                # Sensitivity only: the fit on complete-input forecasts alone.
                 fits_partial[pool] = [f.__dict__ for f in fit_groups(
-                    load_samples(con, track, pool=pool, include_partial=True))]
+                    load_samples(con, track, pool=pool, include_partial=False))]
             except Exception as exc:  # noqa: BLE001
                 fits_now[pool] = {"error": str(exc)}
         report["tracks"][str(track)] = {
@@ -1086,9 +1093,9 @@ def backfill_report(con, pairs: Sequence[BackfillPair]) -> Dict[str, Any]:
             "without_default_weight": tables([c for c in cells if not c["default"]]),
             "pairs_with_default_weight": sum(1 for c in cells if c["default"]),
             "fits_now": fits_now,
-            "fits_with_partial_input": fits_partial,
+            "fits_complete_input_only": fits_partial,
             "reading": _weight_reading(fits_now),
-            "reading_with_partial_input": _weight_reading(fits_partial),
+            "reading_complete_input_only": _weight_reading(fits_partial),
         }
     return report
 
@@ -1155,8 +1162,8 @@ def render_backfill_report(report: Mapping[str, Any]) -> str:
                              f"{f['status']} | {f2(f.get('rps_at_w'))} | {f2(f.get('rps_member_mean'))} | "
                              f"{f2(f.get('rps_ref_pool'))} | {f2(f.get('loo_month_rps'))} |")
         lines += [""] + [f"- {r}" for r in t.get("reading") or []]
-        lines += ["", "Sensitivity, admitting the partial-input forecasts the fit leaves out:", ""]
-        lines += [f"- {r}" for r in t.get("reading_with_partial_input") or []] + [""]
+        lines += ["", "Sensitivity, the fit on complete-input forecasts alone:", ""]
+        lines += [f"- {r}" for r in t.get("reading_complete_input_only") or []] + [""]
     return "\n".join(lines) + "\n"
 
 

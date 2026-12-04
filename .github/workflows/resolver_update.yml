@@ -1265,12 +1265,15 @@ jobs:
           PYTHIA_CRISISWATCH_BACKFILL_MONTHS: "60"
           PYTHIA_CRISISWATCH_BACKFILL_MAX_DOWNLOADS: ${{ contains(inputs.only_connector, 'crisiswatch_deep') && '300' || '40' }}
           PYTHIA_CRISISWATCH_BACKFILL_DEADLINE_SEC: ${{ contains(inputs.only_connector, 'crisiswatch_deep') && '6000' || '1200' }}
+          # Polite walk (Dec 2026): a pause between downloads, doubled after a
+          # failed one; the walk stops at the first refusal it cannot ride out.
+          PYTHIA_CRISISWATCH_BACKFILL_PAUSE_SEC: "5"
         run: |
           set -euo pipefail
           MISSING=$(python -c "
           import os
-          from horizon_scanner.crisiswatch import missing_editions
-          print(','.join(missing_editions(int(os.environ.get('PYTHIA_CRISISWATCH_BACKFILL_MONTHS', '12')))))
+          from horizon_scanner.crisiswatch import backfill_order, missing_editions
+          print(','.join(backfill_order(missing_editions(int(os.environ.get('PYTHIA_CRISISWATCH_BACKFILL_MONTHS', '12'))))))
           " 2>/dev/null | tail -1 || true)
           MISSING="${MISSING:-}"
           if [ -z "$MISSING" ]; then
@@ -1280,15 +1283,21 @@ jobs:
           echo "[crisiswatch] backfilling editions: ${MISSING}"
           python -m scripts.refresh_crisiswatch \
             --backfill-editions "$MISSING" \
+            --backfill-report diagnostics/crisiswatch_backfill_report.json \
             --verbose 2>&1 | tee diagnostics/phase4_crisiswatch_backfill.log || true
           python -c "
+          import json
+          from pathlib import Path
           from horizon_scanner.crisiswatch import record_backfill_attempts, store_backfilled_editions
           out = store_backfilled_editions()
           print(f'BACKFILL_ROWS={out[\"rows\"]} FILES={out[\"files\"]}')
           # After the store: an edition the table now holds is forgotten, one
-          # still absent gains an attempt, and missing_editions stops asking
-          # for it after three fruitless runs.
-          att = record_backfill_attempts('${MISSING}'.split(','))
+          # the walk reached and did not find gains a walk, and missing_editions
+          # stops asking for it after three fruitless walks. An edition a stop
+          # left unwalked is not counted (Dec 2026).
+          p = Path('diagnostics/crisiswatch_backfill_report.json')
+          rep = json.loads(p.read_text()) if p.exists() else {}
+          att = record_backfill_attempts(list(rep.get('tried') or []) + list(rep.get('recovered') or []))
           print(f'BACKFILL_ATTEMPTS recovered={att[\"recovered\"]} still_missing={att[\"still_missing\"]}')
           " 2>&1 | tee -a diagnostics/phase4_crisiswatch_backfill.log || true
 

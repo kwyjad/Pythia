@@ -1129,8 +1129,9 @@ def render_markdown(
         )
         if total > len(watchlist):
             intro += (
-                f" {total} qualified this month; the largest {len(watchlist)} "
-                "are shown and the rest are in the table above."
+                f" {total} qualified this month; the largest for each hazard "
+                f"({len(watchlist)} in all) are shown and the rest are in the "
+                "table above."
             )
         lines += ["", "### Watchlist", "", intro, ""]
         for item in watchlist:

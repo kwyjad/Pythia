@@ -559,12 +559,17 @@ def build_attention_rows(
     LOGGER.info(
         "gate (%s): %d considered, %d unusual, %d heavy burden by level, "
         "%d moved by enough, %d worsening, %d watchlist, %d near miss, "
-        "%d thin anchors (unusual cut js>=%.4f)",
+        "%d thin anchors (unusual cuts per hazard/metric: %s)",
         gate_counts.get("mode"), gate_counts.get("considered", 0),
         gate_counts.get("unusual", 0), gate_counts.get("material", 0),
         gate_counts.get("worsening_movement", 0), gate_counts.get("both", 0),
         gate_counts.get("watchlist", 0), gate_counts.get("near_miss", 0),
-        gate_counts.get("thin", 0), gate_counts.get("unusual_cut") or 0.0,
+        gate_counts.get("thin", 0),
+        ", ".join(
+            f"{k} js>={v['cut']:.4f} ({v['basis']}, n={v['n']})" if v.get("cut") is not None
+            else f"{k} none ({v['basis']}, n={v['n']})"
+            for k, v in (gate_counts.get("unusual_cuts") or {}).items()
+        ) or "none",
     )
     if gate_counts.get("mode") == _gating.MODE_DELTA and not any(
         r.get("movement_threshold") is not None for r in rows

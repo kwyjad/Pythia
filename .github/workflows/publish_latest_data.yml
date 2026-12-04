@@ -144,7 +144,8 @@ jobs:
             "Purge HS Run" \
             "Mark runs as test" \
             "Billing Reconciliation" \
-            "RC Recall Check"
+            "RC Recall Check" \
+            "CrisisWatch History Backfill"
           do
             gh run list \
               --workflow "${WF}" \

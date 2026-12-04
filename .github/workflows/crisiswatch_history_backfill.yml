@@ -1,0 +1,218 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+# CrisisWatch history: the editions of the last five years the database lacks,
+# recovered from the Wayback Machine a little at a time (Dec 2026).
+#
+# The one-off deep walk of 4 December 2026 (Resolver Update with
+# only_connector=crisiswatch_deep) recovered three editions and was refused by
+# archive.org after 11 downloads. This workflow carries on politely: it waits
+# between downloads and backs off exponentially, honours Retry-After, stops at
+# the first refusal the retries cannot ride out, walks first the editions no
+# earlier run reached, and records what is still missing so the next run starts
+# where this one stopped (scripts/refresh_crisiswatch.py backfill_editions,
+# horizon_scanner/crisiswatch.py backfill_order / backfill_state).
+#
+# Weekly, and never in a chain window (the 10th to the 14th): the gate
+# (scripts/ci/crisiswatch_history_gate.py) skips then. Once the newest state
+# says nothing in the window is still askable, a scheduled run disables this
+# workflow: it stops itself. The monthly Resolver Update keeps its own
+# 60-month backfill for new holes.
+#
+# It writes crisiswatch_entries into the canonical DB, so it is a canonical
+# producer: gated on the staged pipeline, the pythia-resolver-db group on the
+# writing job, the upload guard before the upload, and named in the three
+# discovery lists. It is a separate workflow, not a dispatch of Resolver
+# Update, so it neither starts the scoring chain and a publish every week nor
+# makes Resolver Update look fresh to the watchdog.
+---
+name: CrisisWatch History Backfill
+
+"on":
+  schedule:
+    # Wednesdays 09:23 UTC: clear of the nightly backcast (20:30) and the
+    # weekly ingest (Sunday 03:00).
+    - cron: "23 9 * * 3"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Run even when the last state says nothing is missing (never inside the 10th-14th)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: crisiswatch-history-backfill
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Decide whether to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      proceed: ${{ steps.window.outputs.proceed == 'true' && steps.pipeline.outputs.proceed == 'true' }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Chain window and remaining editions
+        id: window
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force == true || inputs.force == 'true' }}
+        run: python3 -m scripts.ci.crisiswatch_history_gate
+
+      - name: Stop this workflow once nothing is missing
+        if: ${{ steps.window.outputs.disable == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api -X PUT "repos/${REPO}/actions/workflows/crisiswatch_history_backfill.yml/disable" \
+            && echo "[crisiswatch-history] workflow disabled: nothing left to ask for" \
+            || echo "::warning::Could not disable the CrisisWatch history backfill; it will keep skipping."
+
+      - name: Check for in-flight staged pipeline
+        id: pipeline
+        if: ${{ steps.window.outputs.proceed == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: "false"
+        run: python3 -m scripts.ci.check_pipeline_active
+
+  backfill:
+    needs: gate
+    if: ${{ needs.gate.outputs.proceed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:
+      group: pythia-resolver-db
+      cancel-in-progress: false
+    env:
+      RESOLVER_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
+      PYTHIA_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
+      PYTHIA_CRISISWATCH_BACKFILL_MONTHS: "60"
+      PYTHIA_CRISISWATCH_BACKFILL_MAX_DOWNLOADS: "300"
+      # 90 minutes, under the step's own 100.
+      PYTHIA_CRISISWATCH_BACKFILL_DEADLINE_SEC: "5400"
+      PYTHIA_CRISISWATCH_BACKFILL_PAUSE_SEC: "5"
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          set -e
+          python -m pip install --upgrade pip
+          pip install -r python_library_requirements.txt
+
+      - name: Download canonical resolver DB
+        id: canonical_download
+        uses: ./.github/actions/download-canonical-db
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          extra-workflows: CrisisWatch History Backfill
+
+      - name: Recover missing editions
+        timeout-minutes: 100
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          MISSING=$(python -c "
+          import os
+          from horizon_scanner.crisiswatch import backfill_order, missing_editions
+          print(','.join(backfill_order(missing_editions(int(os.environ['PYTHIA_CRISISWATCH_BACKFILL_MONTHS'])))))
+          " 2>/dev/null | tail -1 || true)
+          MISSING="${MISSING:-}"
+          if [ -z "$MISSING" ]; then
+            echo "[crisiswatch-history] nothing missing in the window"
+            echo '{}' > diagnostics/crisiswatch_backfill_report.json
+            exit 0
+          fi
+          echo "[crisiswatch-history] walking, in this order: ${MISSING}"
+          python -m scripts.refresh_crisiswatch \
+            --backfill-editions "$MISSING" \
+            --backfill-max-downloads "${PYTHIA_CRISISWATCH_BACKFILL_MAX_DOWNLOADS}" \
+            --backfill-deadline-sec "${PYTHIA_CRISISWATCH_BACKFILL_DEADLINE_SEC}" \
+            --backfill-lookback-days 1900 \
+            --backfill-report diagnostics/crisiswatch_backfill_report.json \
+            2>&1 | tee diagnostics/crisiswatch_history_backfill.log || true
+
+      - name: Store recovered editions and record the state
+        if: always()
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python - <<'PY' 2>&1 | tee -a diagnostics/crisiswatch_history_backfill.log
+          import json, os
+          from pathlib import Path
+          from horizon_scanner.crisiswatch import (
+              backfill_state, record_backfill_attempts, store_backfilled_editions,
+          )
+          rep_path = Path("diagnostics/crisiswatch_backfill_report.json")
+          try:
+              report = json.loads(rep_path.read_text()) if rep_path.exists() else {}
+          except ValueError:
+              report = {}
+          out = store_backfilled_editions()
+          print(f"BACKFILL_ROWS={out['rows']} FILES={out['files']}")
+          # Only editions this run walked to the end (or recovered) count as a
+          # walk; one a stop left unwalked is not shelved for it.
+          att = record_backfill_attempts(list(report.get("tried") or []) + list(report.get("recovered") or []))
+          print(f"BACKFILL_WALKS recovered={att['recovered']} still_missing={att['still_missing']}")
+          state = backfill_state(int(os.environ["PYTHIA_CRISISWATCH_BACKFILL_MONTHS"]), report)
+          Path("diagnostics/crisiswatch_history_state.json").write_text(json.dumps(state, indent=2))
+          print(json.dumps(state, indent=2))
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as fh:
+                  fh.write(
+                      f"\n### CrisisWatch history\n\n{state['editions_held_in_window']} editions held in the "
+                      f"{state['window_months']}-month window; recovered this run: "
+                      f"{', '.join(state['recovered_this_run']) or 'none'}; still missing: "
+                      f"{len(state['missing'] or [])}; stopped: {state['stopped_early'] or 'no'}.\n"
+                  )
+          PY
+
+      - name: Upload state
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: crisiswatch-history-state
+          retention-days: 30
+          path: |
+            diagnostics/crisiswatch_history_state.json
+            diagnostics/crisiswatch_backfill_report.json
+            diagnostics/crisiswatch_history_backfill.log
+          if-no-files-found: warn
+
+      - name: Refuse to upload over a newer canonical DB
+        uses: ./.github/actions/guard-canonical-upload
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          downloaded-run-id: ${{ steps.canonical_download.outputs.run-id }}
+          source: ${{ steps.canonical_download.outputs.source }}
+
+      - name: Upload canonical resolver DB
+        uses: actions/upload-artifact@v4
+        with:
+          name: pythia-resolver-db
+          retention-days: 90
+          path: data/resolver.duckdb
