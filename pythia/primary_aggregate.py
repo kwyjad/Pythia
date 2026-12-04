@@ -174,11 +174,14 @@ def sql_choice(model_expr: str, hazard_expr: str, metric_expr: str, track_expr: 
 
 
 def sql_chosen_model_cte(name: str, source: str, *, run_col: Optional[str] = None,
-                         stamped: bool = False, metric_literal: Optional[str] = None) -> str:
+                         stamped: bool = False, metric_literal: Optional[str] = None,
+                         track_expr: str = "_pq.track") -> str:
     """A CTE ``name(question_id, chosen_model)`` over ``source`` (which has
     ``question_id`` and ``model_name``): one aggregate per question by the
     map, the stamp first where ``stamped`` and ``run_col`` are given.
-    ``metric_literal`` stands in for a source without a usable metric column."""
+    ``metric_literal`` stands in for a source without a usable metric column;
+    ``track_expr`` is ``"NULL"`` for a ``questions`` table without ``track``
+    (a track-scoped override then never matches and the chain decides)."""
     metric_expr = metric_literal if metric_literal else "_pq.metric"
     stamp_join = ""
     stamp_expr = None
@@ -186,7 +189,7 @@ def sql_chosen_model_cte(name: str, source: str, *, run_col: Optional[str] = Non
         stamp_join = (f" LEFT JOIN {TABLE} _ps ON _ps.run_id = {source}.{run_col} "
                       f"AND _ps.question_id = {source}.question_id")
         stamp_expr = "_ps.model_name"
-    case = sql_choice(f"{source}.model_name", "_pq.hazard_code", metric_expr, "_pq.track", stamp_expr)
+    case = sql_choice(f"{source}.model_name", "_pq.hazard_code", metric_expr, track_expr, stamp_expr)
     return (f"{name} AS (SELECT {source}.question_id, {case} AS chosen_model "
             f"FROM {source} LEFT JOIN questions _pq ON _pq.question_id = {source}.question_id{stamp_join} "
             f"GROUP BY {source}.question_id)")
