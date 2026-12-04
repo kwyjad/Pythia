@@ -465,38 +465,49 @@ experiments:
     measure: {kind: paired_models, a: sibyl, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
 
   - id: ace_baseline_routing
-    title: Route conflict-death questions to Track 1 by the reference pool's uncertainty (proposal)
+    title: Uncertainty routing of conflict-death questions to Track 1 (date-gated from the 13 January 2027 run)
     status: planned
-    hypothesis: Ranking ACE/FATALITIES questions by the reference pool's uncertainty puts more break months on Track 1 than the regime-change flag does, at the same Track 1 count.
-    origin: Conflict batch 4, Part H (pythia/tools/ace_routing.py)
+    hypothesis: >-
+      Sending the ensemble where the reference pool is least sure (uncertainty routing) puts more
+      break months on Track 1 than the regime-change flag does, at the same Track 1 count. It is
+      not escalation detection: scored against onset and major escalation it catches no more than
+      the reference pool's own probability (docs/escalation_signals.md).
+    origin: Conflict batch 4, Part H (pythia/tools/ace_routing.py); rechecked in prompt 7 Part D
     scope: {hazard: ACE, metric: FATALITIES, track: both}
     unit: question
     arms: {column: questions.track, values: [baseline_uncertainty, rc]}
-    flag: {name: PYTHIA_ACE_ROUTING, production: rc}
+    flag: {name: PYTHIA_ACE_ROUTING_FROM, production: "2027-02"}
     first_run: {date: "2027-01-13", run_id: null}
     metric: brier
     comparison: share of break months on Track 1 under the rule minus under the RC flag, same count per run
     stopping_rule:
       min_n_per_arm: 30
       early: null
-      review_by: "2027-01-10"
+      review_by: "2027-06-15"
       proposed: true
       note: >-
-        Backtest at production timing (pythia/tools/ace_routing.py, 4 Dec 2026). The
-        rule mass+edge+vol (1 - the reference pool's modal mass, nearness of the level
-        to a bucket edge, twelve-month volatility, as percentile ranks) was chosen on
-        outcomes to 2023-12. At today's Track 1 share (55.9%) it puts on Track 1 77.0%
-        of out-of-sample break forecasts (2024-01 on, 2,408), +21.2 points over chance
-        [+17.1, +24.7]; on the 111 resolved production questions, 84.2% of the 38 break
-        questions against 57.9% for the RC flag at the same count per run, +26.3 points
-        [+10.4, +42.1]; worst-scored quarter +25.0 [+3.6, +46.4]. The nowcast signal has
-        no history and is unused in the backtest. Proposed: switch PYTHIA_ACE_ROUTING to
-        baseline_uncertainty from the 13 January 2027 run; the owner decides.
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Backtest at production timing (pythia/tools/ace_routing.py, 4 Dec 2026). The rule
+        mass+edge+vol was chosen on outcomes to 2023-12. Rechecked on 4 Dec 2026 (release DB,
+        ace_routing.recheck) against the escalation targets of pythia/tools/escalation_events.py:
+        at the Track 1 share (55.9%) it puts on Track 1 74.7% of break rows (+18.8 points over
+        chance), 87.5% of major-escalation rows (+31.6, 56 rows) and 54.1% of onset rows (-1.8,
+        37 rows). Dropping edge lowers the escalation catch by 7.1 points [+1.6, +14.9] (and raises
+        onset by 10.8 [-20.0, 0.0]), so edge stays and the rule is unchanged. On the 111 resolved
+        production questions it catches 84.2% of 38 break questions against 57.9% for the flag,
+        +26.3 points [+10.4, +42.1]; no production question saw a major escalation, so the
+        escalation comparison with the flag has no events. Under the rule set for this PR
+        (breaks clear of zero, no worse on escalation) PYTHIA_ACE_ROUTING_FROM is "2027-02" in
+        both production workflows and in config (forecaster.ace_routing.from): the 13 January 2027
+        run is the first routed. The anchored pool's weight fit reads one routed population: the
+        flag-routed questions until 20 routed questions a track have resolved, then the routed
+        questions alone (anchored_pool.routing_population). Review once 30 routed questions an arm
+        have a resolved month 1-3: if the rule's break share on Track 1 is not above the flag's
+        (the flag's choice is recomputable from hs_triage), set PYTHIA_ACE_ROUTING_FROM to "off".
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "switch from 2027-02 by the prompt 7 rule", commit: null}
     evidence: backfill
     measure:
       kind: count_sql
-      judged_in: "docs/conflict_batch4_results.md (pythia/tools/ace_routing.py)"
+      judged_in: "docs/escalation_signals.md (pythia/tools/ace_routing.py)"
       sql: |
         SELECT CAST(track AS VARCHAR) AS arm, COUNT(*) FROM questions
         WHERE upper(hazard_code) = 'ACE' AND upper(metric) = 'FATALITIES' GROUP BY 1

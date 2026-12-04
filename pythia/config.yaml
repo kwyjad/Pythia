@@ -237,6 +237,15 @@ forecaster:
   # row falls back to `default`. Each forecast run stamps the aggregate that
   # was primary when it published (primary_aggregate_stamp), so history keeps
   # what it published. Empty overrides restore BayesMC everywhere.
+  # Uncertainty routing of ACE/FATALITIES questions (pythia/tools/ace_routing.py,
+  # rechecked 4 Dec 2026 in docs/escalation_signals.md): runs whose window
+  # opens in `from` (YYYY-MM) or later send the k questions where the reference
+  # pool is least sure to Track 1 (k = the RC Track 1 count); earlier runs keep
+  # the regime-change flag. PYTHIA_ACE_ROUTING_FROM overrides ("off" disables).
+  # Here as well as in the workflows because the anchored-pool fit in the
+  # calibration chain reads it to keep the two routed populations apart.
+  ace_routing:
+    from: "2027-02"
   primary_aggregate:
     default: ["ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"]
     overrides:
