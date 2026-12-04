@@ -16,7 +16,8 @@ expects than history would suggest, in people. The ratio survives in the prose
 as a descriptor, never as the ordering.
 
 Selection is a two-key gate. A forecast must be **unusual** (its divergence
-sits in the top slice of this run) and **material**. Unusual-but-small goes to
+sits in the top slice of this run's forecasts of the SAME hazard and metric)
+and **material**. Unusual-but-small goes to
 a watchlist rather than into the report or the bin: a country office wants to
 know a rare storm is being tracked, and does not want it on page two ahead of
 Sudan.
@@ -81,6 +82,57 @@ GATE_DISAGREEMENT = "scan and forecast disagree"
 # can be rolled back without a deploy.
 MODE_DELTA = "delta"
 MODE_LEVEL = "level"
+
+# The "unusual" cut is a percentile within each (hazard, metric) group, never
+# over the whole run (Dec 2026). A run-wide percentile coupled hazards: when the
+# published conflict figures changed on 4 December 2026, the cut moved from
+# 0.1045 to 0.0871 and four flood tags changed although no flood forecast had.
+# A group with fewer than UNUSUAL_MIN_GROUP forecasts is measured against its
+# hazard's forecasts of every metric. A hazard with only one or two forecasts in
+# a run therefore sets its own cut from those few, and its largest is called
+# unusual; it still has to clear the movement or level test to enter the report.
+UNUSUAL_MIN_GROUP = 5
+
+
+def unusual_group_key(row: dict[str, Any]) -> tuple[str, str]:
+    """The (hazard, metric) group a row's "unusual" cut is computed within."""
+    return (
+        str(row.get("hazard_code") or "").strip().upper(),
+        str(row.get("metric") or "").strip().upper(),
+    )
+
+
+def unusual_cuts(
+    rows: Sequence[dict[str, Any]], unusual_percentile: float
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """The cut each (hazard, metric) group's rows are tested against.
+
+    Returns ``{(hazard, metric): {"cut", "basis", "n"}}`` where ``basis`` is
+    ``hazard_metric`` (the group's own values), ``hazard`` (the hazard's values
+    over every metric, the group being under UNUSUAL_MIN_GROUP), or ``none``
+    (no row of the hazard carries a divergence). A row of one hazard never
+    enters another hazard's cut.
+    """
+    by_group: dict[tuple[str, str], list[float]] = {}
+    by_hazard: dict[str, list[float]] = {}
+    for r in rows:
+        key = unusual_group_key(r)
+        by_group.setdefault(key, [])
+        js = r.get("js_vs_baserate")
+        if js is None:
+            continue
+        by_group[key].append(float(js))
+        by_hazard.setdefault(key[0], []).append(float(js))
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for key, vals in by_group.items():
+        if len(vals) >= UNUSUAL_MIN_GROUP:
+            out[key] = {"cut": percentile(vals, unusual_percentile),
+                        "basis": "hazard_metric", "n": len(vals)}
+            continue
+        pool = by_hazard.get(key[0]) or []
+        out[key] = {"cut": percentile(pool, unusual_percentile),
+                    "basis": "hazard" if pool else "none", "n": len(pool)}
+    return out
 
 
 def exceedance(probs: Sequence[float], metric: str, threshold: float) -> float:
@@ -311,11 +363,7 @@ def gate_rows(
     selection panel, the entry tags and the appendix table must agree and the
     only way to guarantee that is for all three to read one number.
     """
-    js_values = [
-        r.get("js_vs_baserate") for r in rows
-        if r.get("js_vs_baserate") is not None
-    ]
-    cut = percentile(js_values, unusual_percentile)
+    cuts = unusual_cuts(rows, unusual_percentile)
     delta_mode = str(mode or MODE_DELTA).strip().lower() != MODE_LEVEL
 
     counts = {"considered": len(rows), "unusual": 0, "material": 0,
@@ -323,6 +371,10 @@ def gate_rows(
               "thin": 0, "near_miss": 0}
     for row in rows:
         js = row.get("js_vs_baserate")
+        group = cuts.get(unusual_group_key(row)) or {"cut": None, "basis": "none", "n": 0}
+        cut = group["cut"]
+        row["unusual_cut"] = cut
+        row["unusual_basis"] = group["basis"]
         unusual = js is not None and cut is not None and float(js) >= cut
         # The LEVEL test. Still the heavy-burden key: a country already
         # carrying twenty million people in crisis belongs in the report
@@ -388,7 +440,10 @@ def gate_rows(
         counts["watchlist"] += int(row["gate"] == GATE_WATCHLIST)
         counts["major"] = counts.get("major", 0) + int(row["gate"] == GATE_MAJOR)
         counts["thin"] += int(thin)
-    counts["unusual_cut"] = cut
+    # One cut per (hazard, metric) group, keyed "HAZ/METRIC", with its basis.
+    counts["unusual_cuts"] = {
+        f"{k[0]}/{k[1]}": dict(v) for k, v in sorted(cuts.items())
+    }
     counts["mode"] = MODE_DELTA if delta_mode else MODE_LEVEL
     return counts
 
@@ -441,7 +496,13 @@ def calibration_table(runs: dict[str, dict[str, int]]) -> str:
     )
     lines = [header, "-" * len(header)]
     for run_id, c in runs.items():
-        cut = c.get("unusual_cut")
+        # Cuts are per (hazard, metric) since Dec 2026; the table prints the
+        # median of the groups' cuts as a one-number summary.
+        group_cuts = sorted(
+            v["cut"] for v in (c.get("unusual_cuts") or {}).values()
+            if isinstance(v, dict) and v.get("cut") is not None
+        )
+        cut = percentile(group_cuts, 0.5) if group_cuts else c.get("unusual_cut")
         lines.append(
             f"{str(run_id)[:19]:<20}{c.get('considered', 0):>6}"
             f"{c.get('unusual', 0):>9}{c.get('material', 0):>7}"

@@ -140,7 +140,7 @@ be inspected; the dashboard (Phase 5) renders them behind a warning banner.
 | `PYTHIA_INTERPRETER_TIMEOUT_SEC` | `900` | call timeout |
 | `PYTHIA_INTERPRETER_STRICT_VALIDATION` | `0` | Phase 4: failure suppresses publication |
 | `PYTHIA_INTERPRETER_VALIDATION_RETRIES` | `1` | correction passes after a failed validation |
-| `PYTHIA_INTERPRETER_UNUSUAL_PERCENTILE` | `0.80` | v3: the "unusual" cut, within the run |
+| `PYTHIA_INTERPRETER_UNUSUAL_PERCENTILE` | `0.80` | the "unusual" cut, within each (hazard, metric) of the run (Dec 2026; was the whole run) |
 | `PYTHIA_INTERPRETER_MINPROB` | `0.25` | v3: the "material" probability, any horizon |
 | `PYTHIA_INTERPRETER_THRESHOLD_PA` | `50000` | v3: people affected worth mobilising for |
 | `PYTHIA_INTERPRETER_THRESHOLD_PA_POP_SHARE` | `0.01` | v3: the small-state alternative |
@@ -159,7 +159,7 @@ be inspected; the dashboard (Phase 5) renders them behind a warning banner.
 | `PYTHIA_INTERPRETER_SECTOR_LIST_SIZE` | `5` | v3: entries per sector-gap list |
 | `PYTHIA_INTERPRETER_SECTOR_MIN_RANK_GAP` | `5` | v3: places apart before a gap is worth printing |
 | `PYTHIA_INTERPRETER_GATE_MODE` | `delta` | v4: `delta` (movement) or `level` (the pre-v4 rollback) |
-| `PYTHIA_INTERPRETER_MAX_WATCHLIST` | `10` | v4: watchlist lines before the rest go to the appendix table |
+| `PYTHIA_INTERPRETER_MAX_WATCHLIST` | `4` | watchlist lines PER HAZARD before the rest go to the appendix table (Dec 2026; was 10 over the whole run) |
 | `PYTHIA_INTERPRETER_MAX_TENSIONS_PER_ENTRY` | `2` | v4: reconciled contradictions per entry |
 | `PYTHIA_INTERPRETER_GENERIC_PHRASE_MAX` | `3` | v4: sections a stock phrase may appear in before the lint flags it |
 | `PYTHIA_INTERPRETER_NOVEL_EVIDENCE_SCOPE` | `disagreement` | v4: `disagreement` or `all` — novel evidence from a reader that agreed is a research note, and it ran to two pages |
@@ -195,7 +195,7 @@ redesigned in v4.
 
 | key | test |
 |---|---|
-| unusual | `js_vs_baserate` at or above the run's `PYTHIA_INTERPRETER_UNUSUAL_PERCENTILE` (0.80) percentile |
+| unusual | `js_vs_baserate` at or above the `PYTHIA_INTERPRETER_UNUSUAL_PERCENTILE` (0.80) percentile of the run's forecasts of the same hazard and metric (`gating.unusual_cuts`; a group under 5 uses its hazard's forecasts of every metric) |
 | material worsening | at the peak horizon, `max(delta_p50, delta_p90) >= threshold` — the figure a planner acts on has RISEN by at least the size worth mobilising against |
 | heavy burden (the level test) | at least `PYTHIA_INTERPRETER_MINPROB` (0.25) chance, in ANY month of the window, of passing that same size, whether or not anything changed |
 
@@ -255,8 +255,8 @@ change. Each section heading states its own ordering
 
 Gates, in the words the report prints: `larger than usual` (unusual AND
 moved), `heavy burden` (the level test, without a claim that it is worsening),
-`unusual, small scale` (the watchlist — tracked, not acted on, capped at
-`PYTHIA_INTERPRETER_MAX_WATCHLIST` with each line carrying its movement, and
+`unusual, small scale` (the watchlist — tracked, not acted on, capped per
+hazard at `PYTHIA_INTERPRETER_MAX_WATCHLIST` with each line carrying its movement, and
 the overflow left to the appendix table which already holds every row).
 
 **Thin anchors are demoted, not dropped.** Below

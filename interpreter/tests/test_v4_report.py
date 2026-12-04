@@ -223,7 +223,7 @@ class TestTheWatchlistIsCapped:
             watchlist_total=31,
         )
         md = _md(extras=extras)
-        assert "31 qualified this month; the largest 10 are shown" in md
+        assert "31 qualified this month; the largest for each hazard (10 in all) are shown" in md
         # Each line carries a figure: a list of names with no number attached
         # tells a reader nothing about which of them to look at.
         assert "(about 900 people)" in md

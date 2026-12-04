@@ -231,6 +231,7 @@ on:
       # question. This file ran in no workflow until Oct 2026.
       - "scripts/create_questions_from_triage.py"
       - "tests/test_create_questions_from_triage.py"
+      - "tests/test_crisiswatch_history_backfill.py"
       - "tests/test_ace_pa_eligibility.py"
       - "tests/test_api_risk_index_displacement.py"
       - "pythia/tools/ace_pa_eligibility.py"
@@ -526,6 +527,7 @@ jobs:
             tests/test_check_pipeline_active.py \
             tests/test_canonical_guard.py \
             tests/test_create_questions_from_triage.py \
+            tests/test_crisiswatch_history_backfill.py \
             tests/test_ace_pa_eligibility.py \
             tests/test_phase3_eligibility.py \
             tests/test_api_risk_index_displacement.py \

@@ -396,15 +396,25 @@ def report_extras(pack: Pack) -> dict[str, Any]:
 
 
 def _watchlist(rows: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
-    """The watchlist, largest movement first, capped.
+    """The watchlist, by hazard, largest movement first within each, capped
+    PER HAZARD.
 
     Each line carries a figure: a list of names with no number attached tells
-    a reader nothing about which of them to look at.
+    a reader nothing about which of them to look at. The cap is per hazard
+    (Dec 2026) because a single cap over the run let one hazard's lines push
+    another's off the list, and movements in deaths and in people are not on
+    one scale to rank against each other anyway.
     """
     picked = [r for r in rows if r.get("gate") == gating.GATE_WATCHLIST]
-    picked.sort(key=gating.movement_rank_key)
+    by_hazard: dict[str, list[dict[str, Any]]] = {}
+    for r in picked:
+        by_hazard.setdefault(str(r.get("hazard_code") or "").upper(), []).append(r)
+    kept: list[dict[str, Any]] = []
+    for hz in sorted(by_hazard):
+        group = sorted(by_hazard[hz], key=gating.movement_rank_key)
+        kept.extend(group[:max(0, int(cap))])
     out: list[dict[str, Any]] = []
-    for row in picked[:max(0, int(cap))]:
+    for row in kept:
         movement = row.get("material_movement")
         out.append({
             "country": row.get("country_name") or row.get("iso3"),

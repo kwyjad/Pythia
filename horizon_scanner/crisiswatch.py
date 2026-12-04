@@ -1215,10 +1215,18 @@ def _ensure_attempts_table(con: Any) -> None:
         CREATE TABLE IF NOT EXISTS {_ATTEMPTS_TABLE} (
             edition TEXT PRIMARY KEY,
             attempts INTEGER NOT NULL,
-            last_attempt DATE NOT NULL
+            last_attempt DATE NOT NULL,
+            walked INTEGER DEFAULT 0
         )
         """
     )
+    # ``walked`` (Dec 2026) counts runs that WALKED the edition's captures to
+    # the end and found nothing. ``attempts`` counted every run that merely
+    # listed the edition, so the 4 December 2026 deep run, refused after 11
+    # downloads, gave 43 editions it never reached an attempt each; three such
+    # runs would have shelved all of them for 90 days. Shelving reads
+    # ``walked``; rows from before the column start at 0.
+    con.execute(f"ALTER TABLE {_ATTEMPTS_TABLE} ADD COLUMN IF NOT EXISTS walked INTEGER DEFAULT 0")
 
 
 def _archive_gaps(today: Any) -> set:
@@ -1232,9 +1240,9 @@ def _archive_gaps(today: Any) -> set:
         return set()
     try:
         rows = con.execute(
-            f"SELECT edition, attempts, last_attempt FROM {_ATTEMPTS_TABLE}"
+            f"SELECT edition, COALESCE(walked, 0), last_attempt FROM {_ATTEMPTS_TABLE}"
         ).fetchall()
-    except Exception:  # noqa: BLE001 - the table appears on the first attempt
+    except Exception:  # noqa: BLE001 - the table (or the column) appears on the first walk
         return set()
     finally:
         try:
@@ -1251,10 +1259,13 @@ def _archive_gaps(today: Any) -> set:
 
 
 def record_backfill_attempts(wanted: Iterable[str], today: Any | None = None) -> Dict[str, int]:
-    """Count one more fruitless walk for each wanted edition still absent.
+    """Count one more fruitless walk for each edition still absent.
 
-    An edition the table now holds is forgotten; one it still lacks gains an
-    attempt. Never raises; returns ``{"recovered": n, "still_missing": n}``.
+    Pass the editions the backfill actually WALKED (its report's ``tried``)
+    plus any it recovered; an edition a stopped walk never reached must not be
+    passed, or it is shelved for a walk that did not happen. An edition the
+    table now holds is forgotten; one it still lacks gains a walk. Never
+    raises; returns ``{"recovered": n, "still_missing": n}``.
     """
 
     editions = [str(e).strip() for e in wanted if str(e).strip()]
@@ -1287,10 +1298,11 @@ def record_backfill_attempts(wanted: Iterable[str], today: Any | None = None) ->
                 continue
             con.execute(
                 f"""
-                INSERT INTO {_ATTEMPTS_TABLE} (edition, attempts, last_attempt)
-                VALUES (?, 1, ?)
+                INSERT INTO {_ATTEMPTS_TABLE} (edition, attempts, last_attempt, walked)
+                VALUES (?, 1, ?, 1)
                 ON CONFLICT (edition) DO UPDATE
                 SET attempts = {_ATTEMPTS_TABLE}.attempts + 1,
+                    walked = COALESCE({_ATTEMPTS_TABLE}.walked, 0) + 1,
                     last_attempt = excluded.last_attempt
                 """,
                 [edition, today],
@@ -1304,6 +1316,95 @@ def record_backfill_attempts(wanted: Iterable[str], today: Any | None = None) ->
         except Exception:  # noqa: BLE001
             pass
     return outcome
+
+
+def backfill_order(editions: Iterable[str]) -> List[str]:
+    """The order a backfill should walk ``editions`` in, so each dispatch
+    starts where the last one stopped: editions no run has walked first, then
+    the least-walked, newest first within each. Never raises; with no
+    attempts table it is simply newest first.
+    """
+
+    eds = [str(e).strip() for e in editions if str(e).strip()]
+    walked: Dict[str, int] = {}
+    try:
+        from pythia.db.schema import connect
+
+        con = connect(read_only=False)
+        try:
+            rows = con.execute(
+                f"SELECT edition, COALESCE(walked, 0) FROM {_ATTEMPTS_TABLE}"
+            ).fetchall()
+            walked = {str(e): int(w or 0) for e, w in rows}
+        except Exception:  # noqa: BLE001 - no table or column yet: nothing walked
+            walked = {}
+        finally:
+            try:
+                con.close()
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        walked = {}
+    return sorted(dict.fromkeys(eds), key=lambda e: (walked.get(e, 0), _neg_ym(e)))
+
+
+def _neg_ym(edition: str) -> int:
+    try:
+        y, m = edition.split("-")
+        return -(int(y) * 12 + int(m))
+    except ValueError:
+        return 0
+
+
+def backfill_state(months_back: int, report: Dict[str, Any] | None = None,
+                   today: Any | None = None) -> Dict[str, Any]:
+    """What the history backfill still owes, for the weekly gate to read.
+
+    ``missing`` is ``missing_editions(months_back)`` after this run's store:
+    editions still askable (resting archive gaps and registered gaps are left
+    out, so an empty list means there is nothing left to ask for). Never
+    raises.
+    """
+
+    report = report or {}
+    today = today or datetime.now(timezone.utc).date()
+    try:
+        missing = missing_editions(months_back, today=today)
+    except Exception:  # noqa: BLE001
+        missing = None
+    held = None
+    try:
+        from pythia.db.schema import connect
+
+        con = connect(read_only=False)
+        try:
+            months = []
+            y, m = today.year, today.month
+            for _ in range(max(0, int(months_back))):
+                m -= 1
+                if m == 0:
+                    y, m = y - 1, 12
+                months.append(y * 100 + m)
+            rows = con.execute(
+                "SELECT DISTINCT year * 100 + month FROM crisiswatch_entries"
+            ).fetchall()
+            held = len({int(r[0]) for r in rows if r[0]} & set(months))
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        held = None
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "window_months": int(months_back),
+        "editions_held_in_window": held,
+        "missing": missing,
+        "complete": missing == [],
+        "recovered_this_run": list(report.get("recovered") or []),
+        "walked_this_run": list(report.get("tried") or []),
+        "not_reached_this_run": list(report.get("not_reached") or []),
+        "refused": dict(report.get("refused") or {}),
+        "stopped_early": str(report.get("stopped_early") or ""),
+    }
 
 
 def store_backfilled_editions(directory: Path | str | None = None) -> Dict[str, Any]:

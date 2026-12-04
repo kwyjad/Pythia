@@ -405,28 +405,62 @@ def render(rep: Mapping[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 def assign_tracks(con, items: Sequence[Mapping[str, Any]], *, window_start: str,
-                  known_at: Any = None, rule: Sequence[str] = CHOSEN_RULE) -> Dict[str, int]:
+                  known_at: Any = None, rule: Sequence[str] = CHOSEN_RULE,
+                  report: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
     """``{iso3: track}`` for the ACE/FATALITIES questions of one run under
     ``baseline_uncertainty`` routing. ``items`` carry ``iso3`` and the RC
     ``track``. The k most uncertain go to Track 1, k = the RC Track 1 count.
-    A country with no signals keeps its RC track. Never raises."""
+    A country with no signals keeps its RC track, so the Track 1 count can
+    differ from k. ``report`` (optional) receives the target count, the
+    actual count and the countries that kept their flag track. Never raises."""
     try:
         known = known_at or date.today()
         k = sum(1 for it in items if int(it.get("track") or 0) == 1)
         rows, isos = [], []
+        kept: Dict[str, int] = {}
         for it in items:
-            sig = signals_for(con, str(it.get("iso3")), str(window_start)[:7], known)
+            iso = str(it.get("iso3")).upper()
+            sig = signals_for(con, iso, str(window_start)[:7], known)
             if sig:
                 rows.append(sig)
-                isos.append(str(it.get("iso3")).upper())
+                isos.append(iso)
+            else:
+                kept[iso] = int(it.get("track") or 0)
         top = set(select_top(rows, rule, k)) if rows else set()
         out = {iso: (1 if i in top else 2) for i, iso in enumerate(isos)}
+        final = {**{i: t for i, t in kept.items()}, **out}
+        actual = sum(1 for v in final.values() if v == 1)
+        summary = routing_summary(target=k, actual=actual, kept=kept,
+                                  n_questions=len(items), window_start=window_start)
+        if report is not None:
+            report.update(summary)
         LOG.info("[ace-routing] baseline_uncertainty: %d of %d ACE/FATALITIES questions on Track 1 "
-                 "(RC would have put %d)", sum(1 for v in out.values() if v == 1), len(items), k)
+                 "(target %d, the RC Track 1 count); %d kept their flag track for want of "
+                 "signals: %s", actual, len(items), k, len(kept),
+                 ", ".join(f"{i} (track {t})" for i, t in sorted(kept.items())) or "none")
         return out
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[ace-routing] fell back to RC routing: %s", exc)
+        if report is not None:
+            report.update({"mode": "baseline_uncertainty", "fell_back_to_rc": True,
+                           "error": str(exc)})
         return {}
+
+
+def routing_summary(*, target: int, actual: int, kept: Mapping[str, int],
+                    n_questions: int, window_start: str) -> Dict[str, Any]:
+    """The run diagnostic for one routing decision: what the rule aimed at,
+    what it produced, and which countries kept their flag track."""
+    return {
+        "mode": "baseline_uncertainty",
+        "window_start": str(window_start)[:7],
+        "n_questions": int(n_questions),
+        "track1_target": int(target),
+        "track1_actual": int(actual),
+        "track1_over_target": int(actual) - int(target),
+        "kept_flag_track": [{"iso3": i, "track": int(t)} for i, t in sorted(kept.items())],
+        "fell_back_to_rc": False,
+    }
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

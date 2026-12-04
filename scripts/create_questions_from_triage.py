@@ -9,6 +9,7 @@ import argparse
 import csv
 import json
 import logging
+import os
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -399,6 +400,33 @@ def _load_triage_rows(
     return triaged
 
 
+def _write_routing_diagnostic(report: Dict[str, Any], run_id: str) -> None:
+    """Write the ACE routing diagnostic (target and actual Track 1 counts, the
+    countries that kept their flag track) to ``diagnostics/ace_routing__<run>.json``
+    and the step summary. Never raises: a diagnostic must not stop question
+    creation."""
+    if not report:
+        return
+    try:
+        out_dir = Path(os.getenv("PYTHIA_DIAGNOSTICS_DIR", "diagnostics"))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        rec = {"hs_run_id": run_id, **report}
+        (out_dir / f"ace_routing__{run_id}.json").write_text(
+            json.dumps(rec, indent=2, default=str), encoding="utf-8")
+        kept = ", ".join(f"{k['iso3']} (track {k['track']})"
+                         for k in report.get("kept_flag_track") or []) or "none"
+        line = (f"ACE routing (baseline_uncertainty): Track 1 target "
+                f"{report.get('track1_target')}, actual {report.get('track1_actual')}; "
+                f"kept their flag track: {kept}")
+        LOG.info(line)
+        summary = os.getenv("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as fh:
+                fh.write(f"\n### ACE routing\n\n{line}\n")
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("ACE routing diagnostic not written: %s", exc)
+
+
 def _upsert_question(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -552,11 +580,14 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
             from pythia.tools import ace_routing
 
             if ace_routing.routing_mode() == "baseline_uncertainty":
+                routing_report: Dict[str, Any] = {}
                 ace_fatalities_track = ace_routing.assign_tracks(
                     con,
                     [{"iso3": th.iso3, "track": th.track} for th in triaged if th.hazard_code == "ACE"],
                     window_start=epoch_label,
+                    report=routing_report,
                 )
+                _write_routing_diagnostic(routing_report, run_id)
         except Exception as exc:  # noqa: BLE001
             LOG.warning("ACE routing unavailable, RC routing kept: %s", exc)
 

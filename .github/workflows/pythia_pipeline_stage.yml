@@ -1173,6 +1173,7 @@ jobs:
           path: |
             diagnostics/hs_stdout.txt
             diagnostics/forecaster_submit_stdout.txt
+            diagnostics/ace_routing__*.json
             diagnostics/hs_triage_coverage__*.csv
             diagnostics/hs_triage_failures__*.json
             diagnostics/batch_economics__*.json
@@ -1516,6 +1517,7 @@ jobs:
           path: |
             diagnostics/hs_stdout.txt
             diagnostics/forecaster_submit_stdout.txt
+            diagnostics/ace_routing__*.json
             diagnostics/hs_triage_coverage__*.csv
             diagnostics/hs_triage_failures__*.json
             diagnostics/batch_economics__*.json

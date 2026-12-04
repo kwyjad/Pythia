@@ -36,8 +36,8 @@ v3 selection and report knobs (all with defaults below):
 
 v4 knobs:
 - PYTHIA_INTERPRETER_GATE_MODE (delta|level) — how materiality is tested.
-- PYTHIA_INTERPRETER_MAX_WATCHLIST — watchlist lines before the rest are left
-  to the appendix question table.
+- PYTHIA_INTERPRETER_MAX_WATCHLIST — watchlist lines PER HAZARD before the
+  rest are left to the appendix question table.
 - PYTHIA_INTERPRETER_MAX_TENSIONS_PER_ENTRY — reconciled contradictions.
 - PYTHIA_INTERPRETER_GENERIC_PHRASE_MAX — stock-phrase lint threshold.
 - PYTHIA_INTERPRETER_NOVEL_EVIDENCE_SCOPE (disagreement|all).
@@ -145,10 +145,12 @@ DEFAULT_BASERATE_MIN_OBS = 12
 
 DEFAULT_MAX_ENTRIES = 5
 
-# How many watchlist lines the appendix prints before the rest are left to the
-# question table. Thirty lines reading "a major disaster alert" with no figure
-# attached is a list nobody finishes.
-DEFAULT_MAX_WATCHLIST = 10
+# How many watchlist lines the appendix prints PER HAZARD before the rest are
+# left to the question table. Thirty lines reading "a major disaster alert" with
+# no figure attached is a list nobody finishes. Per hazard since Dec 2026: one
+# cap over the whole run let a change in one hazard's forecasts push another
+# hazard's lines off the list.
+DEFAULT_MAX_WATCHLIST = 4
 
 # How materiality is tested: ``delta`` (v4, the movement in the planning and
 # contingency figures) or ``level`` (pre-v4, the absolute level). The rollback
