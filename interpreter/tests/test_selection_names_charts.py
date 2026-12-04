@@ -436,6 +436,18 @@ class TestAggregatePreference:
     model row, Sibyl included, so it could disagree with the dashboard's map.
     """
 
+    @pytest.fixture(autouse=True)
+    def _no_primary_override(self, monkeypatch):
+        # These fixtures carry no questions table and no hazard columns; the
+        # shipped override for ACE/FATALITIES (Dec 2026) reads both, and is
+        # tested in pythia/tests/test_primary_aggregate.py.
+        from pythia import primary_aggregate as pa
+
+        monkeypatch.setattr(pa, "_config_block",
+                            lambda: {"default": list(pa.DEFAULT_CHAIN), "overrides": {}})
+        for env in pa.ENV_OVERRIDES.values():
+            monkeypatch.delenv(env, raising=False)
+
     def test_the_mean_leads(self):
         assert names.AGGREGATE_PREFERENCE[0] == "ensemble_mean_v2"
 

@@ -3006,7 +3006,15 @@ def _load_structured_data(
 
     # Adversarial check (RC L1+, matching the generation gate in
     # horizon_scanner/adversarial_check.py) — load from DB if available
-    if (rc_level is not None and rc_level >= 1) and hs_run_id:
+    # Never for an excluded hazard (ACE since Dec 2026): a check stored by an
+    # earlier run must not reach the prompt either.
+    try:
+        from pythia.adversarial_check import adversarial_applies as _adv_applies
+
+        _adv_ok = _adv_applies(hazard_code)
+    except Exception:  # noqa: BLE001
+        _adv_ok = True
+    if (rc_level is not None and rc_level >= 1) and hs_run_id and _adv_ok:
         try:
             con = connect(read_only=True)
             try:

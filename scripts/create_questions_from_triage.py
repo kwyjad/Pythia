@@ -543,6 +543,23 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
         phase3_asked: List[str] = []
         phase3_dropped: List[str] = []
 
+        # PYTHIA_ACE_ROUTING (Dec 2026, Part H; production "rc"): under
+        # baseline_uncertainty the ACE/FATALITIES questions go to Track 1 by
+        # where the reference pool is least sure, keeping the RC Track 1
+        # count (pythia/tools/ace_routing.py). ACE/PA keeps RC routing.
+        ace_fatalities_track: Dict[str, int] = {}
+        try:
+            from pythia.tools import ace_routing
+
+            if ace_routing.routing_mode() == "baseline_uncertainty":
+                ace_fatalities_track = ace_routing.assign_tracks(
+                    con,
+                    [{"iso3": th.iso3, "track": th.track} for th in triaged if th.hazard_code == "ACE"],
+                    window_start=epoch_label,
+                )
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("ACE routing unavailable, RC routing kept: %s", exc)
+
         for th in triaged:
             metrics = _metrics_for_hazard(th.hazard_code)
             if th.hazard_code == "ACE":
@@ -568,7 +585,7 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
                     target_month=target_month,
                     window_start_date=opening,
                     window_end_date=closing,
-                    track=th.track,
+                    track=ace_fatalities_track.get(th.iso3, th.track),
                     is_test=_is_test,
                 ):
                     inserted += 1

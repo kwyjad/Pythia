@@ -127,14 +127,25 @@ jobs:
       PYTHIA_PRIOR_ANCHOR_BLOCK_VERSION: "v2"
       # Anchored pool (Dec 2026, pythia/tools/anchored_pool.py): write
       # ensemble_anchored_v1 / track2_anchored_v1 for ACE/FATALITIES beside the
-      # existing aggregates, w x member mean + (1-w) x reference pool. Scored,
-      # read by nothing downstream. "0" writes nothing. Keep in lockstep.
+      # existing aggregates, w x member mean + (1-w) x reference pool, and the
+      # v2 pair on ref_pool_v2, which is published (below). "0" writes nothing,
+      # and the published conflict forecast falls back to BayesMC. Keep in lockstep.
       PYTHIA_ANCHORED_POOL: "1"
       # Which pooled forecast stands as "Fred's forecast" for ACE/FATALITIES on
-      # each track (pythia/primary_aggregate.py). Deliberately UNSET in production,
-      # kept in lockstep with the other workflow. To switch Track 1 to the anchored
-      # pool, set here AND there: PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1: "ensemble_anchored_v1"
-      # (Track 2: PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T2: "track2_anchored_v1").
+      # each track (pythia/primary_aggregate.py). Since the 13 December 2026 run
+      # (owner decision 4 December 2026) the anchored pool on ref_pool_v2 is
+      # published on both tracks: the out-of-sample test (pythia/tools/ref_pool_v2_oos.py)
+      # passed v2. A question with no anchored row falls back to the default
+      # chain, counted per run. BayesMC, the mean and track2_flash are still
+      # written and scored as comparison rows. Unset both to revert. Keep in lockstep.
+      PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1: "ensemble_anchored_v2"
+      PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T2: "track2_anchored_v2"
+      # Which ACE/FATALITIES questions go to Track 1 (Dec 2026, Part H,
+      # pythia/tools/ace_routing.py): "rc" (the regime-change flag) or
+      # "baseline_uncertainty" (where the reference pool is least sure, same
+      # Track 1 count). Built and backtested; "rc" until the owner switches.
+      # Keep in lockstep.
+      PYTHIA_ACE_ROUTING: "rc"
       # Paired prompt lanes (Dec 2026, forecaster/prompt_lanes.py): the same
       # model answers each ACE/FATALITIES SPD question again under a variant
       # prompt; written as <model>__lane_<variant>, never pooled. Empty = none.

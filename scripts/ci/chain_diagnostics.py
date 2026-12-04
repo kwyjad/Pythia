@@ -861,11 +861,49 @@ class Writer:
                            f"{n_lost} member forecast(s) stored no_forecast (a call or a parse failed)",
                            evidence=json.dumps(section["no_forecast_by_member"]), cost=n_lost,
                            cost_unit="member forecasts")
+        if stage == "fc_collect_finalize" and fc and self.con is not None:
+            self._published_forecast(fc, section)
         write_json(self.out / "stage_section.json", section)
         self.summary.append(f"- Stage {stage}: " + ", ".join(
             f"{k}={v}" for k, v in section.items() if k in ("triage_failures", "parse_salvaged_member_forecasts")
         ) + ("; members " + ", ".join(f"{m} {n}" for m, n in (section.get("member_questions_ok") or {}).items())
              if section.get("member_questions_ok") else ""))
+
+    def _published_forecast(self, fc: str, section: dict[str, Any]) -> None:
+        """Which aggregate was published where an override covers it (the
+        anchored pool for ACE/FATALITIES since 13 December 2026): fallbacks
+        to the default chain, and anchored horizon groups that used the
+        default member weight rather than a fitted one."""
+        try:
+            from pythia import primary_aggregate as _pa
+            from pythia.tools.anchored_pool import default_weight_groups
+
+            rep = _pa.fallback_report(self.con, fc)
+            section["published_forecast"] = {k: rep.get(k) for k in
+                                             ("map", "n_overridden", "n_fallback", "warn_above")}
+            section["published_forecast"]["fallbacks"] = (rep.get("fallbacks") or [])[:50]
+            if rep.get("n_overridden"):
+                self.summary.append(
+                    f"- Published conflict forecast: {rep['n_overridden'] - rep['n_fallback']} of "
+                    f"{rep['n_overridden']} overridden question(s) published under the override, "
+                    f"{rep['n_fallback']} fell back to the default chain.")
+            if rep.get("warn"):
+                self.issue("primary_aggregate_fallbacks", "degraded",
+                           f"{rep['n_fallback']} question(s) fell back from the published-forecast "
+                           f"override to the default chain (more than {rep['warn_above']})",
+                           evidence=json.dumps(rep.get("fallbacks")[:20]), cost=rep["n_fallback"],
+                           cost_unit="questions")
+            defaults = default_weight_groups(self.con, fc)
+            section["anchored_default_weight_groups"] = defaults
+            if defaults:
+                self.summary.append(
+                    "- The anchored aggregate used the DEFAULT member weight (0.25, no fit) for: "
+                    + ", ".join(defaults) + ".")
+                self.issue("anchored_default_weight", "info",
+                           "The anchored aggregate used the default member weight for some horizon groups",
+                           evidence=", ".join(defaults))
+        except Exception as exc:  # noqa: BLE001
+            self.missing["published_forecast"] = f"{type(exc).__name__}: {exc}"
 
     def sibyl(self) -> None:
         """The Sibyl run: selection, forecasts, caps and cost from its stage health."""

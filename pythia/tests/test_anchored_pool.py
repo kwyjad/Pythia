@@ -83,17 +83,37 @@ def test_flag_on_other_hazards_write_nothing(monkeypatch):
     assert ap.anchored_for_question(None, question=q, member_by_label={"2026-12": [1.0]}, track=1) is None
 
 
+def _weights(w):
+    return {g: {"w": w, "source": "fitted", "status": "fitted", "as_of_month": "2026-12"}
+            for g in ("1", "2", "3-6")}
+
+
 def test_flag_on_mixes_by_label(monkeypatch):
     monkeypatch.setenv("PYTHIA_ANCHORED_POOL", "1")
-    monkeypatch.setattr(ap, "reference_pool_by_horizon", lambda con, iso3, w, k, pool="v1": {1: [1.0, 0.0], 2: [1.0, 0.0]})
-    monkeypatch.setattr(ap, "load_weights", lambda con, t, pool="v1": {"1": 0.5, "2": 0.5, "3-6": 0.5})
+    monkeypatch.setattr(ap, "reference_pool_by_horizon",
+                        lambda con, iso3, w, k, pool="v1": {1: [1.0, 0.0], 3: [1.0, 0.0]})
+    monkeypatch.setattr(ap, "load_weight_details", lambda con, t, pool="v1": _weights(0.5))
     q = {"question_id": "q", "hazard_code": "ACE", "metric": "FATALITIES", "iso3": "SDN",
          "window_start_date": "2026-12-01"}
     obj = ap.anchored_for_question(None, question=q, track=1,
                                    member_by_label={"2026-12": [0.0, 1.0], "2027-02": [0.0, 1.0]})
     assert obj["spds"]["2026-12"]["probs"] == pytest.approx([0.5, 0.5])
-    assert "2027-02" not in obj["spds"]
-    assert obj["anchored"]["missing_horizons"] == [3]
+    assert obj["spds"]["2027-02"]["probs"] == pytest.approx([0.5, 0.5])
+    assert obj["anchored"]["missing_horizons"] == []
+    assert obj["anchored"]["weight_sources"] == {"1": "fitted", "2": "fitted", "3-6": "fitted"}
+
+
+def test_a_question_missing_a_horizon_gets_no_row_and_falls_back(monkeypatch):
+    # Since the anchored pool is published (Dec 2026) a question is written
+    # whole or not at all; with no row the default chain answers.
+    monkeypatch.setenv("PYTHIA_ANCHORED_POOL", "1")
+    monkeypatch.setattr(ap, "reference_pool_by_horizon",
+                        lambda con, iso3, w, k, pool="v1": {1: [1.0, 0.0], 2: [1.0, 0.0]})
+    monkeypatch.setattr(ap, "load_weight_details", lambda con, t, pool="v1": _weights(0.5))
+    q = {"question_id": "q", "hazard_code": "ACE", "metric": "FATALITIES", "iso3": "SDN",
+         "window_start_date": "2026-12-01"}
+    assert ap.anchored_for_question(None, question=q, track=1,
+                                    member_by_label={"2026-12": [0.0, 1.0], "2027-02": [0.0, 1.0]}) is None
 
 
 def test_new_names_are_never_members():

@@ -383,6 +383,13 @@ def _render_entry(
     if scoring_note:
         lines.append(f"*{scoring_note}*")
         lines.append("")
+    # How a conflict-death figure was made (Dec 2026): generated, so the share
+    # the models carry is the stored one and never a number the model chose.
+    blend = _first_for(qids, extras.get("blend_notes"))
+    if blend:
+        lines.append(f"*How this figure is made:* {blend}")
+        lines.append("")
+    low_weight = any(q in set(extras.get("blend_low") or []) for q in qids)
     if entry.get("why_it_stands_out"):
         lines.append(_r("why_it_stands_out"))
     # Which of the two figures moved. Generated, because "worsening" is a
@@ -412,7 +419,11 @@ def _render_entry(
         lines.append(f"*Reading the forecast:* {_r('how_to_read_the_distribution')}")
     if entry.get("what_the_model_was_reacting_to"):
         lines.append("")
-        lines.append(f"*What the system was reacting to:* {_r('what_the_model_was_reacting_to')}")
+        # Where the models carry little weight in the published figure, what
+        # they reacted to is their argument, not the reason the figure moved.
+        label = ("What the models argued (given little weight in the published figure)"
+                 if low_weight else "What the system was reacting to")
+        lines.append(f"*{label}:* {_r('what_the_model_was_reacting_to')}")
     for field, label in (("impacts", "Likely impacts"),
                          ("operational_challenges", "Operational challenges")):
         items = entry.get(field) or []
@@ -1087,6 +1098,10 @@ def render_markdown(
     )
     lines.append("")
     lines.append(lexicon.markdown_table())
+    if extras.get("blend_notes"):
+        from interpreter.packs import BLEND_METHOD_NOTE
+
+        lines += ["", "### How the conflict-death figures are made", "", BLEND_METHOD_NOTE]
     lines += _score_explanation_lines(extras)
     lines += _question_table_lines(extras.get("question_table"))
     lines += _bucket_table_lines(list(attention), resolver)

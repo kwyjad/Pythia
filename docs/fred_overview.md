@@ -1,6 +1,6 @@
 ## Fred in brief
 
-Fred is an experimental, automated system that forecasts humanitarian impact. Monthly it looks at about 120 countries and asks how many people floods and tropical cyclones will affect, how many people armed conflict will kill and newly displace, how many people will be in food crisis, and whether a major flood, drought or cyclone alert will be raised. Each forecast covers six months and is a probability distribution, not a single number. Fred later grades its forecasts against what happened and uses the grades to adjust how it forecasts. No person reviews its output; do not use it for decisions. Its code is called Pythia.
+Fred is an experimental, automated system that forecasts humanitarian impact. Monthly it looks at about 120 countries and asks how many people floods and tropical cyclones will affect, how many people armed conflict will kill and newly displace, how many people will be in food crisis, and whether a major flood, drought or cyclone alert will be raised. Each forecast covers six months and is a probability distribution, not a single number. Fred later grades its forecasts and uses the grades to adjust how it forecasts. No person reviews its output; do not use it for decisions. Its code is called Pythia.
 
 ### The monthly cycle
 
@@ -8,7 +8,7 @@ Fred is an experimental, automated system that forecasts humanitarian impact. Mo
 2. **The 13th: forecast.** Fred scans every country and hazard for unusual risk, chooses its questions and sends them to its models through the providers' cheaper batch service; forecasts usually finish by the 17th (Sections 3 to 5).
 3. **Then:** Sibyl, an independent research agent, reforecasts 15 questions from the open web; Fred writes a plain-language report; everything is published (Sections 6, 9 and 10).
 4. **Every Sunday:** fast-moving feeds are refreshed (conflict forecasts, disaster alerts, humanitarian reports, political events, news indicators).
-5. **Days 1 to 12:** a daily check fetches the newest International Crisis Group CrisisWatch bulletin.
+5. **Days 1 to 12:** a daily check fetches the newest CrisisWatch bulletin.
 
 ### What gets forecast and how it is graded
 
@@ -24,41 +24,41 @@ Details in Sections 4 and 7.
 
 ### How a forecast is made
 
-1. **Evidence.** Fred gathers web sources on signs of change and on the current situation (Section 3).
+1. **Evidence.** Fred gathers web sources on change and on the current situation (Section 3).
 2. **Regime change.** A model judges whether the coming months may break from the historical pattern, and how likely and large a break would be.
-3. **Triage.** A model scores how serious the hazard is now; flagged hazards skip this and go straight to the full ensemble.
-4. **Counter-evidence.** For flagged hazards, Fred searches for reasons the change might not happen.
+3. **Triage.** A model scores how serious the hazard is now; flagged hazards skip this.
+4. **Counter-evidence.** For flagged floods, droughts and cyclones, Fred searches for reasons the change might not happen; for conflict it does not.
 5. **Two tracks.** Flagged questions go to a five-model ensemble (Claude Opus 5.5, GPT-6.1 Sol, GPT-6 Luna, Gemini 4 Argon, Gemini 3.8 Flash); serious unflagged questions go to Gemini 3.8 Flash alone (Section 5).
-6. **Combining.** Each ensemble model is corrected for its known lean, then the models are pooled, better performers counting for more. Which pooled forecast is published is set in one place (Section 8).
+6. **Combining.** Each ensemble model is corrected for its known lean, then the models are pooled, better performers counting for more. For conflict deaths the published figure starts from the country's own record of monthly deaths and blends in the models' view by a weight fitted on past questions (Section 5).
 7. **Second reader.** Sibyl publishes its own forecasts for 15 questions beside the ensemble's (Section 6).
 
 ### Experiments running now
 
 | Experiment | What is compared | Split | Results due |
 | --- | --- | --- | --- |
-| Calibration advice | Past-performance advice shown against none | Half the questions, by a fixed rule on the name | Ten scored questions per half with advice |
-| Regime-change wording | "Move the forecast" against "widen it" | Half of ensemble questions, by a separate rule | Ten scored questions per half |
-| Counter-evidence | Shown against not shown | Half of eligible questions, from December 2026 | Forty resolved conflict-death questions per half |
-| Regime-change second reader | GPT-6.1 Sol's judgements, stored but unused, against Gemini 3.8 Flash's | Every assessment | Owner decision after two months |
+| Calibration advice | Past-performance advice shown against none | Half the questions | Ten scored questions per half |
+| Regime-change wording | "Move the forecast" against "widen it" | Half of ensemble questions | Ten scored questions per half |
+| Counter-evidence | Shown against not shown | Half of eligible flood, drought and cyclone questions, from December 2026 | Forty resolved questions per half |
+| Regime-change second reader | GPT-6.1 Sol's unused judgements against Gemini 3.8 Flash's | Every assessment | Owner decision after two months |
 | New model versions | A new model starts from its predecessor's record | All questions | Twenty scored questions per hazard and measure |
 | Sibyl advice | Trials shown their own track record against not | Half of Sibyl's questions | Ten scored questions per half |
 | Sibyl data pack | A trial with Fred's structured data against one without | Within every Sibyl question | Ten scored questions |
-| Sibyl second model | Sibyl's pool with an extra GPT-6.1 Sol trial, never published | Every researched question | Twenty resolved questions; ends April 2027 |
-| Sibyl prior weight | How much of Sibyl's forecast comes from its mechanical prior | All resolved Sibyl questions | Twenty resolved questions |
-| Anchored conflict forecast | Pooled forecasts that start from a reference distribution (two versions) against the current ensemble, on each track; also replayed on past runs | Every conflict-death question, from December 2026; never published | Sixty paired questions, or forty if already clear |
-| Conflict-death references and side corrections | New references (count-based, month-in-progress, flag-tilted) against the reference pool; each model corrected around its starting distribution; never published | Every conflict-death question (Section 8) | Forty to sixty questions each |
-| Rewritten conflict prompt | The same model on the same question under a rewritten prompt, against its normal answer | Every conflict-death question (Gemini 3.8 Flash; Claude Opus 5.5 on Track 1), from December 2026; unpublished | Sixty paired questions, or forty if already clear |
-| Five further conflict prompts | Each changes one thing in the rewritten prompt (a move judged against the start, evidence sorted by date, measured hit rates, numbers or text alone, a three-step method) | Those the past-question test and live results keep, chosen each run within a spending cap; never published | Sixty paired questions each, or forty if clear; review by May 2027 |
+| Sibyl second model | Sibyl's pool with an extra GPT-6.1 Sol trial, unpublished | Every researched question | Twenty resolved questions |
+| Sibyl prior weight | Weight on Sibyl's mechanical prior | All resolved Sibyl questions | Twenty resolved questions |
+| Published conflict forecast | The anchored forecast, published from December 2026, against the ensemble forecast it replaced, on each track | Every conflict-death question | Watched from forty paired questions; reverted if clearly worse |
+| Conflict-death references | New references and a correction of each model around its start, against the reference pool; unpublished | Every conflict-death question | Forty to sixty questions each |
+| Rewritten conflict prompt | The same model under a rewritten prompt, against its normal answer | Every conflict-death question; unpublished | Sixty paired questions, or forty if clear |
+| Five further conflict prompts | Each changes one thing in the rewritten prompt | Those past and live results keep, within a spending cap; unpublished | Sixty paired questions each, or forty if clear |
 
-One register records every experiment: what it tests, how and when it will be judged. Each scoring round reports where each stands, on all months and on the months a count left its bucket, and flags any overdue decision.
+One register records every experiment and how and when it will be judged; each scoring round reports where each stands and flags overdue decisions.
 
 ### What Fred cannot see yet
 
 - **Ground truth for people affected is thin.** Many floods and storms are never reported with a figure; those months stay ungraded.
 - **EM-DAT is not read.** The disaster database at the top of Fred's impact ladder needs an account Fred does not have.
-- **Few questions have resolved.** Most hazards and measures have well under a hundred scored questions, so skill figures carry wide margins and some weights are not yet fitted.
-- **Sibyl's record is short.** By November 2026 it had 47 scored questions, 28 comparable with the ensemble, and no clear difference.
-- **Some displacement forecasts cannot be marked.** Older forecasts for countries reported only now and then are "indicative" and kept out of learning and headline skill.
+- **Few questions have resolved.** Most measures have well under a hundred scored questions, so skill figures carry wide margins.
+- **Sibyl's record is short.** 47 scored questions by November 2026, no clear difference from the ensemble.
+- **Some displacement forecasts cannot be marked.** Older forecasts for rarely reported countries are kept out of learning and skill.
 
 ### Where to look on the dashboard
 
@@ -227,7 +227,7 @@ Both the regime-change and triage steps run once per hazard, at temperature 0. A
 
 For each hazard at regime-change level 1 or above (at most two per country), Fred runs two or three searches for reasons the predicted change might not happen: for an expected conflict escalation, peace talks and ceasefire progress; for drought, revised rainfall forecasts. A model writes up the counter-evidence, past situations that looked similar but did not shift, stabilising factors, and a verdict: strong, moderate or weak counter-evidence, or inconclusive.
 
-The check is stored for every eligible question. From the December 2026 run, half the eligible questions, chosen by a fixed rule on the question's name, are forecast without it, because the November 2026 performance review found that when models said this evidence moved them, it more often moved them away from the outcome. Once each half has 40 resolved conflict-death questions, the scores decide whether it stays.
+Fred does not run this check for conflict, from the December 2026 run: the regime-change flag that triggers it has not told a rise from a fall in conflict deaths, and the published conflict figure gives the models' reading little weight. For the other hazards the check is stored for every eligible question. From the December 2026 run, half the eligible questions, chosen by a fixed rule on the question's name, are forecast without it, because the November 2026 performance review found that when models said this evidence moved them, it more often moved them away from the outcome. Once each half has 40 resolved questions, the scores decide whether it stays.
 
 ### What comes out
 
@@ -280,13 +280,15 @@ Track 1 questions go to five models: Claude Opus 5.5 (Anthropic), GPT-6.1 Sol an
 
 Each model returns a forecast and a **reasoning trace**: the starting distribution and why, each piece of evidence that moved it with the exact shift in probability, a point estimate, and whether it accepted the regime-change flag. Fred checks the trace on three counts: whether the starting distribution matches the base rate the prompt showed, whether each shift sums to about zero and adds up to the next distribution, and whether each shift's stated size (small, moderate, large) matches its actual size. It records a quality score (40% start, 40% arithmetic, 20% size) and never rejects a forecast for it. Track 1 traces must list at least two updates; Track 2 needs only the start and the regime-change verdict; yes/no answers carry no trace. The traces feed the calibration advice and the analysis package. An answer whose explanation is malformed is kept if its forecast block can be recovered.
 
-Each member's forecast is first corrected for its family's known lean (Section 8). The corrected forecasts are then combined in two ways: a weighted average and a Bayesian pooling that treats each answer as evidence. Both use the calibration weights. The average is the main ensemble forecast. Each member's own forecast is stored and scored too. Every page, report and package that shows "Fred's forecast" picks the pooled forecast by one list kept in the configuration (the Bayesian pooling, then the average, then the Track 2 model), and that list can be changed for conflict deaths on one track without touching code. Each run records which pooled forecast stood as its own, so a later change of list never rewrites what was published. Track 1 questions also get scenario narratives (below).
+Each member's forecast is first corrected for its family's known lean (Section 8). The corrected forecasts are then combined in two ways: a weighted average and a Bayesian pooling that treats each answer as evidence. Both use the calibration weights. The average is the main ensemble forecast. Each member's own forecast is stored and scored too. Every page, report and package that shows "Fred's forecast" picks the pooled forecast by one list kept in the configuration (the Bayesian pooling, then the average, then the Track 2 model); for conflict deaths the list names the anchored forecast (below) on both tracks. Each run records which pooled forecast stood as its own, so a later change of list never rewrites what was published. Track 1 questions also get scenario narratives (below).
 
-### Two comparisons that run beside the ensemble
+### The published conflict forecast and the prompt lanes
 
-For conflict deaths, two extra forecasts are made and scored every run, and neither is published or used anywhere else. The first, the **anchored forecast**, mixes the members' average with the reference distribution Sibyl also starts from: the shares of the country's last twelve months, blended with how counts in the same range moved over the same gap. How much weight the members get, by horizon, is fitted each month on resolved questions and pulled toward one quarter until there are enough of them; Track 2 gets its own version. A second version of each starts from the newer reference pool built partly on death counts (Section 8). Both are also rebuilt for every past run, each with a weight fitted only on outcomes known before that run, so they have a record from the start; that replay is labelled apart from the live forecasts. The second is a set of **prompt lanes**: the same model answers the same question again under a rewritten prompt. One lane changes only the starting distribution to the reference one; the other also rewrites the conflict guidance (no update is a complete answer, tails only for named and dated developments), drops the widening instructions tied to the regime-change flag, and shows the last twelve counts and how unusual the latest change is in place of a trend percentage. Gemini 3.8 Flash runs both lanes; Claude Opus 5.5 runs the second on Track 1. Each lane is compared with the same model's normal answer on the same question.
+For conflict deaths, the published forecast is the **anchored forecast**, from the December 2026 run. It mixes the members' average (on Track 2, the single model's answer) with a reference distribution built from the country's own record: three quarters the shares of its last twelve months, one quarter how counts of a similar size moved over the same gap. How much weight the models get is fitted each month on resolved questions, separately for the first month, the second, and months three to six, and pulled toward one quarter until there are enough of them. In December 2026 the models got 5 to 10 per cent on Track 1 and 20 per cent on Track 2, because on past questions the reference alone had done as well as or better than the models. A question with no reference distribution keeps the ensemble forecast, and the run counts how often that happens. The ensemble forecasts are still made and scored, and the published figure is watched against them: if it is clearly worse after forty paired questions, the change is proposed for reversal. A version built on an older reference, and every past run replayed with weights known at the time, are scored beside it. The second is a set of **prompt lanes**: the same model answers the same question again under a rewritten prompt. One lane changes only the starting distribution to the reference one; the other also rewrites the conflict guidance (no update is a complete answer, tails only for named and dated developments), drops the widening instructions tied to the regime-change flag, and shows the last twelve counts and how unusual the latest change is in place of a trend percentage. Gemini 3.8 Flash runs both lanes; Claude Opus 5.5 runs the second on Track 1. Each lane is compared with the same model's normal answer on the same question.
 
 Five more lanes each change one thing in the rewritten prompt, so each effect can be read on its own against it as well as against the normal answer. In the **move** lane the model does not write a distribution at all: for the first and third month it gives the chance that the count lands two or more buckets below the starting distribution's most likely bucket, one below, in it, one above, or two or more above, and Fred reshapes the starting distribution to match, keeping its shape inside each range and returning to it by the sixth month. In the **dated** lane a cheap model first dates every news item, and the forecaster sees the evidence in three groups: what ACLED has already counted, what came after, and what is undated or about the future; an update must cite an item from the second or third group. The **hit-rate** lane shows, beside the CrisisWatch entry, how often deaths rose a bucket within three months after that kind of tag in countries of the same size, reads the outside forecasts against their own history, and notes that the counter-evidence search looks only for reasons the flag is wrong. Two **blind** lanes see either the counts and starting distribution alone or the text evidence alone, with only the most likely bucket named, so the gain from the text can be measured. The **short** lane uses a three-step method, once at the model's usual thinking level and once a level lower. Which of these run live is decided afresh each run: a lane stays in while it is not clearly worse than the rewritten prompt, judged on live results once there are thirty paired forecasts and on the past-question test before that, best first until the spending cap is reached. Until the past-question test has thirty pairs, every lane runs on Gemini 3.8 Flash and only the move and short lanes on Claude Opus 5.5.
+
+Which conflict-death questions go to the ensemble is still decided by the regime-change flag. A replacement is built and switched off: rank the questions by where the reference distribution is least sure (little weight on its most likely band, a recent count near a band edge, a volatile year) and send the same number to the ensemble. Replayed on past questions it sent 84% of the questions whose count left its band to the ensemble, against 58% for the flag; a switch is proposed for January 2027.
 
 ### Track 2: the single model
 
@@ -354,7 +356,7 @@ Each run also reports how it researched: documents per trial, the share of trial
 
 ### Record so far
 
-In the November 2026 scoring round, 47 scored questions had a Sibyl forecast and 28 could be paired with the ensemble on the same forecast run. On those, Sibyl and the ensemble were level: Sibyl was sharper on conflict deaths, but no difference was clear at that sample size, and a simple "same as last month" forecast beat both on most conflict pairs. Those questions were researched under the older three-trial design.
+In the November 2026 scoring round, 47 scored questions had a Sibyl forecast and 28 could be paired with the ensemble on the same forecast run. On those, Sibyl and the ensemble were level: Sibyl was sharper on conflict deaths, but no difference was clear at that sample size, and a simple "same as last month" forecast beat both on most conflict pairs. Those questions were researched under the older three-trial design. On conflict deaths, against the reference distributions in December 2026, Sibyl was level on 15 resolved questions, and an even mix of Sibyl and the reference scored best; twenty questions are needed before deciding whether to blend Sibyl into the published figure.
 
 ### On the dashboard
 
@@ -437,7 +439,7 @@ Fred scores simple reference forecasts on the same questions every round:
 
 Four more conflict-death references were added in December 2026, each scored and never shown to a model:
 - a **count-based** reference, which moves last month's death count by the proportional changes the country has seen, so that 480 deaths and 120 deaths are no longer treated alike because they share a band; a version takes those changes only from months of a similar size;
-- a **second reference pool**, three quarters the twelve-month record and one quarter the size-matched count reference. Replayed over five years of history at the timing Fred forecasts, it beat the first pool at every horizon, by about 2% where conflict is active;
+- a **second reference pool**, three quarters the twelve-month record and one quarter the size-matched count reference. Replayed over five years of history at the timing Fred forecasts, it beat the first pool at every horizon, by about 2% where conflict is active. Tested again with its settings chosen on outcomes up to 2023 and frozen, it still beat the first pool on 2024 to 2026 outcomes where conflict is active, and did no worse on months that moved; it uses three size groups (none, fewer than 100 deaths, 100 or more). It is the reference the published conflict forecast starts from;
 - the pool rebuilt with an **estimate of the month in progress**, weighted by how much of that month ACLED already holds;
 - the pool **tilted by the regime-change flag**, by exactly what that flag has been worth on past questions and no more.
 Skill against a reference is reported only on the months both scored, and with a range. References are never weighted or advised.
@@ -487,6 +489,8 @@ The report opens with three lines on what Fred cannot see, because the thinness 
 **Potentially worsening situations**, split into climate hazards and conflict, holds forecasts that are both **unusual** (further from their own history than most of that month's forecasts) and **moving**: at the month of peak impact, either the middle estimate or the high-end figure sits above the historical one by at least a threshold, in people (or percentage points for a yes/no question). The threshold is the lower of an absolute figure and a share of the population, so small island states are not excluded. This list is ordered by how far the planning figure moved.
 
 **Major impact but roughly stable** holds heavy burdens that have not moved: a real chance, in some month, of an impact large enough to act on. It is ordered by the size of the burden.
+
+Each conflict-death entry says how the figure was made. Where the models carry less than 15 per cent of it, the entry says the figure follows the country's own record and reports what the models argued only as their argument; otherwise it gives the models' share in words. The appendix explains the method once.
 
 A forecast that is unusual but too small to act on goes to a **watchlist** at the back. Where a country's history is very thin, the comparison is fragile, so the entry is ranked lower and says so.
 
@@ -606,6 +610,12 @@ Fred supports human judgement rather than replacing it. A good way to use it:
 ## Changes in this Version
 
 This section summarises the changes from July to December 2026, the period in which the system took its current shape. Every earlier version of this document can be read in full from the version selector above.
+
+### December 2026
+
+- **Conflict-death forecasts now start from the country's own record.** From the 13 December run the published figure is the anchored forecast, on both tracks, with the models' weight fitted each month. It beat the ensemble forecast on past runs. The report says how much weight the models carry.
+- **No counter-evidence searches for conflict.** The flag that triggers them has not told rises from falls in conflict deaths.
+- **A routing rule for conflict questions is built and off.** Ranking by where the reference distribution is least sure caught more of the months that moved than the flag; a switch is proposed for January 2027.
 
 ### November 2026
 

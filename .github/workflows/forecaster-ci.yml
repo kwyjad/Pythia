@@ -426,6 +426,7 @@ jobs:
             forecaster/tests/test_rc_shift_guidance.py \
             forecaster/tests/test_rc_shift_split.py \
             forecaster/tests/test_adversarial_arm.py \
+            forecaster/tests/test_adversarial_ace_off.py \
             forecaster/tests/test_shared_advice_observations.py \
             forecaster/tests/test_advice_db_url.py \
             scripts/ci/tests/test_rc_shift_diagnostic.py
@@ -462,6 +463,7 @@ jobs:
             forecaster/tests/test_prompt_lanes.py \
             forecaster/tests/test_lanes_and_anchored_e2e.py \
             pythia/tests/test_conflict_batch2.py \
+            pythia/tests/test_conflict_batch4.py \
             forecaster/tests/test_prompt_variants.py \
             forecaster/tests/test_batch3_lanes_e2e.py \
             pythia/tests/test_hindcast_batch3.py \

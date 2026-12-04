@@ -195,3 +195,35 @@ def test_paired_rows_carry_breaks_and_stays(tmp_path):
 def test_breaks_columns_are_in_the_csv_header():
     for c in ("diff_breaks", "n_breaks", "diff_stays", "n_stays", "breaks_disagree"):
         assert c in ef.FOLLOWUP_COLUMNS
+
+
+def test_a_watch_acts_only_on_its_early_rule(tmp_path):
+    # Dec 2026: the published anchored figure against BayesMC. Reaching the
+    # pair count is no reason to act; an interval entirely above zero (the
+    # published figure worse) is, and the row says to revert.
+    con = _db(tmp_path)
+    for i in range(4):
+        _add_question(con, f"q{i}", "advice", 0.2 + i * 0.01, 0.0)
+    watch = {"min_n_per_arm": 3, "review_by": "2030-01-01", "watch": True,
+             "early": {"n": 3, "rule": "interval_above_zero"},
+             "on_trigger": "propose reverting the published figure to BayesMC"}
+    reg = _reg(stopping_rule=watch, measure={"kind": "paired_models", "a": "ensemble_anchored_v1",
+                                              "b": "ensemble_bayesmc_v2", "score_type": "crps"})
+    # anchored is 0.05 better on every pair: the watch waits.
+    assert ef.followup_rows(con, reg, today=date(2026, 9, 20))[0]["next_action"] == "wait"
+    con.execute("UPDATE scores SET value = value + 0.1 WHERE model_name = 'ensemble_anchored_v1'")
+    r = ef.followup_rows(con, reg, today=date(2026, 9, 20))[0]
+    assert r["next_action"] == "decide_now"
+    assert "revert" in r["rule_says"]
+
+
+def test_the_published_conflict_figure_is_watched_and_the_ace_adversarial_arm_closed():
+    reg = ef.load_register(ROOT / "docs/experiments_register.yml")
+    by = {e["id"]: e for e in reg["experiments"]}
+    for t in ("t1", "t2"):
+        w = by[f"anchored_primary_live_{t}"]
+        assert w["status"] == "running" and w["stopping_rule"]["watch"] is True
+        assert w["stopping_rule"]["early"] == {"n": 40, "rule": "interval_above_zero"}
+        assert by[f"anchored_pool_{t}"]["status"] == "decided"
+    assert by["adversarial_withheld_arm"]["status"] == "decided"
+    assert by["adversarial_withheld_arm_other"]["status"] == "running"

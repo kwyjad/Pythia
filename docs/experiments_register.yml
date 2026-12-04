@@ -94,7 +94,7 @@ experiments:
 
   - id: adversarial_withheld_arm
     title: Adversarial counter-evidence block withheld from member prompts
-    status: running
+    status: decided
     hypothesis: Withholding the block does not make RPS worse, and improves ACE.
     origin: November 2026 performance report (calibration run 43008755005), update attribution
     scope: {hazard: ACE, metric: FATALITIES, track: both}
@@ -110,7 +110,7 @@ experiments:
       review_by: "2027-05-15"
       proposed: false
       note: "Written rule: judge at 40 resolved ACE/FATALITIES questions per arm; below zero withhold for all, above zero show for all, straddling zero the block's cost decides. review_by is proposed."
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "stopped for ACE before its first run: the trigger (the regime-change flag) carries no information on conflict, and Track 1 members carry near-zero published weight since the anchored pool is published. No search, no block and no cost for ACE from the 13 December 2026 run (PYTHIA_ADVERSARIAL_EXCLUDED_HAZARDS). Other hazards: adversarial_withheld_arm_other", commit: PENDING_COMMIT}
     evidence: live
     measure: {kind: arm_column, column: adversarial_arm, a: withheld, b: shown, score_family: spd, hazard: ACE, metric: FATALITIES}
 
@@ -253,7 +253,7 @@ experiments:
 
   - id: anchored_pool_t1
     title: Anchored pool against BayesMC, ACE/FATALITIES Track 1
-    status: running
+    status: decided
     hypothesis: Pooling the member mean with the reference pool lowers Track 1 RPS against ensemble_bayesmc_v2.
     origin: November 2026 scoring round (calibration run 43008755005, digest of 27 November)
     scope: {hazard: ACE, metric: FATALITIES, track: 1}
@@ -269,13 +269,13 @@ experiments:
       review_by: "2027-03-15"
       proposed: false
       note: "Live (not backfilled) pairs only. If it holds, the proposed decision is to make it the primary aggregate for ACE/FATALITIES."
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "promoted to primary from the 13 December 2026 run on backfill evidence; the live-pairs rule was set aside. Published on ref_pool_v2 (ensemble_anchored_v2) after the out-of-sample test passed v2 (docs/conflict_batch4_results.md); ensemble_anchored_v1 stays written and scored, watched by anchored_primary_live_t1", commit: PENDING_COMMIT}
     evidence: live
     measure: {kind: paired_models, a: ensemble_anchored_v1, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
 
   - id: anchored_pool_t2
     title: Anchored pool against track2_flash, ACE/FATALITIES Track 2
-    status: running
+    status: decided
     hypothesis: Pooling the Track 2 model's forecast with the reference pool lowers Track 2 RPS.
     origin: November 2026 scoring round (calibration run 43008755005, digest of 27 November)
     scope: {hazard: ACE, metric: FATALITIES, track: 2}
@@ -291,13 +291,13 @@ experiments:
       review_by: "2027-03-15"
       proposed: false
       note: "Live pairs only. If it holds, the proposed decision is to make it the Track 2 aggregate for ACE/FATALITIES."
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "promoted to primary from the 13 December 2026 run on backfill evidence; the live-pairs rule was set aside. Published on ref_pool_v2 (track2_anchored_v2) after the out-of-sample test passed v2 (docs/conflict_batch4_results.md); track2_anchored_v1 stays written and scored, watched by anchored_primary_live_t2", commit: PENDING_COMMIT}
     evidence: live
     measure: {kind: paired_models, a: track2_anchored_v1, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
 
   - id: anchored_pool_v2_t1
     title: Anchored pool on ref_pool_v2 against BayesMC, ACE/FATALITIES Track 1 (shadow)
-    status: running
+    status: decided
     hypothesis: Pooling the member mean with ref_pool_v2 lowers Track 1 RPS against ensemble_bayesmc_v2, and beats ensemble_anchored_v1.
     origin: Conflict batch 2 Part A proposal (ref_pool_v2_reference), approved by the owner 2026-11-30
     scope: {hazard: ACE, metric: FATALITIES, track: 1}
@@ -317,13 +317,13 @@ experiments:
         = v2) and own backfill (ensemble_anchored_v2_backfill). Live pairs only.
         Backfill on the release DB of 27 Nov 2026 (117 pairs, 62 questions, every
         weight the 0.25 default): 0.0437 against BayesMC 0.0744 and anchored v1 0.0458.
-    decision: {owner: Kevin Wyjad, date: "2026-11-30", outcome: "approved: run in shadow beside v1", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "published as the ACE/FATALITIES primary from the 13 December 2026 run (approved in shadow 2026-11-30; the out-of-sample test passed v2 on 2026-12-04). Watched by anchored_primary_live_t1", commit: PENDING_COMMIT}
     evidence: live
     measure: {kind: paired_models, a: ensemble_anchored_v2, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1}
 
   - id: anchored_pool_v2_t2
     title: Anchored pool on ref_pool_v2 against track2_flash, ACE/FATALITIES Track 2 (shadow)
-    status: running
+    status: decided
     hypothesis: Pooling the Track 2 model's forecast with ref_pool_v2 lowers Track 2 RPS, and beats track2_anchored_v1.
     origin: Conflict batch 2 Part A proposal (ref_pool_v2_reference), approved by the owner 2026-11-30
     scope: {hazard: ACE, metric: FATALITIES, track: 2}
@@ -342,9 +342,152 @@ experiments:
         Shadow beside track2_anchored_v1. Live pairs only. Backfill on the release DB
         of 27 Nov 2026 (97 pairs, 49 questions, every weight the 0.25 default): 0.0286
         against track2_flash 0.0486 and anchored v1 0.0301.
-    decision: {owner: Kevin Wyjad, date: "2026-11-30", outcome: "approved: run in shadow beside v1", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "published as the ACE/FATALITIES primary from the 13 December 2026 run (approved in shadow 2026-11-30; the out-of-sample test passed v2 on 2026-12-04). Watched by anchored_primary_live_t2", commit: PENDING_COMMIT}
     evidence: live
     measure: {kind: paired_models, a: track2_anchored_v2, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2}
+
+  - id: anchored_primary_live_t1
+    title: The published conflict figure against BayesMC, live, Track 1 (watch)
+    status: running
+    hypothesis: The published anchored pool (ensemble_anchored_v2) is not worse than ensemble_bayesmc_v2 on live ACE/FATALITIES questions, on all months and on break months.
+    origin: Owner decision 2026-12-04 publishing the anchored pool on backfill evidence (conflict batch 4, Part A)
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_v2, ensemble_bayesmc_v2]}
+    flag: {name: PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1, production: ensemble_anchored_v2}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_v2 minus ensemble_bayesmc_v2 (all months; break months in the diff_breaks columns)
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_above_zero}
+      watch: true
+      on_trigger: "propose reverting the published ACE/FATALITIES Track 1 figure to ensemble_bayesmc_v2"
+      review_by: "2027-06-15"
+      proposed: false
+      note: >-
+        A watch, not a test: it acts only when, after 40 live pairs, the interval
+        on all months is entirely above zero (the published figure worse); then
+        the row reads decide_now with the proposal to revert. Break months are
+        reported beside it. BayesMC keeps being written and scored.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_v2, b: ensemble_bayesmc_v2, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1, window_from: "2027-01"}
+
+  - id: anchored_primary_live_t2
+    title: The published conflict figure against track2_flash, live, Track 2 (watch)
+    status: running
+    hypothesis: The published anchored pool (track2_anchored_v2) is not worse than track2_flash on live ACE/FATALITIES questions, on all months and on break months.
+    origin: Owner decision 2026-12-04 publishing the anchored pool on backfill evidence (conflict batch 4, Part A)
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_v2, track2_flash]}
+    flag: {name: PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T2, production: track2_anchored_v2}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: track2_anchored_v2 minus track2_flash (all months; break months in the diff_breaks columns)
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_above_zero}
+      watch: true
+      on_trigger: "propose reverting the published ACE/FATALITIES Track 2 figure to track2_flash"
+      review_by: "2027-06-15"
+      proposed: false
+      note: >-
+        A watch, as for Track 1. track2_flash keeps being written and scored.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: track2_anchored_v2, b: track2_flash, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2, window_from: "2027-01"}
+
+  - id: adversarial_withheld_arm_other
+    title: Adversarial counter-evidence block withheld from member prompts, hazards other than conflict
+    status: running
+    hypothesis: Withholding the block does not make RPS worse for flood, cyclone and drought questions.
+    origin: November 2026 performance report (calibration run 43008755005); split from adversarial_withheld_arm when ACE was stopped (2026-12-04)
+    scope: {hazard: FL DR TC, metric: SPD metrics, track: both}
+    unit: question
+    arms: {column: adversarial_arm, values: [withheld, shown], ignore: ["n/a"]}
+    flag: {name: PYTHIA_ADVERSARIAL_WITHHELD_SHARE, production: "0.5"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: withheld minus shown
+    stopping_rule:
+      min_n_per_arm: 40
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+      note: "ACE questions carry adversarial_arm n/a from the 13 December 2026 run (no check runs for ACE), so the arm counts cover the other hazards. Rule as for the ACE arm: below zero withhold for all, above zero show for all, straddling zero the block's cost decides."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: arm_column, column: adversarial_arm, a: withheld, b: shown, score_family: spd}
+
+  - id: sibyl_conflict_vs_reference
+    title: Sibyl against the reference pool on conflict deaths (proposal)
+    status: planned
+    hypothesis: Sibyl's conflict-death forecasts are no worse than the reference pool, so a blend of the two would improve the published figure.
+    origin: Conflict batch 4, Part F (pythia/tools/sibyl_conflict_check.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [sibyl, __ext_ref_pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-07-15", run_id: null}
+    metric: rps
+    comparison: sibyl minus __ext_ref_pool
+    stopping_rule:
+      min_n_per_arm: 20
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        On 4 Dec 2026, 15 resolved questions (21 pairs): Sibyl 0.0470 against the
+        reference pool 0.0495, -0.0025 [-0.0324, +0.0223]; against the published
+        anchored figure +0.0014 [-0.0248, +0.0225]; a 50/50 blend of Sibyl and the
+        pool 0.0413, -0.0082 [-0.0241, +0.0043]. On 8 break months Sibyl did better
+        than the pool (too few to call). Cost about USD 1.29 a question. Proposal,
+        not a change: level so far, keep the present mix; at 20 questions decide
+        between blending Sibyl into the published conflict figure and moving its
+        conflict slots to drought (if it is then entirely worse).
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure: {kind: paired_models, a: sibyl, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
+
+  - id: ace_baseline_routing
+    title: Route conflict-death questions to Track 1 by the reference pool's uncertainty (proposal)
+    status: planned
+    hypothesis: Ranking ACE/FATALITIES questions by the reference pool's uncertainty puts more break months on Track 1 than the regime-change flag does, at the same Track 1 count.
+    origin: Conflict batch 4, Part H (pythia/tools/ace_routing.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: question
+    arms: {column: questions.track, values: [baseline_uncertainty, rc]}
+    flag: {name: PYTHIA_ACE_ROUTING, production: rc}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: brier
+    comparison: share of break months on Track 1 under the rule minus under the RC flag, same count per run
+    stopping_rule:
+      min_n_per_arm: 30
+      early: null
+      review_by: "2027-01-10"
+      proposed: true
+      note: >-
+        Backtest at production timing (pythia/tools/ace_routing.py, 4 Dec 2026). The
+        rule mass+edge+vol (1 - the reference pool's modal mass, nearness of the level
+        to a bucket edge, twelve-month volatility, as percentile ranks) was chosen on
+        outcomes to 2023-12. At today's Track 1 share (55.9%) it puts on Track 1 77.0%
+        of out-of-sample break forecasts (2024-01 on, 2,408), +21.2 points over chance
+        [+17.1, +24.7]; on the 111 resolved production questions, 84.2% of the 38 break
+        questions against 57.9% for the RC flag at the same count per run, +26.3 points
+        [+10.4, +42.1]; worst-scored quarter +25.0 [+3.6, +46.4]. The nowcast signal has
+        no history and is unused in the backtest. Proposed: switch PYTHIA_ACE_ROUTING to
+        baseline_uncertainty from the 13 January 2027 run; the owner decides.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure:
+      kind: count_sql
+      judged_in: "docs/conflict_batch4_results.md (pythia/tools/ace_routing.py)"
+      sql: |
+        SELECT CAST(track AS VARCHAR) AS arm, COUNT(*) FROM questions
+        WHERE upper(hazard_code) = 'ACE' AND upper(metric) = 'FATALITIES' GROUP BY 1
+      stamped_sql: "SELECT COUNT(*) FROM questions WHERE upper(hazard_code) = 'ACE' AND upper(metric) = 'FATALITIES'"
 
   - id: ace_v2a_flash
     title: Prompt lane ace_v2a (reference-pool anchor only), flash model
@@ -661,7 +804,13 @@ experiments:
         The proposal it carried, ensemble_anchored_v2 on this pool beside v1,
         was approved by the owner on 2026-11-30 and runs in shadow (entries
         anchored_pool_v2_t1 / anchored_pool_v2_t2); ensemble_anchored_v1 is not changed.
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Out of sample (Dec 2026, pythia/tools/ref_pool_v2_oos.py): settings chosen on
+        outcomes to 2023-12 and frozen (weight 0.75, three size bands, not the four
+        production used), scored on outcomes 2024-01 to 2026-10: all -0.0003
+        [-0.0005, -0.0001], active-conflict -0.0010 [-0.0016, -0.0004], break months
+        +0.0002 [-0.0006, +0.0009], resolved production questions -0.0033 [-0.0049,
+        -0.0018]. Verdict v2 passes; ref_pool_v2 uses the frozen three bands from now on.
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "out-of-sample test passed; the anchored pool on ref_pool_v2 is published from the 13 December 2026 run; the live comparison (window_from 2027-01) keeps running", commit: PENDING_COMMIT}
     evidence: both
     measure: {kind: paired_models, a: __ext_ref_pool_v2, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES, window_from: "2027-01"}
 

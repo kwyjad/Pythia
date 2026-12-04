@@ -221,6 +221,67 @@ LADDER_NOTE = (
 )
 
 
+#: Below this member weight the published conflict-death figure is said to
+#: follow the historical pattern, and no movement in it is attributed to the
+#: models (Dec 2026, the anchored pool published for ACE/FATALITIES).
+BLEND_LOW_WEIGHT = 0.15
+
+#: What every report with a blended conflict-death figure says once, in its
+#: appendix.
+BLEND_METHOD_NOTE = (
+    "Since December 2026 each published forecast of conflict deaths starts from "
+    "the historical pattern of the country's own monthly deaths: how often each "
+    "size of month occurred over the last year, and how counts of that size have "
+    "moved since. The forecasting models' own distribution is blended in with a "
+    "weight fitted each month on past questions, separately for the first month, "
+    "the second month and months three to six. While the models' reading has not "
+    "beaten the historical pattern, that weight stays small, and the published "
+    "figure is mostly the pattern. Each entry says how much weight the models "
+    "carried. Where it is small, what the models argued is reported as their "
+    "argument, not as the reason the figure moved."
+)
+
+
+def share_words(w: float) -> str:
+    """A weight in plain words ("about half")."""
+    for cut, words in ((0.225, "about a fifth"), (0.29, "about a quarter"), (0.375, "about a third"),
+                       (0.45, "about two fifths"), (0.55, "about half"), (0.63, "about three fifths"),
+                       (0.7, "about two thirds"), (0.8, "about three quarters")):
+        if w < cut:
+            return words
+    return "most"
+
+
+def blend_weight(row: dict[str, Any]) -> float | None:
+    raw = row.get("anchored_member_weight")
+    try:
+        return float(raw) if raw not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def blend_note(row: dict[str, Any]) -> str | None:
+    """The sentence an ACE/FATALITIES entry carries about how its figure was
+    made, or None where the published figure is not a blend. Generated,
+    never written by the model."""
+    w = blend_weight(row)
+    if w is None:
+        return None
+    if w < BLEND_LOW_WEIGHT:
+        return (
+            "The published figure follows the historical pattern of this country's "
+            "monthly conflict deaths. The forecasting models' own reading was given "
+            f"little weight ({round(w * 100):d} per cent), because it has not beaten "
+            "that pattern on past questions, so no movement in the figure comes from "
+            "what the models argued."
+        )
+    return (
+        "The published figure blends the historical pattern of this country's "
+        "monthly conflict deaths with the forecasting models' view; the models "
+        f"carry {share_words(w)} of it ({round(w * 100):d} per cent)."
+    )
+
+
 def report_extras(pack: Pack) -> dict[str, Any]:
     """The pieces the report states about ITSELF, generated not written.
 
@@ -276,6 +337,18 @@ def report_extras(pack: Pack) -> dict[str, Any]:
             )
             for r in rows if str(r.get("scoring_class") or "") in ("indicative", "ace_pa_ladder")
         },
+        # {question_id: how the published conflict-death figure was made}
+        # (Dec 2026). Generated from the member weight the pack carries.
+        "blend_notes": {
+            str(r.get("question_id")): note
+            for r in rows for note in [blend_note(r)] if note
+        },
+        # The entries whose figure the models barely moved: the report labels
+        # what the models argued as their argument, never as the reason.
+        "blend_low": sorted(
+            str(r.get("question_id")) for r in rows
+            if (blend_weight(r) is not None and blend_weight(r) < BLEND_LOW_WEIGHT)
+        ),
         # {question_id: what the second reader made of it}, same contract.
         "sibyl_tags": {
             str(r.get("question_id")): str(r.get("sibyl_tag"))

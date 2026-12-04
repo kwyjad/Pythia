@@ -63,11 +63,11 @@ def rich_db(mini_db: str) -> str:  # noqa: F811
     )
     con.execute(
         "CREATE TABLE forecast_deviation (run_id TEXT, question_id TEXT, "
-        "model_name TEXT, baserate_source TEXT)"
+        "model_name TEXT, hazard_code TEXT, metric TEXT, baserate_source TEXT)"
     )
     con.execute(
         f"INSERT INTO forecast_deviation VALUES ('{FC_RUN}', '{QID_SPD}', "
-        "'ensemble_mean_v2', 'acled_monthly_fatalities')"
+        "'ensemble_mean_v2', 'ACE', 'FATALITIES', 'acled_monthly_fatalities')"
     )
     con.execute("ALTER TABLE llm_calls ADD COLUMN cost_usd DOUBLE")
     con.execute("UPDATE llm_calls SET cost_usd = 0.25 WHERE question_id = ?", [QID_SPD])
