@@ -545,10 +545,18 @@ episodes and 1 major escalation fall before Haiku 4.5's July 2025 cutoff (2 and 
 after). After the cutoff, major-escalation rows with a precursor saw the event 2.0% of
 the time against 1.5% without (150 and 269 rows); no onset row with a precursor saw one.
 
-**Agreement: not yet measured.** The first check ran out of its time limit without
-reporting, because it sampled every coded document and yes answers are sparse. It now
-samples only documents with a yes, stops at 45 minutes and reports what it has; it is
-rerun on its own.
+**Agreement (run 47500774499).** On 116 documents in which Haiku answered yes at
+least once (928 item answers, stopped at 100 items with a yes from either model, USD
+0.50), Haiku and Gemini 3.8 Flash agree on 92% of answers. That figure is mostly
+shared "no" answers. On the yes answers they overlap little: Haiku said yes 99 times
+and Gemini 27, and 26 of Gemini's 27 were also Haiku yes answers. So Haiku codes
+more liberally, with Gemini almost a subset. By item (agreement; Haiku / Gemini yes
+answers): mobilisation 67% (46 / 10), disputed transition 90% (18 / 6), ceasefire
+broken 94% (9 / 2), capital attack 94% (11 / 4), incitement 95% (6 / 0), territory
+seized 97% (6 / 3), mission leaving 99% (2 / 1), new armed actor 100% (1 / 1).
+Mobilisation is the item least to be trusted, and it carries the most coded yes
+answers. Before any precursor feature is used, the two models' disagreements
+should be read by a person to see which reading the text supports.
 
 ## Part C: the judge (shadow)
 
