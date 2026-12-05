@@ -302,6 +302,9 @@ class TestLicensedAndInternalTables:
             # ACLED by event day and the partial month in progress (Dec 2026).
             "acled_daily_fatalities", "acled_partial_month_snapshots",
             "acled_partial_snapshot_runs",
+            # ACLED event features' working tables (Dec 2026, prompt 8).
+            "acled_actor_months", "acled_week_features", "acled_features_levels",
+            "acled_features_runs",
         }
 
     def test_nothing_served_reads_the_sibyl_evidence_table(self):
@@ -312,7 +315,8 @@ class TestLicensedAndInternalTables:
                     assert "sibyl_evidence" not in path.read_text(encoding="utf-8"), path
 
     def test_aggregates_and_the_inform_index_still_ship(self):
-        for table in ("acled_monthly_fatalities", "acaps_inform_severity",
+        for table in ("acled_monthly_fatalities", "acled_country_month_features", "acled_border_month",
+                      "acaps_inform_severity",
                       "acaps_inform_severity_trend", "facts_resolved"):
             assert not brd.is_excluded(table)
 

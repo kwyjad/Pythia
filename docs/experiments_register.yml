@@ -1161,3 +1161,109 @@ experiments:
         SELECT source || ':' || signal AS arm, n FROM outside_forecast_hit_rates
         WHERE as_of_month = (SELECT MAX(as_of_month) FROM outside_forecast_hit_rates)
       stamped_sql: "SELECT COUNT(*) FROM outside_forecast_hit_rates"
+
+  # --- Prompt 8 (Dec 2026): new escalation signals, scored with prompt 7's ---
+  # --- machinery (pythia/tools/escalation_signals.py). Tables only: nothing  ---
+  # --- here reaches a prompt, a route or a published forecast.               ---
+  - id: escalation_acled_event_features
+    title: ACLED event features (event types, regions, actors, civilian targeting, strategic moves) as escalation signals
+    status: running
+    hypothesis: >-
+      The shape of violence in the level month (new armed actors, spread across admin1 regions,
+      attacks on civilians, strategic moves) adds to the reference pool's probability of onset and
+      major escalation in the next three months.
+    origin: Prompt 8, Part A (resolver/ingestion/acled_features.py, pythia/tools/escalation_features.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: acled_country_month_features.signal, values: [feature, pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-05", run_id: null}
+    metric: brier
+    comparison: >-
+      recall at 15 alerts a month minus the pool's (episodes), and the Brier skill the signal adds
+      beside the pool on the test period (pool and signal against the pool alone)
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        Needs the one-time backfill (escalation_features_backfill.yml, parts=acled). ACLED
+        revises events and keeps no vintages, so the backtest reads today's version of every
+        month and is optimistic. A signal is judged only with 10 or more episodes in the months
+        it covers; strict onsets from 2024 number 4 and major escalations 9.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
+      sql: |
+        SELECT 'feature' AS arm, COUNT(*) FROM acled_country_month_features
+      stamped_sql: "SELECT COUNT(*) FROM acled_country_month_features"
+
+  - id: escalation_neighbour_features
+    title: Violence in neighbouring countries as an escalation signal
+    status: running
+    hypothesis: >-
+      Deaths, battles and new actors in land neighbours, and neighbours that had an onset or major
+      escalation in the last six months, add to the reference pool's probability.
+    origin: Prompt 8, Part B (pythia/tools/country_adjacency.py, escalation_features.neighbours_group)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: escalation_signal_scores.signal, values: [nbr, pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-05", run_id: null}
+    metric: brier
+    comparison: as escalation_acled_event_features
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        Land borders from Natural Earth 1:50m (322 pairs; no maritime neighbours). On the release DB
+        of 4 Dec 2026, deaths summed and largest over neighbours and the count of neighbours with an
+        event caught fewer episodes than the pool alone and added nothing measurable beside it
+        (docs/escalation_signals.md, prompt 8). Battles, new actors and the 250 km border measure
+        wait on the ACLED backfill.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
+      sql: |
+        SELECT 'border' AS arm, COUNT(*) FROM acled_border_month
+      stamped_sql: "SELECT COUNT(*) FROM acled_border_month"
+
+  - id: escalation_stress_features
+    title: Drought and food-insecurity stress as an escalation signal
+    status: running
+    hypothesis: >-
+      A rise in IPC Phase 3+, a GDACS drought alert, FEWS NET projected deterioration or a WFP
+      market alert adds to the reference pool's probability of onset and major escalation.
+    origin: Prompt 8, Part E (escalation_features.stress_group)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: escalation_signal_scores.signal, values: [stress, pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-05", run_id: null}
+    metric: brier
+    comparison: as escalation_acled_event_features
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        From data Fred already holds. Fred holds no food price index (the WFP market-monitor alert
+        from HDX Signals stands in) and no source on pastoral populations, so the pastoral cut is not
+        made. FEWS NET projections are stored without the date they were issued, so a projection
+        about month T is assumed known from the 1st of T-3 and that signal's backtest is optimistic.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
+      sql: |
+        SELECT 'p3' AS arm, COUNT(*) FROM facts_resolved WHERE lower(metric) = 'phase3plus_in_need'
+      stamped_sql: "SELECT COUNT(*) FROM facts_resolved WHERE lower(metric) = 'phase3plus_in_need'"

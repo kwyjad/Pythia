@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-05",
+    "label": "New escalation signals: ACLED event features, neighbours, stress"
+  },
+  {
     "date": "2026-12-04-3",
     "label": "Before the escalation targets and the routing switch"
   },

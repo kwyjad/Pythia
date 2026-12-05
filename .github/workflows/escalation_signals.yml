@@ -25,6 +25,9 @@ on:
     paths:
       - "pythia/tools/escalation_events.py"
       - "pythia/tools/escalation_signals.py"
+      - "pythia/tools/escalation_features.py"
+      - "pythia/tools/country_adjacency.py"
+      - "resolver/data/country_adjacency.csv"
       - ".github/workflows/escalation_signals.yml"
 
 permissions:
