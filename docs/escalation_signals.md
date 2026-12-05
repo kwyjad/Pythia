@@ -527,8 +527,28 @@ five-year history from the Mac (prompt 8 Part F) is stored. The screen's second
 version adds the coded features and is reported on test months after the cutoff
 only; production stays on the first version.
 
-The coding was not run from the build environment (no API key). The agreement
-rate and the contamination verdict are filled in below once the backfill has run.
+**First coding (run 47478292177, 5 December 2026).** 1,642 of the 1,672 CrisisWatch
+entries and 1,050 ACE grounding packs were coded, USD 7.98 in `llm_calls`. In the
+CrisisWatch entries the model answered yes 562 times and 547 passed the check. In the
+grounding packs only 7 of 149 passed: a pack is not dated to one month and its quotes
+rarely name a date, so the check rejects its yes answers by design. The yes
+answers that passed, by item: mobilisation 253, disputed election or transition 88,
+ceasefire broken 58, capital or city attacked 56, territory seized 48, incitement 20,
+mission leaving 19, new armed actor 7.
+
+**Version 2 equals version 1.** No coded feature reaches the 50% training-coverage
+rule: the coded editions start in 2021-12, and training ends in 2021. Until the
+five-year CrisisWatch history is stored, the precursors cannot enter the screen.
+
+**Contamination: cannot be judged.** In months with coded editions, 0 onset
+episodes and 1 major escalation fall before Haiku 4.5's July 2025 cutoff (2 and 3
+after). After the cutoff, major-escalation rows with a precursor saw the event 2.0% of
+the time against 1.5% without (150 and 269 rows); no onset row with a precursor saw one.
+
+**Agreement: not yet measured.** The first check ran out of its time limit without
+reporting, because it sampled every coded document and yes answers are sparse. It now
+samples only documents with a yes, stops at 45 minutes and reports what it has; it is
+rerun on its own.
 
 ## Part C: the judge (shadow)
 
@@ -570,8 +590,9 @@ list every recent episode as a miss with the reason "no screen row".
 ## Cost
 
 No model call in the screen. Precursor coding: about 80 CrisisWatch entries and
-the ACE grounding packs a month on Haiku 4.5, estimated USD 1 to 1.5, capped at 3.
+about 175 ACE grounding packs a month on Haiku 4.5, measured at about USD 0.002 a
+CrisisWatch entry and 0.003 a pack, so about USD 0.7 a month, capped at 3.
 The judge: 24 calls a run, estimated USD 1.4 (Opus 5.5 about 0.08 a call, GPT-6.1
 Sol about 0.04), capped at 5. Added cost per forecast run: about USD 1.5, plus
-about USD 1.3 in Resolver Update. D1, if switched on: up to 8 Track 2 calls,
+about USD 0.7 in Resolver Update. D1, if switched on: up to 8 Track 2 calls,
 about USD 0.15.

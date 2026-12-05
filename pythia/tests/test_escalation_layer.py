@@ -220,6 +220,8 @@ def test_agreement_counts_items(tmp_path):
     assert rep["documents"] == 1 and rep["items_compared"] == len(ep.CHECKLIST)
     assert rep["per_item"]["territory_seized"]["agree"] == 0
     assert rep["agreement"] == pytest.approx((len(ep.CHECKLIST) - 1) / len(ep.CHECKLIST))
+    assert rep["stopped_by"] is None                        # ran out of documents, not of time
+    assert ep.agreement(con, n_items=5, call=_fake_coder({}), max_docs=0, max_minutes=1e-9)["documents"] == 0
 
 
 def test_contamination_needs_episodes_on_both_sides():

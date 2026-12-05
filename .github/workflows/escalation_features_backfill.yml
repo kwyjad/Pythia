@@ -190,7 +190,7 @@ jobs:
           set -o pipefail
           mkdir -p diagnostics
           timeout 55m python -m pythia.tools.escalation_precursors check --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
-            --n 100 --max-usd 3 --out diagnostics/escalation_precursors_check.json \
+            --n 100 --max-usd 3 --max-minutes 45 --out diagnostics/escalation_precursors_check.json \
             2>&1 | tee diagnostics/escalation_precursors_check.log \
             || echo "::warning title=Escalation precursors::agreement check failed"
 
