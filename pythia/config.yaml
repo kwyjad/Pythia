@@ -111,6 +111,12 @@ llm:
       label: "Reliable knowledge cutoff (training data cutoff also Jun 2026)"
       source: "https://platform.claude.com/docs/en/about-claude/models/overview"
       read_on: "2026-11-30"
+    claude-haiku-4-5-20251001:
+      cutoff: "2025-02"
+      training_cutoff: "2025-07"
+      label: "Reliable knowledge cutoff Feb 2025; training data cutoff Jul 2025"
+      source: "https://platform.claude.com/docs/en/models/haiku-4-5/overview"
+      read_on: "2026-12-05"
 
   # Active profile: "prod" (frontier).
   # Override via PYTHIA_LLM_PROFILE env var.
@@ -209,6 +215,17 @@ llm:
         # output_config.effort (PYTHIA_INTERPRETER_THINKING, default high)
         # and never sends temperature (the opus-5-5 prefix guard drops it).
         interpreter:      claude
+        # --- Escalation layer (prompt 9, Dec 2026) ---
+        # Precursor checklist coded from CrisisWatch text: a transcription
+        # task with a code check on every yes (pythia/tools/escalation_precursors.py).
+        escalation_precursors: anthropic:claude-haiku-4-5-20251001
+        # A second family for the 100-item agreement check.
+        escalation_precursors_check: gemini_flash
+        # The narrow question for the screen's top 12 (pythia/tools/escalation_judge.py):
+        # the strongest ensemble member, and Sibyl's model. Both are Claude
+        # Opus 5.5 today, so the second reader is Sibyl's shadow model.
+        escalation_judge: claude
+        escalation_judge_second: gpt
 
       # Call parameters for roles that need their own (roles map to an alias
       # only). Env overrides win where noted.
@@ -246,6 +263,20 @@ forecaster:
   # calibration chain reads it to keep the two routed populations apart.
   ace_routing:
     from: "2027-02"
+  # The escalation layer (prompt 9, pythia/escalation_flags.py). Each flag is
+  # read env first (PYTHIA_ESCALATION_<NAME>), then here, then off. Here as
+  # well as in the two production workflows because the Interpreter, the
+  # calibration chain and the API carry no workflow env. Values: off | shadow
+  # | on. "questions" and "watch" go live only once the screen passes its
+  # backtest (escalation_screen_models.passes) AND the owner sets them on;
+  # "routing" and "tail" were not built (the screen did not beat the pool on
+  # 5 Dec 2026). The judge runs in shadow: answers stored and scored, never used.
+  escalation:
+    questions: "off"
+    questions_top_n: 8
+    watch: "off"
+    judge: "shadow"
+    judge_top_n: 12
   primary_aggregate:
     default: ["ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"]
     overrides:

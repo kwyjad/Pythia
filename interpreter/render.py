@@ -1142,6 +1142,29 @@ def render_markdown(
                 f"{item.get('metric')}{suffix}"
             )
         lines.append("")
+    esc = extras.get("escalation_watch") or []
+    if esc:
+        lines += ["", "### Escalation watch", "",
+                  "The countries the escalation screen gives the highest chance of conflict "
+                  "onset or major escalation in the next three months. The screen is a "
+                  "statistical model, not a forecast question; each line says how often, "
+                  "on past data, the screen's alerts at that level were followed by the event.", ""]
+        for e in esc:
+            p = e.get("probability")
+            hr, n = e.get("hit_rate"), e.get("hit_rate_n")
+            line = f"- {e.get('country')}, {e.get('event')} ({e.get('window')}): "
+            line += "chance not available" if p is None else f"{float(p):.0%} chance"
+            if hr is not None and n:
+                line += f"; at this level the event followed {float(hr):.0%} of {n} past alerts"
+            reasons = e.get("reasons") or []
+            if reasons:
+                line += "; main reasons: " + ", ".join(str(x) for x in reasons)
+            reading = e.get("model_reading") or {}
+            if reading.get("probabilities"):
+                vals = ", ".join(f"{float(v):.0%}" for v in reading["probabilities"].values())
+                line += f". {reading.get('label') or 'A language model'} put it at {vals}"
+            lines.append(line + ".")
+        lines.append("")
     if provenance:
         lines += ["", "### Run provenance", ""]
         for key, value in provenance.items():

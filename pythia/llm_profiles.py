@@ -51,6 +51,10 @@ _ROLE_FALLBACKS: Dict[str, str] = {
     "sibyl_extraction": "anthropic:claude-haiku-4-5-20251001",
     "evidence_dating": "anthropic:claude-haiku-4-5-20251001",
     "interpreter": "anthropic:claude-opus-5-5",
+    "escalation_precursors": "anthropic:claude-haiku-4-5-20251001",
+    "escalation_precursors_check": "google:gemini-3.8-flash",
+    "escalation_judge": "anthropic:claude-opus-5-5",
+    "escalation_judge_second": "openai:gpt-6.1-sol",
 }
 
 

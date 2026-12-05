@@ -2034,6 +2034,16 @@ def build_bundle(
             try:
                 mri_path = staging / _mri.FILE_NAME
                 doc = json.loads(mri_path.read_text(encoding="utf-8"))
+                # The escalation layer's follow-up (prompt 9 Part E): events
+                # this round, what the screen ranked them, the misses.
+                try:
+                    from pythia.tools import escalation_followup as _esc
+
+                    sec = _esc.write_bundle_files(con, staging)
+                    doc["escalation"] = {**sec, "source": "escalation/round.json"}
+                except Exception as exc:  # noqa: BLE001
+                    doc["escalation"] = {"stub": True, "reason": f"{type(exc).__name__}: {exc}",
+                                         "fallback_file": "escalation/round.json"}
                 doc["experiments_followup"] = (
                     {"rows": followup.get("rows") or [], "source": _efu.FOLLOWUP_FILE}
                     if not followup.get("error")

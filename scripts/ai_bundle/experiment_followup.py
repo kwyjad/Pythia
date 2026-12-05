@@ -477,12 +477,30 @@ def measure_count_sql(con, m: Mapping[str, Any]) -> Dict[str, Any]:
             "counts_only": True}
 
 
+def measure_paired_sql(con, m: Mapping[str, Any]) -> Dict[str, Any]:
+    """A paired comparison whose rows come from SQL returning ``(unit, a_score,
+    b_score)``, lower better (Dec 2026, the escalation layer: binary Brier of
+    the screen, the pool and the judges on ``escalation_outcomes``). Units are
+    resampled whole; a missing table reads as no data."""
+    try:
+        rows = con.execute(str(m["sql"])).fetchall()
+    except Exception as exc:  # noqa: BLE001
+        return {"by_arm": {}, "stamped": 0, "paired": True, "reason": f"paired query failed: {type(exc).__name__}"}
+    by_q: Dict[str, List[float]] = {}
+    for unit, a_s, b_s in rows:
+        if a_s is None or b_s is None:
+            continue
+        by_q.setdefault(str(unit), []).append(float(a_s) - float(b_s))
+    return {"by_arm": {m["a"]: by_q, m["b"]: by_q}, "paired_diffs": by_q, "stamped": len(rows), "paired": True}
+
+
 MEASURES = {
     "arm_column": measure_arm_column,
     "paired_models": measure_paired_models,
     "paired_suffix": measure_paired_suffix,
     "lane": measure_lane,
     "count_sql": measure_count_sql,
+    "paired_sql": measure_paired_sql,
 }
 
 
@@ -617,7 +635,7 @@ def project_round(*, n_now: Mapping[str, int], pending: Mapping[str, List[str]],
 
 def _arm_labels(entry: Mapping[str, Any], res: Mapping[str, Any]) -> Tuple[str, str]:
     m = entry.get("measure") or {}
-    if m.get("kind") in ("arm_column", "paired_models"):
+    if m.get("kind") in ("arm_column", "paired_models", "paired_sql"):
         return str(m.get("a")), str(m.get("b"))
     if m.get("kind") == "paired_suffix":
         return "corrected", "uncorrected"
@@ -726,14 +744,14 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
 
     # Rounds spent past the threshold, and the projection.
     crossed = None
-    if not res.get("counts_only"):
+    if not res.get("counts_only") and m.get("kind") != "paired_sql":
         by = res.get("by_arm") or {}
         qa, qb = list((by.get(a) or {}).keys()), list((by.get(b) or {}).keys())
         first_by_q = _first_months(con, sorted(set(qa) | set(qb)))
         crossed = _crossing_round(first_by_q, qa, qb, min_n, bool(res.get("paired")))
     if crossed:
         row["rounds_in_decide"] = max(0, _months_between(crossed, round_ym))
-    if n_min < min_n and not res.get("counts_only"):
+    if n_min < min_n and not res.get("counts_only") and m.get("kind") != "paired_sql":
         arm_vals = [x for x in (a, b) if x] if m.get("kind") == "arm_column" else []
         pend = _pending_rounds(con, m, arm_vals)
         if m.get("kind") == "arm_column":
@@ -1256,7 +1274,7 @@ import re as _re
 #: A production workflow env var that looks like an experiment switch.
 EXPERIMENT_FLAG_RE = _re.compile(
     r"^\s*((?:PYTHIA|SIBYL)_[A-Z0-9_]*(?:_SHARE|_ARM|EXPERIMENT[A-Z_]*|_SHADOW[A-Z_]*|"
-    r"_LANES[A-Z_]*|ANCHORED_POOL|RECALIBRATION_MODE|_GUIDANCE|CARRYOVER|_PACK_ENABLED))\s*:",
+    r"_LANES[A-Z_]*|ANCHORED_POOL|RECALIBRATION_MODE|_GUIDANCE|CARRYOVER|_PACK_ENABLED|ESCALATION_[A-Z_]+))\s*:",
     _re.MULTILINE,
 )
 PRODUCTION_WORKFLOWS = (

@@ -272,6 +272,18 @@ jobs:
           python -m pythia.tools.outside_forecasts --db-url "${RESOLVER_DB_URL}" \
             --report-json diagnostics/outside_forecast_hit_rates.json
 
+      # The escalation layer's outcomes (prompt 9 Part E): every screen row,
+      # judge answer and pool baseline whose three target months are now known,
+      # with the outcome. The register's promotion rules read this table in the
+      # bundle's experiment follow-up below. Non-fatal.
+      - name: Escalation outcomes
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p diagnostics
+          python -m pythia.tools.escalation_followup outcomes --db "${RESOLVER_DB_URL#duckdb:///}" \
+            --out diagnostics/escalation_outcomes.json || true
+
       # stage_health windows its cost rollup on this — llm_calls accumulates
       # in the travelling DB, so without a start marker the interpreter step
       # below could only be costed as "the DB's cumulative spend".

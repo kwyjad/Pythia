@@ -143,6 +143,7 @@ export const PHASE_ORDER = [
   "sibyl",
   "resolution",
   "interpreter",
+  "escalation",
   "other",
 ] as const;
 
@@ -156,6 +157,7 @@ export const PHASE_LABELS: Record<string, string> = {
   sibyl: "Sibyl",
   resolution: "PA resolution",
   interpreter: "Interpreter",
+  escalation: "Escalation judge",
   other: "Other",
 };
 
@@ -172,6 +174,7 @@ export const PHASE_COLORS: Record<string, string> = {
   sibyl: "#4a3aa7",
   resolution: "#8a5a2b",
   interpreter: "#0e7f8c",
+  escalation: "#6b6b6b",
   other: "#e34948",
 };
 

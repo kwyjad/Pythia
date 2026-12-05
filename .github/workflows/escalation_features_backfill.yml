@@ -13,6 +13,13 @@
 #              Council Report's monthly forecasts, the electoral calendar;
 #              a model transcribes with a quote that must hold the date;
 #              capped at `trigger_max_usd`.
+#   precursors the escalation precursor checklist (prompt 9 Part B) coded by a
+#              model from every CrisisWatch edition held and ACE grounding;
+#              capped at `trigger_max_usd`; a coded document is skipped.
+#   agreement  the 100-item agreement check against a second model
+#              (writes nothing to the DB; the report is the artifact).
+#   screen     the escalation screen backtest and this month's scores
+#              (prompt 9 Part A; also run monthly by Resolver Update).
 #   acled      ACLED events from `since` (default 2018-01) summarised by country
 #              and month, one API year at a time; years already stored are
 #              skipped unless `force`, so a run cut short is resumed by the next.
@@ -28,7 +35,7 @@ name: Escalation Features Backfill
   workflow_dispatch:
     inputs:
       parts:
-        description: "Comma-separated: acled, cf, triggers"
+        description: "Comma-separated: acled, cf, triggers, precursors, agreement, screen"
         required: false
         default: "acled,cf,triggers"
       since:
@@ -158,6 +165,46 @@ jobs:
             2>&1 | tee diagnostics/conflict_triggers_backfill.log \
             || echo "::warning title=Conflict triggers::extraction failed"
 
+      - name: Escalation precursors (history)
+        if: ${{ contains(env.PARTS, 'precursors') }}
+        continue-on-error: true
+        timeout-minutes: 120
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          timeout 115m python -m pythia.tools.escalation_precursors code --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --max-usd "${TRIGGER_MAX_USD:-15}" --out diagnostics/escalation_precursors_backfill.json \
+            2>&1 | tee diagnostics/escalation_precursors_backfill.log \
+            || echo "::warning title=Escalation precursors::coding failed or stopped (resumable)"
+
+      - name: Escalation precursors (agreement check)
+        if: ${{ contains(env.PARTS, 'agreement') }}
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          timeout 55m python -m pythia.tools.escalation_precursors check --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --n 100 --max-usd 3 --out diagnostics/escalation_precursors_check.json \
+            2>&1 | tee diagnostics/escalation_precursors_check.log \
+            || echo "::warning title=Escalation precursors::agreement check failed"
+
+      - name: Escalation screen (backtest and this month)
+        if: ${{ contains(env.PARTS, 'screen') }}
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          timeout 37m python -m pythia.tools.escalation_screen monthly --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --out-dir diagnostics/escalation_screen 2>&1 | tee diagnostics/escalation_screen.log \
+            || echo "::warning title=Escalation screen::run failed"
+
       - name: ACLED event features
         if: ${{ contains(env.PARTS, 'acled') }}
         continue-on-error: true
@@ -189,6 +236,12 @@ jobs:
             diagnostics/cf_history_backfill.log
             diagnostics/conflict_triggers_backfill.json
             diagnostics/conflict_triggers_backfill.log
+            diagnostics/escalation_precursors_backfill.json
+            diagnostics/escalation_precursors_backfill.log
+            diagnostics/escalation_precursors_check.json
+            diagnostics/escalation_precursors_check.log
+            diagnostics/escalation_screen
+            diagnostics/escalation_screen.log
           if-no-files-found: warn
 
       - name: Refuse to upload over a newer canonical DB

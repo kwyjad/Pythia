@@ -386,12 +386,46 @@ def cf_history_group(con, frame: List[Dict[str, Any]]) -> Dict[str, str]:
     return labels
 
 
+# ---------------------------------------------------------------------------
+# Prompt 9 Part B: precursors coded from CrisisWatch by a model
+# ---------------------------------------------------------------------------
+
+def precursors_group(con, frame: List[Dict[str, Any]]) -> Dict[str, str]:
+    """``cw:<item>`` (1 when a VERIFIED yes stands for the level month, 0 when
+    the month was coded and it does not) and ``cw:count``, from
+    ``escalation_precursors`` (pythia/tools/escalation_precursors.py), read
+    only where ``known_at`` is on or before the forecast day. Months not
+    coded carry no value, never zero."""
+    if not _table_exists(con, "escalation_precursors"):
+        return {}
+    from pythia.tools.escalation_precursors import CHECKLIST
+
+    rows = con.execute("SELECT upper(iso3), month, item, verified, known_at FROM escalation_precursors").fetchall()
+    coded: Dict[Tuple[str, str], Tuple[Optional[date], Dict[str, int]]] = {}
+    for iso, ym, item, ver, known in rows:
+        k = (str(iso), str(ym))
+        kd, items = coded.get(k, (_as_date(known), {}))
+        items[str(item)] = max(items.get(str(item), 0), int(bool(ver)))
+        coded[k] = (kd, items)
+    labels = {f"cw:{k}": f"precursor coded from CrisisWatch: {v}" for k, v in CHECKLIST.items()}
+    labels["cw:count"] = "precursors coded from CrisisWatch, count"
+    for d in frame:
+        hit = coded.get((d["iso3"], ee.ym_add(d["month"], -1)))
+        if not hit or hit[0] is None or hit[0] > forecast_day(d["month"]):
+            continue
+        for k in CHECKLIST:
+            d[f"cw:{k}"] = float(hit[1].get(k, 0))
+        d["cw:count"] = float(sum(hit[1].get(k, 0) for k in CHECKLIST))
+    return labels
+
+
 GROUPS: Dict[str, Callable[..., Dict[str, str]]] = {
     "acled": acled_group,
     "neighbours": neighbours_group,
     "stress": stress_group,
     "triggers": triggers_group,
     "cf_history": cf_history_group,
+    "precursors": precursors_group,
 }
 
 

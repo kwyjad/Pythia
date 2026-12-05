@@ -223,6 +223,13 @@ env:
   # written and scored as comparison rows. Unset both to revert. Keep in lockstep.
   PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1: "ensemble_anchored_v2"
   PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T2: "track2_anchored_v2"
+  # The escalation layer (prompt 9, pythia/escalation_flags.py). Every flag is
+  # off in code; these match forecaster.escalation in pythia/config.yaml (keep in
+  # lockstep, a test holds it). "questions" and "watch" act only once the screen
+  # passes its backtest and the owner sets them on; the judge runs in shadow.
+  PYTHIA_ESCALATION_QUESTIONS: "off"
+  PYTHIA_ESCALATION_WATCH: "off"
+  PYTHIA_ESCALATION_JUDGE: "shadow"
   # Which ACE/FATALITIES questions go to Track 1 (Dec 2026, Part H,
   # pythia/tools/ace_routing.py): "rc" (the regime-change flag) or
   # "baseline_uncertainty" (where the reference pool is least sure, same

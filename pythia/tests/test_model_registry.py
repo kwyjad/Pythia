@@ -52,6 +52,10 @@ CONSUMED_ROLES = [
     "sibyl_extraction",
     "evidence_dating",
     "interpreter",
+    "escalation_precursors",
+    "escalation_precursors_check",
+    "escalation_judge",
+    "escalation_judge_second",
 ]
 
 
