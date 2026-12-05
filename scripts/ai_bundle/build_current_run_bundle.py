@@ -1983,6 +1983,17 @@ def build_bundle(
         write_json(staging / "sibyl.json", sibyl_section)
         write_json(staging / "sector_comparison.json", sector_block)
         write_json(staging / "performance_outlook.json", outlook)
+        # The escalation watch list (prompt 9 Part D4): written only while
+        # PYTHIA_ESCALATION_WATCH is on and the newest screen model passed
+        # its backtest. Generated; the report's model never writes it.
+        try:
+            from pythia.tools.escalation_followup import watch_list
+
+            watch = watch_list(con)
+            if watch.get("active") and watch.get("entries"):
+                write_json(staging / "escalation_watch.json", watch)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[warn] escalation watch list not built: {exc!r}")
         write_json(
             staging / "decision_calendar.json",
             {

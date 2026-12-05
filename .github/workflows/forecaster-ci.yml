@@ -50,6 +50,7 @@ on:
       - "docs/experiments_register.yml"
       - "pythia/forecast_names.py"
       - "pythia/primary_aggregate.py"
+      - "pythia/escalation_flags.py"
       - "pythia/data/hindcast_pinned/**"
       - ".github/workflows/anchored_pool_backfill.yml"
       # Prompt 7 (Dec 2026): the escalation targets' workflow, and the routing
@@ -477,6 +478,7 @@ jobs:
             pythia/tests/test_conflict_batch4.py \
             pythia/tests/test_escalation_targets.py \
             pythia/tests/test_escalation_features.py \
+            pythia/tests/test_escalation_layer.py \
             forecaster/tests/test_prompt_variants.py \
             forecaster/tests/test_batch3_lanes_e2e.py \
             pythia/tests/test_hindcast_batch3.py \

@@ -1363,3 +1363,231 @@ experiments:
       sql: |
         SELECT CAST(year AS VARCHAR) AS arm, COUNT(*) FROM crisiswatch_entries GROUP BY 1
       stamped_sql: "SELECT COUNT(*) FROM crisiswatch_entries"
+
+  # --- The escalation layer (prompt 9, Dec 2026) ---------------------------
+  - id: escalation_screen
+    title: The escalation screen against the reference pool's own probability, live
+    status: running
+    hypothesis: >-
+      A calibrated model on the pool's probability, the routing measures and the prompt-8
+      features predicts onset and major escalation within three months better (binary Brier)
+      than the pool alone through the same pipeline.
+    origin: Prompt 9, Part A (pythia/tools/escalation_screen.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: country
+    arms: {model_name: [escalation_screen, pool_calibrated]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: brier
+    comparison: screen probability minus the pool through the same pipeline, binary Brier on escalation_outcomes
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 60, rule: interval_below_zero}
+      watch: true
+      on_trigger: "propose switching PYTHIA_ESCALATION_QUESTIONS and PYTHIA_ESCALATION_WATCH on, and building the routing and tail uses (owner decision)"
+      review_by: "2027-06-15"
+      proposed: true
+      note: >-
+        The backtest is refitted every Resolver Update (escalation_screen_models.passes; test
+        period from 2024, growing). On the canonical DB of 5 Dec 2026 it did not pass: onset
+        Brier skill +0.12 against the pool, interval [-0.00071, +0.00013] on 4 test episodes;
+        major escalation worse, +0.00169 [+0.00065, +0.00293] on 10. Live rows start with the
+        11 Dec 2026 Resolver Update and first resolve in March 2027. Units are countries.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: paired_sql
+      a: escalation_screen
+      b: pool_calibrated
+      judged_in: "escalation_screen_backtest.md (Resolver Update diagnostics) and escalation/round.json"
+      sql: |
+        SELECT iso3, power(screen_probability - outcome, 2), power(pool_calibrated - outcome, 2)
+        FROM escalation_outcomes WHERE pool_calibrated IS NOT NULL AND screen_probability IS NOT NULL
+
+  - id: escalation_judge_shadow
+    title: The judge's probability against the screen's, for the screen's top 12 (shadow)
+    status: running
+    hypothesis: >-
+      Asked whether the escalation has started where the data do not yet show it, the strongest
+      ensemble member gives a better probability of onset or major escalation than the screen.
+    origin: Prompt 9, Part C (pythia/tools/escalation_judge.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: country-month
+    arms: {model_name: [escalation_judge, escalation_screen]}
+    flag: {name: PYTHIA_ESCALATION_JUDGE, production: shadow}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: brier
+    comparison: judge probability minus screen probability, binary Brier, scored country-months
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 60, rule: interval_below_zero}
+      watch: true
+      on_trigger: "propose publishing a blend of the screen and the judge (owner decision)"
+      review_by: "2027-09-15"
+      proposed: true
+      note: >-
+        Two readers: escalation_judge (Claude Opus 5.5, the strongest member) and
+        escalation_judge_second. The prompt named Sibyl's model as the second; Sibyl's model is
+        also Claude Opus 5.5, so the second reader is Sibyl's shadow model (GPT-6.1 Sol), scored in
+        escalation_judge_second_shadow. Capped at USD 5 a run.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: paired_sql
+      a: escalation_judge
+      b: escalation_screen
+      judged_in: "escalation/round.json in the scored bundle"
+      sql: |
+        SELECT iso3 || ':' || month || ':' || event, power(judge_probability - outcome, 2),
+               power(screen_probability - outcome, 2)
+        FROM escalation_outcomes WHERE judge_probability IS NOT NULL
+      stamped_sql: "SELECT COUNT(*) FROM escalation_judgements WHERE NOT COALESCE(is_test, FALSE)"
+
+  - id: escalation_judge_second_shadow
+    title: The second judge (Sibyl's shadow model) against the screen (shadow)
+    status: running
+    hypothesis: As escalation_judge_shadow, for the second reader.
+    origin: Prompt 9, Part C (pythia/tools/escalation_judge.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: country-month
+    arms: {model_name: [escalation_judge_second, escalation_screen]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: brier
+    comparison: second judge's probability minus the screen's, binary Brier
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 60, rule: interval_below_zero}
+      watch: true
+      on_trigger: "propose publishing a blend of the screen and the second judge (owner decision)"
+      review_by: "2027-09-15"
+      proposed: true
+      note: Runs under PYTHIA_ESCALATION_JUDGE with the first reader.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: paired_sql
+      a: escalation_judge_second
+      b: escalation_screen
+      judged_in: "escalation/round.json in the scored bundle"
+      sql: |
+        SELECT iso3 || ':' || month || ':' || event, power(judge_second_probability - outcome, 2),
+               power(screen_probability - outcome, 2)
+        FROM escalation_outcomes WHERE judge_second_probability IS NOT NULL
+      stamped_sql: "SELECT COUNT(*) FROM escalation_judgements WHERE NOT COALESCE(is_test, FALSE)"
+
+  - id: escalation_questions
+    title: Questions for the screen's top countries (Part D1)
+    status: planned
+    hypothesis: >-
+      Asking an ACE/FATALITIES question of every country in the screen's top 8 for either event
+      puts Fred's forecasts where onsets and escalations happen that the horizon scan would miss.
+    origin: Prompt 9, Part D1 (scripts/create_questions_from_triage.py::_add_escalation_questions)
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    unit: question
+    arms: {model_name: [escalation_screen]}
+    flag: {name: PYTHIA_ESCALATION_QUESTIONS, production: "off"}
+    first_run: {date: null, run_id: null}
+    metric: brier
+    comparison: none until switched on; then the follow-up's misses outside the top 20
+    stopping_rule:
+      min_n_per_arm: 0
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+      note: >-
+        Switch on once the screen passes (escalation_screen_models.passes, judged on its test
+        period), with the owner's approval. The code acts only while both hold. At most 8 added
+        questions a run, on Track 2; the cost is reported in diagnostics/escalation_questions__<run>.json.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: none
+    measure:
+      kind: count_sql
+      judged_in: "escalation_screen_backtest.md"
+      sql: |
+        SELECT CAST(passes AS VARCHAR) AS arm, COUNT(*) FROM escalation_screen_models GROUP BY 1
+
+  - id: escalation_watch
+    title: The escalation watch list in the Interpreter (Part D4)
+    status: planned
+    hypothesis: A short, calibrated watch list warns readers of onsets and major escalations the forecast body misses.
+    origin: Prompt 9, Part D4 (pythia/tools/escalation_followup.py::watch_list, interpreter/render.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: country-month
+    arms: {model_name: [escalation_screen]}
+    flag: {name: PYTHIA_ESCALATION_WATCH, production: "off"}
+    first_run: {date: null, run_id: null}
+    metric: brier
+    comparison: none until switched on; the follow-up records whether each event was on the list
+    stopping_rule:
+      min_n_per_arm: 0
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+      note: Behind its flag until the screen passes; the code checks both.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: none
+    measure:
+      kind: count_sql
+      judged_in: "escalation/round.json"
+      sql: |
+        SELECT CAST(passes AS VARCHAR) AS arm, COUNT(*) FROM escalation_screen_models GROUP BY 1
+
+  - id: escalation_routing
+    title: Track 1 places and Sibyl's conflict slots to the screen's top countries (Part D2, not built)
+    status: planned
+    hypothesis: Within uncertainty routing, the screen's top countries gain most from the full ensemble and Sibyl.
+    origin: Prompt 9, Part D2
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: question
+    arms: {model_name: [escalation_screen]}
+    flag: {name: null, production: null}
+    first_run: {date: null, run_id: null}
+    metric: rps
+    comparison: not built
+    stopping_rule:
+      min_n_per_arm: 0
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+      note: >-
+        Not built: the prompt stops Part D2 while the screen does not beat the pool's own
+        probability, and on 5 Dec 2026 it did not. Build it when escalation_screen reads decide_now.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: none
+    measure:
+      kind: count_sql
+      judged_in: "escalation_screen_backtest.md"
+      sql: |
+        SELECT CAST(passes AS VARCHAR) AS arm, COUNT(*) FROM escalation_screen_models GROUP BY 1
+
+  - id: escalation_tail
+    title: The upper tail of the published SPD set to the screen's probability (Part D3, not built)
+    status: planned
+    hypothesis: >-
+      Reshaping the mass at b+2 and above to the screen's calibrated probability of major
+      escalation improves the published conflict-death forecast on all months and on escalation months.
+    origin: Prompt 9, Part D3
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: paired question
+    arms: {model_name: [escalation_tail, published]}
+    flag: {name: null, production: null}
+    first_run: {date: null, run_id: null}
+    metric: rps
+    comparison: not built
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+      note: >-
+        Not built, for the same reason as escalation_routing. When built: PYTHIA_ESCALATION_TAIL
+        (off | shadow | on, production shadow), rows <primary>__esc_tail, promotion after 60 live
+        paired questions if better on all months and on major-escalation months.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: none
+    measure:
+      kind: count_sql
+      judged_in: "escalation_screen_backtest.md"
+      sql: |
+        SELECT CAST(passes AS VARCHAR) AS arm, COUNT(*) FROM escalation_screen_models GROUP BY 1

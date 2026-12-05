@@ -282,6 +282,34 @@ def blend_note(row: dict[str, Any]) -> str | None:
     )
 
 
+def _escalation_watch_lines(watch: dict[str, Any]) -> list[dict[str, Any]]:
+    """One plain entry per country on the escalation watch list: name, event,
+    probability, how often alerts at that level were followed by the event on
+    test data, the screen's reasons, and any model reading, labelled."""
+    out: list[dict[str, Any]] = []
+    if not watch.get("active"):
+        return out
+    for e in watch.get("entries") or []:
+        hr = e.get("hit_rate_at_level") or {}
+        try:
+            country = names.country_name(str(e.get("iso3")))
+        except Exception:  # noqa: BLE001
+            country = str(e.get("iso3"))
+        reading = e.get("model_reading") or {}
+        probs = reading.get("probabilities") or {}
+        out.append({
+            "country": country,
+            "event": "conflict onset" if e.get("event") == "onset" else "major escalation",
+            "window": f"{(e.get('targets') or ['?'])[0]} to {(e.get('targets') or ['?'])[-1]}",
+            "probability": e.get("probability"),
+            "hit_rate": hr.get("observed"), "hit_rate_n": hr.get("n"),
+            "reasons": list(e.get("reasons") or [])[:3],
+            "model_reading": ({"label": reading.get("label"),
+                               "probabilities": probs} if probs else None),
+        })
+    return out
+
+
 def report_extras(pack: Pack) -> dict[str, Any]:
     """The pieces the report states about ITSELF, generated not written.
 
@@ -318,7 +346,11 @@ def report_extras(pack: Pack) -> dict[str, Any]:
     }
     blind = _json_file(pack, "blind_spots.json")
     deltas = _json_file(pack, "deltas.json")
+    watch = _json_file(pack, "escalation_watch.json")
     return {
+        # The escalation watch list (prompt 9 Part D4). Present only when the
+        # bundle wrote it (flag on and the screen passed). Generated.
+        "escalation_watch": _escalation_watch_lines(watch),
         "issue_line": _issue_line(pack),
         "selection_panel": panels.selection_panel(counts),
         "question_table": panels.question_table(rows),

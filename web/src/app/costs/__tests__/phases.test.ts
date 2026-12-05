@@ -16,6 +16,7 @@ const CANONICAL_PHASES = [
   "sibyl",
   "resolution",
   "interpreter",
+  "escalation",
   "other",
 ];
 

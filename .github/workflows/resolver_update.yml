@@ -1373,6 +1373,35 @@ jobs:
             echo "WARNING: CrisisWatch store failed (non-fatal)"
           fi
 
+      # The escalation layer (prompt 9). Part B: the precursor checklist,
+      # coded by a model from the newest CrisisWatch editions (and ACE grounding),
+      # every yes checked against the text; a document already coded is never
+      # coded again. Capped at USD 3. Part A: the escalation screen, refitted on
+      # history and scored for this month's forecast (month = this run's month),
+      # stored in escalation_screen. Both non-fatal.
+      - name: "Phase 4: Escalation precursors (CrisisWatch, coded)"
+        timeout-minutes: 20
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'crisiswatch') || contains(inputs.only_connector, 'escalation') }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 17m python -m pythia.tools.escalation_precursors code --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" \
+            --max-usd 3 --out diagnostics/escalation_precursors.json 2>&1 | tee diagnostics/phase4_escalation_precursors.log \
+            || echo "::warning title=Escalation precursors::coding failed (non-fatal)"
+
+      - name: "Phase 4: Escalation screen"
+        timeout-minutes: 30
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'escalation') || contains(inputs.only_connector, 'acled_client') }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 27m python -m pythia.tools.escalation_screen monthly --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" \
+            --out-dir diagnostics/escalation_screen 2>&1 | tee diagnostics/phase4_escalation_screen.log \
+            || echo "::warning title=Escalation screen::monthly run failed (non-fatal)"
+          if [ -f diagnostics/escalation_screen/escalation_screen_backtest.md ]; then
+            cat diagnostics/escalation_screen/escalation_screen_backtest.md >> "${GITHUB_STEP_SUMMARY}" || true
+          fi
+
       # === PHASE 5: VERIFY + EXPORT ===
       # ACLED's battles-only series was stored as 'fatalities' until Sept
       # 2026, the name ACE/FATALITIES questions resolved from. The adapter no

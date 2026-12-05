@@ -432,3 +432,146 @@ For Kevin, on the Mac:
 The database page's markup could not be checked from the build environment (the
 proxy denies crisisgroup.org); the parser is the live page's, and an empty month
 stops the run rather than writing nothing.
+
+# Prompt 9: an escalation layer (5 December 2026)
+
+Prompts 7 and 8 scored signals one at a time. This one combines them: a
+statistical screen over every country every month, a precursor checklist coded
+from text by a model, a narrow question to two models for the screen's top 12,
+and four uses for the result. Everything starts in shadow; each use has a
+promotion rule in `docs/experiments_register.yml` that the follow-up evaluates
+every scoring round.
+
+Code: `pythia/tools/escalation_screen.py` (Part A),
+`pythia/tools/escalation_precursors.py` (Part B), `pythia/tools/escalation_judge.py`
+(Part C), `pythia/escalation_flags.py` and the hooks in
+`scripts/create_questions_from_triage.py` and the Interpreter (Part D),
+`pythia/tools/escalation_followup.py` (Part E).
+
+## Part A: the screen
+
+One model per event (onset; major escalation), predicting the event in M+1 to
+M+3 from what was known on the 13th of M. Inputs: the logit of the reference
+pool's own probability, always in; the three routing measures; every prompt-8
+feature present (ACLED event features, neighbours, stress, conflictforecast.org
+history, calendar triggers), standardised on the training rows. Features beyond
+the pool enter by forward selection on validation log loss (a 0.5% relative gain
+to enter, eight at most); the ridge strength is chosen on validation too.
+Regularised logistic regression first; depth-two boosted trees were tried and
+lost on validation for both events, so the logistic stands. Calibration is
+Platt on validation: isotonic needs more events than the validation period
+holds (18 event rows for each event). The baseline is the pool alone through
+the same pipeline, so the comparison is what the features add.
+
+Train on targets to 2021, choose on 2022 to 2023, test from 2024, as in prompt 7.
+Canonical DB of 5 December 2026 (after the prompt 8 backfills):
+
+| Event | event rows train / valid / test | features chosen | Brier screen | Brier pool | skill vs pool | screen minus pool [90%] |
+|---|---|---|---|---|---|---|
+| Onset | 14 / 18 / 8 | armed actors in violent events, conflictforecast.org intensity, volatility, deaths in neighbours, new armed actors and their one-month change | 0.00175 | 0.00200 | +0.12 | -0.00024 [-0.00071, +0.00013] |
+| Major escalation | 14 / 18 / 22 | strategic developments (1-month change), admin1 regions with violence (3-month change), conflictforecast.org risk 12m and 3m, admin1 regions with battles, battles (3-month change), neighbour events in 6 months, armed actors | 0.01485 | 0.01316 | -0.13 | +0.00169 [+0.00065, +0.00293] |
+
+| Event | episodes (test) | recall@10 screen / pool | recall@15 | recall@20 | precision@15 | recall@15 minus pool [90%] | lead (months) |
+|---|---|---|---|---|---|---|---|
+| Onset | 4 | 75% / 17% | 75% / 29% | 75% / 52% | 1.5% / 0.2% | +46% [-4%, +100%] | 3.0 / 3.0 |
+| Major escalation | 10 | 40% / 40% | 50% / 50% | 50% / 60% | 2.1% / 2.3% | +0% [-33%, +30%] | 1.6 / 0.6 |
+
+Quiet-country cut: onset rows are quiet by definition, so the onset figures are
+the cut. For major escalation the quiet cut is the lowest base the event admits
+(a six-month median of 5-24 deaths): 2 test episodes, both caught by screen and
+pool alike.
+
+**The screen does not beat the pool's own probability on either event.** On
+onset it is better on every measure, but on 4 test episodes and 8 event rows the
+interval crosses zero. On major escalation it is worse, with the interval
+entirely above zero: the eight features chosen on validation do not carry over,
+and the test reliability shows it (rows scored 0.3 or more: mean 0.51, observed
+0.08). So, as the prompt directs, **Parts D2 (routing) and D3 (the upper tail)
+were not built.** Parts B, C, D1, D4 and E were.
+
+Production: Resolver Update ("Phase 4: Escalation screen") refits the backtest
+every month on the growing history, refits the production model on every month
+with resolved targets except the last 24 (Platt on those 24), scores the current
+forecast month for every at-risk country and stores `escalation_screen` (with
+the pool through the same pipeline, `pool_calibrated`, beside it) and
+`escalation_screen_models` (with `passes`). On 2026-11 it scores 201 countries;
+it took about four minutes.
+
+## Part B: precursors coded by a model
+
+Eight items per country and month: a new armed actor; mobilisation or troop
+movement; a ceasefire or peace deal broken; an election or transition disputed;
+a mission or external force leaving; an attack on a capital or major city; an
+armed group seizing territory; leaders calling for violence. Answered yes, no or
+not stated, each yes with a quote and the date it is about. A code check keeps a
+yes only when the quote is in the source and the date is inside the month (a
+quote that names a day must name one inside the month; an undated quote stands
+only in a source dated to the month, as a CrisisWatch entry is). A failed check
+is stored as not stated with its reason, never as a no.
+
+Sources: CrisisWatch entries and the horizon scanner's grounded ACE evidence.
+Coder: Claude Haiku 4.5 (role `escalation_precursors`); the agreement check codes
+a seeded sample with Gemini 3.8 Flash (role `escalation_precursors_check`).
+Monthly: Resolver Update, after the CrisisWatch store, capped at USD 3. History:
+`escalation_features_backfill.yml`, `parts=precursors`; agreement:
+`parts=agreement`. Haiku 4.5's training data runs to July 2025 (reliable
+knowledge to February 2025, per platform.claude.com, read 5 December 2026, now
+in `llm.knowledge_cutoffs`).
+
+The contamination test compares, on editions before and after July 2025, the
+event rate where a precursor was coded against where none was. Fred holds 21
+CrisisWatch editions (3 from 2021-12 to 2022-02, 18 from 2025-04 to 2026-11, May
+2026 missing), so at most 7 lie before the cutoff and the episodes in those months
+are a handful: the test will most likely read "cannot be judged" until the
+five-year history from the Mac (prompt 8 Part F) is stored. The screen's second
+version adds the coded features and is reported on test months after the cutoff
+only; production stays on the first version.
+
+The coding was not run from the build environment (no API key). The agreement
+rate and the contamination verdict are filled in below once the backfill has run.
+
+## Part C: the judge (shadow)
+
+Each forecast run, the screen's 12 highest countries are put to two models with
+the prompt's own question; the answer is a number and at most three dated
+reasons. The prompt named the strongest ensemble member and Sibyl's model; both
+are Claude Opus 5.5, so the second reader is Sibyl's shadow model, GPT-6.1 Sol.
+Run in the Sibyl job (step "Escalation judge (shadow)"), capped at USD 5, stored
+in `escalation_judgements`, scored against the screen in `escalation_outcomes`.
+Promotion: after 60 scored country-months, a judge whose Brier beats the
+screen's with the interval clear of zero reads `decide_now` with the proposal to
+blend.
+
+## Part D: the uses
+
+| Use | Flag | Production | Built | Promotion rule |
+|---|---|---|---|---|
+| D1 questions for the screen's top 8 per event (at most 8 added, Track 2) | `PYTHIA_ESCALATION_QUESTIONS` | off | yes | on once the screen passes (its backtest, or the live `escalation_screen` row reading `decide_now`), with the owner's approval; the code also refuses to act while the newest model has not passed |
+| D2 Track 1 places and Sibyl's conflict slots | none | | no | build when the screen passes |
+| D3 the upper tail of the published SPD | none (`PYTHIA_ESCALATION_TAIL` when built) | | no | build when the screen passes; then 60 live paired questions, all months and escalation months |
+| D4 escalation watch in the Interpreter | `PYTHIA_ESCALATION_WATCH` | off | yes | as D1 |
+| C the judge | `PYTHIA_ESCALATION_JUDGE` | shadow | yes | 60 scored country-months, interval clear of zero |
+
+Flags are set in `pythia/config.yaml` (`forecaster.escalation`) and in both
+production workflows, held equal by a test.
+
+## Part E: follow-up
+
+Every calibration round rebuilds `escalation_outcomes` (step "Escalation
+outcomes"), and the scored bundle carries `escalation/round.json`,
+`escalation/events.csv` and `escalation/misses.csv`, also under `escalation` in
+`monthly_report_inputs.json`: the onsets and major escalations of the last
+twelve months, those new this round, the screen's rank and probability for the
+country in the forecast month before, whether it was on the watch list, and
+every episode the screen ranked outside its top 20 in the three forecast months
+before (or never scored). The screen scores from 2026-12, so the first rounds
+list every recent episode as a miss with the reason "no screen row".
+
+## Cost
+
+No model call in the screen. Precursor coding: about 80 CrisisWatch entries and
+the ACE grounding packs a month on Haiku 4.5, estimated USD 1 to 1.5, capped at 3.
+The judge: 24 calls a run, estimated USD 1.4 (Opus 5.5 about 0.08 a call, GPT-6.1
+Sol about 0.04), capped at 5. Added cost per forecast run: about USD 1.5, plus
+about USD 1.3 in Resolver Update. D1, if switched on: up to 8 Track 2 calls,
+about USD 0.15.

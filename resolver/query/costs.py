@@ -61,6 +61,7 @@ RUN_RUNTIME_COLUMNS = [
     "sibyl_ms",
     "resolution_ms",
     "interpreter_ms",
+    "escalation_ms",
     "other_ms",
     "total_ms",
 ]
@@ -80,6 +81,7 @@ CANONICAL_PHASES = [
     "sibyl",
     "resolution",
     "interpreter",
+    "escalation",
     "other",
 ]
 
@@ -115,6 +117,10 @@ def phase_group(phase: str | None) -> str:
     # cycle in "other" is exactly how Sibyl's spend went missing once.
     if "interpreter" in value:
         return "interpreter"
+    # The escalation layer's judge (pythia/tools/escalation_judge.py writes
+    # phase='escalation'); before "hs"/"web" so no substring catches it.
+    if value == "escalation" or "escalation_judge" in value:
+        return "escalation"
     if "web" in value:  # web_search, web_research
         return "web_search"
     if value.startswith("hs") or "horizon" in value or "triage" in value:
@@ -627,6 +633,7 @@ def build_run_runtimes(conn, track: int | None = None, include_test: bool = Fals
         "sibyl": "sibyl_ms",
         "resolution": "resolution_ms",
         "interpreter": "interpreter_ms",
+        "escalation": "escalation_ms",
         "other": "other_ms",
     }
     pivot = pivot.rename(columns=phase_columns)

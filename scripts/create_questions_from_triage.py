@@ -13,7 +13,7 @@ import os
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import duckdb
 
@@ -427,6 +427,66 @@ def _write_routing_diagnostic(report: Dict[str, Any], run_id: str) -> None:
         LOG.warning("ACE routing diagnostic not written: %s", exc)
 
 
+def _add_escalation_questions(con, *, run_id: str, triaged_ace: Sequence[str], epoch_label: str,
+                              target_month: Optional[str], opening: date, closing: date,
+                              is_test: bool, today: Optional[date] = None) -> Dict[str, Any]:
+    """Part D1 of the escalation layer (prompt 9): every country in the
+    escalation screen's top N for either event gets an ACE/FATALITIES
+    question, even where the horizon scan raised none. At most N are added a
+    run, on Track 2. Acts only when ``PYTHIA_ESCALATION_QUESTIONS`` /
+    ``forecaster.escalation.questions`` is ``on`` AND the newest screen model
+    passed its backtest; otherwise returns ``{"active": False}``. The report
+    (added countries and the cost estimate) goes to
+    ``diagnostics/escalation_questions__<run>.json``. Never raises."""
+    rep: Dict[str, Any] = {"active": False, "hs_run_id": run_id}
+    try:
+        from pythia import escalation_flags
+        from pythia.tools import escalation_screen as sc
+
+        if not escalation_flags.active("questions", con):
+            rep["reason"] = ("flag off" if escalation_flags.flag("questions") != "on"
+                             else "the newest screen model did not pass its backtest")
+            return rep
+        n = escalation_flags.setting("questions_top_n", 8)
+        t = today or date.today()
+        rows = sc.latest(con, f"{t.year:04d}-{t.month:02d}")
+        have = {str(i).upper() for i in triaged_ace}
+        cands = [iso for iso in sc.top_countries(rows, n, per_event=True) if iso not in have][:n]
+        rep.update({"active": True, "screen_month": rows[0]["month"] if rows else None, "top_n": n,
+                    "already_asked": sorted(have & set(sc.top_countries(rows, n))), "added": []})
+        for iso in cands:
+            prob = max(float(r["probability"]) for r in rows if r["iso3"] == iso)
+            meta = {"source": "escalation_screen", "hs_run_id": run_id, "tier": "escalation_screen",
+                    "triage_score": None, "hazard_family": "conflict", "screen_probability": prob}
+            _upsert_question(
+                con, question_id=f"{iso}_ACE_FATALITIES_{epoch_label}", hs_run_id=run_id, iso3=iso,
+                hazard_code="ACE", metric="FATALITIES",
+                wording=_build_question_wording(iso, "ACE", "FATALITIES", opening, closing),
+                status="active", metadata=meta, target_month=target_month, window_start_date=opening,
+                window_end_date=closing, track=2, is_test=is_test)
+            rep["added"].append({"iso3": iso, "screen_probability": prob})
+        # Cost: one Track 2 call per added question, priced from the newest
+        # production run's mean track2 call.
+        try:
+            r = con.execute("SELECT AVG(cost_usd) FROM llm_calls WHERE phase = 'track2_spd' "
+                            "AND NOT COALESCE(is_test, FALSE) AND cost_usd > 0").fetchone()
+            per = float(r[0]) if r and r[0] else None
+        except Exception:  # noqa: BLE001
+            per = None
+        rep["cost_per_question_usd"] = per
+        rep["added_cost_usd"] = None if per is None else per * len(rep["added"])
+    except Exception as exc:  # noqa: BLE001
+        rep["error"] = repr(exc)
+    try:
+        out_dir = Path(os.getenv("PYTHIA_DIAGNOSTICS_DIR", "diagnostics"))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"escalation_questions__{run_id}.json").write_text(
+            json.dumps(rep, indent=2, default=str), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    return rep
+
+
 def _upsert_question(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -712,6 +772,16 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
                     inserted += 1
                 else:
                     updated += 1
+
+        esc = _add_escalation_questions(
+            con, run_id=run_id, triaged_ace=[th.iso3 for th in triaged if th.hazard_code == "ACE"],
+            epoch_label=epoch_label, target_month=target_month, opening=opening, closing=closing,
+            is_test=_is_test, today=today,
+        )
+        if esc.get("added"):
+            inserted += len(esc["added"])
+            print(f"escalation screen: added {len(esc['added'])} ACE/FATALITIES question(s): "
+                  + ", ".join(a["iso3"] for a in esc["added"]))
 
         try:
             ace_pa_eligibility.record(

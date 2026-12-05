@@ -329,6 +329,25 @@ jobs:
           python -m pythia.tools.compute_deviation --db-url "${RESOLVER_DB_URL}"
           exit 0
 
+      # The escalation layer's judge (prompt 9 Part C, SHADOW): the screen's
+      # top 12 this month put to two models, one narrow question each; answers
+      # stored in escalation_judgements and scored against the screen once the
+      # targets resolve, never used. Capped at USD 5. Non-fatal.
+      - name: Escalation judge (shadow)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PYTHIA_ESCALATION_JUDGE: "shadow"
+        run: |
+          set +e
+          mkdir -p diagnostics
+          timeout 27m python -m pythia.tools.escalation_judge --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --max-usd 5 --out diagnostics/escalation_judge.json
+          exit 0
+
       # The interpreter's input pack: what this run forecast, deviation from
       # base rates, deltas vs the previous run. Built here because this is
       # the last stage of the forecast chain — the DB now holds the run's

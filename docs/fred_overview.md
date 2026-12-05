@@ -50,6 +50,7 @@ Details in Sections 4 and 7.
 | Rewritten conflict prompt | The same model under a rewritten prompt, against its normal answer | Every conflict-death question; unpublished | Sixty paired questions, or forty if clear |
 | Uncertainty routing | Conflict-death questions sent to the ensemble where the country's record is least sure, against where the flag would have sent them | Every conflict-death question, from January 2027 | Thirty resolved questions per track |
 | Five further conflict prompts | Each changes one thing in the rewritten prompt | Those past and live results keep, within a spending cap; unpublished | Sixty paired questions each, or forty if clear |
+| Escalation screen and judge | A statistical chance of conflict onset or major escalation for every country, and two models' reading of the twelve highest, against the reference distribution alone; unpublished | Every country, every month | Sixty scored countries; the models' reading sixty scored country-months |
 
 One register records every experiment and how and when it will be judged; each scoring round reports where each stands and flags overdue decisions.
 
@@ -471,6 +472,12 @@ Fred defines two events it most wants to see coming. An **onset** is a year belo
 
 Fred also stores new signals as monthly country features, each read only as of the forecast date: the shape of violence from ACLED events since 2018 (event types, how many regions see fighting, armed groups and those new to the country, attacks on civilians, strategic moves), violence in neighbouring countries and near the border, conflictforecast.org's past forecasts, scheduled elections and deadlines taken from CrisisWatch, and stress from drought and food insecurity. Each is scored the same way, and also beside the reference distribution, to see whether it adds anything to it. About 140 such tests were run; none catches more onsets or escalations than the reference distribution, and the few that add anything beside it do so by amounts chance alone would give. None of these signals reaches a prompt or a forecast.
 
+### The escalation screen
+
+Fred now combines those signals in a screen: for every country, every month, a calibrated chance of an onset or a major escalation in the next three months, from the reference distribution's own probability and the stored features. The features are chosen on 2022 and 2023 and judged on 2024 onwards, against the reference distribution put through the same steps. On December 2026 data the screen did not beat it: a little better on onset, with only four onsets to judge by, and worse on major escalation, where features that looked useful in 2022 and 2023 did not hold. It is refitted and rechecked each month.
+
+A model also reads each month's CrisisWatch entry against a fixed checklist (new armed groups, troop build-ups, broken ceasefires, disputed elections, departing missions, attacks on cities, seized territory, calls to violence), and a yes counts only with a quote from the text dated inside the month. Each forecast run, the twelve countries the screen ranks highest are put to two models, who are asked whether escalation has begun where the numbers do not yet show it, and for their own chance. All of this is stored and scored and none of it reaches a published forecast. Two uses are built and switched off: adding conflict questions for the screen's top countries, and an escalation watch list in the monthly report. They switch on only once the screen beats the reference distribution and the owner agrees; the code checks both. Two further uses, giving those countries ensemble places and reshaping the upper end of the published forecast, are not built while the screen does not pass. Each scoring round lists the onsets and escalations of the past year and where the screen ranked each country the month before.
+
 ### Regime-change recall
 
 A check on the 12th of each month reads what happened in the six months after each scan and asks, for the production reader and its shadow, how many real breaks each flagged and how many flags became breaks. A break is a month at least two bands above the middle of the country's usual range.
@@ -510,6 +517,7 @@ Each entry gives two figures in a sentence: the number to plan against in a name
 - **A second reader**: where Sibyl disagrees with the main forecast and which way, whether its trials agreed, and one or two things it found that the main evidence did not contain.
 - **Fred against the sector**: countries ranked by Fred and by two humanitarian severity indices, with the largest gaps. The report says the three measure different things.
 - **What changed**: risks matched across months by country, hazard and measure, compared on the months two forecasts share, and labelled new or flagged for so many months running.
+- **Escalation watch** (switched off until the escalation screen passes): the countries with the highest chance of onset or major escalation, each with how often the screen's past alerts at that level were followed by the event, its main reasons, and any model reading labelled as such.
 - **How Fred did**: once outcomes exist, skill in the latest scored round, including against the historical average. Below a set number of resolved questions the report declines to make a skill claim at all. Every printed skill figure has a range.
 
 ### How it stays honest
@@ -627,6 +635,7 @@ This section summarises the changes from July to December 2026, the period in wh
 - **"Unusual" is judged within each hazard.** The report's test compared every forecast of a month with all the others, so changing the conflict figures moved four flood tags. The watchlist is now capped per hazard too.
 - **CrisisWatch history is recovered weekly until complete.** The archive refused the first five-year walk; the recovery now waits, stops when refused, and resumes where it stopped.
 - **New escalation signals, stored and scored.** ACLED event detail since 2018, neighbours' violence, conflictforecast.org's past forecasts, scheduled triggers and drought or food stress are now monthly features, scored against onset and major escalation. None adds anything worth acting on; none reaches a forecast.
+- **An escalation screen, in shadow.** A calibrated chance of onset or major escalation for every country each month, a checklist read from CrisisWatch, and two models' reading of the top twelve are stored and scored. The screen does not yet beat the reference distribution, so its uses stay off.
 
 ### November 2026
 
