@@ -116,6 +116,15 @@ EXCLUDED_TABLES = frozenset(
         "acled_daily_fatalities",
         "acled_partial_month_snapshots",
         "acled_partial_snapshot_runs",
+        # ACLED event features' working tables (Dec 2026, prompt 8,
+        # resolver/ingestion/acled_features.py): actor hashes per month, the
+        # weekly counts of the month in progress, the levels the published
+        # acled_country_month_features is rebuilt from, and the run log. The
+        # features table itself and acled_border_month are published.
+        "acled_actor_months",
+        "acled_week_features",
+        "acled_features_levels",
+        "acled_features_runs",
     }
 )
 

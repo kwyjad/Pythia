@@ -35,6 +35,7 @@ concurrency:
           Conflict displacement: displacement_sources (ReliefWeb extraction for the trailing
           3 months + IOM DTM lower bounds), displacement_backfill (every listed ACE country
           from 2024-10, with the cap raised for this dispatch and a USD 60 stop, + DTM).
+          Escalation features: acled_features (ACLED event features, trailing months).
           Leave empty to run all. Examples: "gdacs" or "gdacs, fewsnet_ipc".
         required: false
         default: ""
@@ -624,6 +625,27 @@ jobs:
             --report-json diagnostics/acled_nowcast.json \
             2>&1 | tee diagnostics/phase1_acled_nowcast.log \
             || echo "::warning title=ACLED nowcast::the nowcast build failed (non-fatal)"
+
+      # ACLED events summarised by country and month (prompt 8 Part A): event
+      # types, regions, actors, civilian targeting, strategic moves, and
+      # neighbours' violence near the border. Trailing three complete months
+      # plus weekly counts for the month in progress. Derived features only;
+      # no event row is stored. Its own step, non-fatal: a failure leaves
+      # last month's features in place and never fails the chain. The history
+      # backfill is escalation_features_backfill.yml.
+      - name: "Phase 1: ACLED event features (escalation signals)"
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'acled_client') || contains(inputs.only_connector, 'acled_features') }}
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          timeout 22m python -m resolver.ingestion.acled_features \
+            --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" \
+            --max-minutes 20 \
+            --summary-out diagnostics/acled_features.json \
+            2>&1 | tee diagnostics/phase1_acled_features.log \
+            || echo "::warning title=ACLED features::the event-feature step failed (non-fatal)"
 
       - name: "ACLED history: verify, re-score the references, compare"
         if: ${{ contains(inputs.only_connector, 'acled_history') && steps.phase1_acled_fatalities.outcome == 'success' }}

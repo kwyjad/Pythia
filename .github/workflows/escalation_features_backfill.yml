@@ -1,0 +1,164 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+# Escalation features: the one-time history backfills behind the prompt 8
+# signals (Dec 2026). Dispatch only; the monthly refresh of each part runs
+# inside Resolver Update.
+#
+#   acled      ACLED events from `since` (default 2018-01) summarised by country
+#              and month, one API year at a time; years already stored are
+#              skipped unless `force`, so a run cut short is resumed by the next.
+#
+# It writes into the canonical DB, so it is a canonical producer: gated on the
+# staged pipeline, never in a chain window (the 10th to the 14th), the
+# pythia-resolver-db group on the writing job, the upload guard before the
+# upload, and named in the three discovery lists. It starts no scoring chain.
+---
+name: Escalation Features Backfill
+
+"on":
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "Comma-separated: acled"
+        required: false
+        default: "acled"
+      since:
+        description: "First month of the ACLED backfill (YYYY-MM)"
+        required: false
+        default: "2018-01"
+      force:
+        description: "Refetch years already stored"
+        type: boolean
+        default: false
+      max_minutes:
+        description: "Stop starting new work after this many minutes (resumable)"
+        required: false
+        default: "280"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: escalation-features-backfill
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Decide whether to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      proceed: ${{ steps.window.outputs.proceed == 'true' && steps.pipeline.outputs.proceed == 'true' }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Not in a chain window (the 10th to the 14th)
+        id: window
+        run: |
+          DAY=$(date -u +%d)
+          if [ "${DAY#0}" -ge 10 ] && [ "${DAY#0}" -le 14 ]; then
+            echo "::notice::The 10th to the 14th belong to the monthly chain; not running."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check for in-flight staged pipeline
+        id: pipeline
+        if: ${{ steps.window.outputs.proceed == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: "false"
+        run: python3 -m scripts.ci.check_pipeline_active
+
+  backfill:
+    needs: gate
+    if: ${{ needs.gate.outputs.proceed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    concurrency:
+      group: pythia-resolver-db
+      cancel-in-progress: false
+    env:
+      RESOLVER_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
+      PYTHIA_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
+      ACLED_USERNAME: ${{ secrets.ACLED_USERNAME }}
+      ACLED_PASSWORD: ${{ secrets.ACLED_PASSWORD }}
+      ACLED_REFRESH_TOKEN: ${{ secrets.ACLED_REFRESH_TOKEN }}
+      PARTS: ${{ inputs.parts }}
+      SINCE: ${{ inputs.since }}
+      FORCE: ${{ inputs.force == true || inputs.force == 'true' }}
+      MAX_MINUTES: ${{ inputs.max_minutes }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          set -e
+          python -m pip install --upgrade pip
+          pip install -r python_library_requirements.txt
+
+      - name: Download canonical resolver DB
+        id: canonical_download
+        uses: ./.github/actions/download-canonical-db
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          extra-workflows: Escalation Features Backfill
+
+      - name: ACLED event features
+        if: ${{ contains(env.PARTS, 'acled') }}
+        continue-on-error: true
+        timeout-minutes: 300
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          FORCE_ARG=""
+          if [ "${FORCE}" = "true" ]; then FORCE_ARG="--force"; fi
+          python -m resolver.ingestion.acled_features \
+            --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --since "${SINCE:-2018-01}" ${FORCE_ARG} \
+            --max-minutes "${MAX_MINUTES:-280}" \
+            --summary-out diagnostics/acled_features_backfill.json \
+            2>&1 | tee diagnostics/acled_features_backfill.log \
+            || echo "::warning title=ACLED features::the backfill failed or stopped (resumable)"
+
+      - name: Upload diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: escalation-features-backfill
+          retention-days: 14
+          path: |
+            diagnostics/acled_features_backfill.json
+            diagnostics/acled_features_backfill.log
+          if-no-files-found: warn
+
+      - name: Refuse to upload over a newer canonical DB
+        uses: ./.github/actions/guard-canonical-upload
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          downloaded-run-id: ${{ steps.canonical_download.outputs.run-id }}
+          source: ${{ steps.canonical_download.outputs.source }}
+
+      - name: Upload canonical resolver DB
+        uses: actions/upload-artifact@v4
+        with:
+          name: pythia-resolver-db
+          retention-days: 90
+          path: data/resolver.duckdb

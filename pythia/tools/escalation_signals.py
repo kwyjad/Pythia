@@ -108,6 +108,22 @@ SIGNAL_LABEL = {
     "crisiswatch": "CrisisWatch arrow and alert, as held",
     "nowcast": "month-in-progress nowcast",
 }
+#: Signals added by ``escalation_features`` (prompt 8), ``{name: label}``,
+#: filled by ``build_frame``. Their names carry a group prefix (``acled:``,
+#: ``nbr:``, ``stress:``, ``trig:``).
+EXTRA_LABELS: Dict[str, str] = {}
+
+
+def label_of(signal: str) -> str:
+    return SIGNAL_LABEL.get(signal) or EXTRA_LABELS.get(signal) or signal
+
+
+def extra_signals(frame: Sequence[Mapping[str, Any]]) -> List[str]:
+    """Prefixed feature signals present in at least one row, in label order."""
+    present = set()
+    for d in frame:
+        present.update(k for k in d if ":" in k)
+    return [k for k in EXTRA_LABELS if k in present] + sorted(present - set(EXTRA_LABELS))
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +243,7 @@ def _crisiswatch_by_month(con) -> Dict[Tuple[str, str], float]:
 
 
 def build_frame(con, rows: Optional[Sequence[ee.Row]] = None, *,
-                progress: bool = False) -> List[Dict[str, Any]]:
+                progress: bool = False, with_features: bool = True) -> List[Dict[str, Any]]:
     """One dict per classified (country, forecast month) with every signal."""
     from pythia.tools import ace_routing
     from pythia.tools import base_rate_spd as brs
@@ -281,6 +297,10 @@ def build_frame(con, rows: Optional[Sequence[ee.Row]] = None, *,
             d["nowcast"] = None
             frame.append(d)
     _add_routing(frame)
+    if with_features:
+        from pythia.tools import escalation_features
+
+        EXTRA_LABELS.update(escalation_features.add_all(con, frame, rows))
     return frame
 
 
@@ -485,13 +505,85 @@ def brier_block(frame, signal: str, kind: str, pop: str) -> Dict[str, Any]:
             "brier_minus_pool": float((bs - br).mean()), "lo90": lo, "hi90": hi}
 
 
+def _fit_logistic_multi(x: np.ndarray, y: np.ndarray, lam: float = 1e-2, iters: int = 60) -> np.ndarray:
+    """Coefficients (intercept first) by Newton's method, a small ridge on the slopes."""
+    X = np.column_stack([np.ones(len(x)), x])
+    w = np.zeros(X.shape[1])
+    reg = np.full(X.shape[1], lam)
+    reg[0] = 0.0
+    for _ in range(iters):
+        p = 1.0 / (1.0 + np.exp(-np.clip(X @ w, -30, 30)))
+        g = X.T @ (p - y) + reg * w
+        H = (X * (p * (1 - p))[:, None]).T @ X + np.diag(reg + 1e-9)
+        try:
+            step = np.linalg.solve(H, g)
+        except np.linalg.LinAlgError:
+            break
+        w = w - step
+        if np.max(np.abs(step)) < 1e-8:
+            break
+    return w
+
+
+def _predict_multi(w: np.ndarray, x: np.ndarray) -> np.ndarray:
+    X = np.column_stack([np.ones(len(x)), x])
+    return 1.0 / (1.0 + np.exp(-np.clip(X @ w, -30, 30)))
+
+
+def added_block(frame, signal: str, kind: str, pop: str) -> Dict[str, Any]:
+    """Does the signal add to the pool? Logistic on the pool's logit AND the
+    signal (transform chosen on validation), against the pool's logit alone,
+    both fitted on the same training rows, Brier on the test period, with a
+    country-resampling interval on the difference. Negative = the signal helps."""
+    def rows(lo, hi):
+        return [i for i, d in enumerate(frame)
+                if at_risk(d, kind) and (pop == "all" or d["asked"])
+                and (lo is None or d["month"] >= lo) and (hi is None or d["month"] <= hi)
+                and value_of(d, signal, kind) is not None and value_of(d, "pool", kind) is not None]
+
+    tr, va, te = rows(None, TRAIN_LAST_MONTH), rows(VALID_FIRST_MONTH, VALID_LAST_MONTH), rows(TEST_FIRST_MONTH, None)
+    ytr = np.array([is_event(frame[i], kind) for i in tr], dtype=float)
+    if len(tr) < 50 or ytr.sum() < 3:
+        return {"status": "not_fitted", "reason": f"{int(ytr.sum())} training events in {len(tr)} rows"}
+    if not te:
+        return {"status": "not_fitted", "reason": "no test rows"}
+
+    def xs(idx, t):
+        return np.column_stack([_features(frame, idx, "pool", kind, "logit"),
+                                _features(frame, idx, signal, kind, t)])
+
+    best = None
+    for t in ("raw", "rank"):
+        w = _fit_logistic_multi(xs(tr, t), ytr)
+        if va:
+            yv = np.array([is_event(frame[i], kind) for i in va], dtype=float)
+            pv = _predict_multi(w, xs(va, t))
+            loss = float(np.mean(-(yv * np.log(np.clip(pv, 1e-9, 1)) + (1 - yv) * np.log(np.clip(1 - pv, 1e-9, 1)))))
+        else:
+            loss = 0.0
+        if best is None or loss < best[0]:
+            best = (loss, t, w)
+    _l, t, w = best
+    yt = np.array([is_event(frame[i], kind) for i in te], dtype=float)
+    pt = _predict_multi(w, xs(te, t))
+    w0 = _fit_logistic_multi(_features(frame, tr, "pool", kind, "logit")[:, None], ytr)
+    p0 = _predict_multi(w0, _features(frame, te, "pool", kind, "logit")[:, None])
+    bs, b0 = (pt - yt) ** 2, (p0 - yt) ** 2
+    lo, hi = _cluster_mean_ci(list(bs - b0), [frame[i]["iso3"] for i in te], SEED + 5)
+    return {"status": "ok", "transform": t, "n_test": len(te), "test_events": int(yt.sum()),
+            "brier_with": float(bs.mean()), "brier_pool": float(b0.mean()),
+            "skill": float(1 - bs.mean() / b0.mean()) if b0.mean() > 0 else None,
+            "diff": float((bs - b0).mean()), "lo90": lo, "hi90": hi,
+            "coef_signal": float(w[2])}
+
+
 def evaluate(frame: Sequence[Mapping[str, Any]], signal: str, kind: str, pop: str) -> Dict[str, Any]:
     months = _months_for(frame, signal, kind, pop)
     rows_idx = [i for idx in months.values() for i in idx]
     event_rows = [i for i in rows_idx if is_event(frame[i], kind)]
     eps = sorted({frame[i]["episode"][kind] for i in event_rows if frame[i]["episode"][kind]})
     out: Dict[str, Any] = {
-        "signal": signal, "label": SIGNAL_LABEL[signal], "kind": kind, "population": pop,
+        "signal": signal, "label": label_of(signal), "kind": kind, "population": pop,
         "months": len(months), "first_month": min(months) if months else None,
         "last_month": max(months) if months else None,
         "at_risk_rows": len(rows_idx), "event_rows": len(event_rows), "episodes": len(eps),
@@ -536,6 +628,8 @@ def evaluate(frame: Sequence[Mapping[str, Any]], signal: str, kind: str, pop: st
         out["lead_months_mean"] = float(np.mean(leads)) if leads else None
         out["lead_months_counts"] = {str(m): leads.count(m) for m in sorted(set(leads))}
     out["brier"] = brier_block(frame, signal, kind, pop) if signal != "nowcast" else {"status": "not_fitted"}
+    if signal not in ("pool", "nowcast"):
+        out["added"] = added_block(frame, signal, kind, pop)
     out["verdict"] = verdict(out)
     return out
 
@@ -558,21 +652,87 @@ def verdict(r: Mapping[str, Any]) -> str:
               if b["lo90"] > 0 else "level with the pool")
         s += (f"; as a calibrated probability {bw} on {b['test_events']} test-period event rows "
               f"(Brier skill {b['skill_vs_pool']:+.2f} against the pool calibrated the same way)")
+    a = r.get("added") or {}
+    if a.get("status") == "ok" and a.get("lo90") is not None:
+        aw = ("adds to the pool" if a["hi90"] < 0 else "makes the pool worse" if a["lo90"] > 0
+              else "adds nothing measurable to the pool")
+        s += f"; beside the pool it {aw} (Brier skill {a['skill']:+.3f})"
     return s
 
 
-def run(con, frame: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+def run(con, frame: Optional[List[Dict[str, Any]]] = None,
+        populations: Sequence[str] = POPULATIONS) -> Dict[str, Any]:
     frame = frame if frame is not None else build_frame(con, progress=True)
     results = []
+    signals = list(SIGNALS) + extra_signals(frame)
     for kind in KINDS:
-        for pop in POPULATIONS:
-            for sig in SIGNALS:
+        for pop in populations:
+            for sig in signals:
                 if sig == "nowcast":
-                    results.append({"signal": sig, "label": SIGNAL_LABEL[sig], "kind": kind, "population": pop,
+                    results.append({"signal": sig, "label": label_of(sig), "kind": kind, "population": pop,
                                     "months": 0, "verdict": "untested: no nowcast snapshot exists before December 2026"})
                     continue
                 results.append(evaluate(frame, sig, kind, pop))
-    return {"n_rows": len(frame), "results": results}
+    return {"n_rows": len(frame), "results": results, "top": top_signals(results)}
+
+
+def informativeness(r: Mapping[str, Any]) -> Optional[float]:
+    """How much a judged signal adds to the pool: the recall gain at 15
+    alerts, plus the Brier skill against the calibrated pool (both 0 when level)."""
+    if r.get("signal") == "pool" or (r.get("episodes") or 0) < MIN_EVENTS:
+        return None
+    d = r.get(f"recall@{HEADLINE_K}_minus_pool")
+    if d is None:
+        return None
+    a = (r.get("added") or {})
+    skill = a.get("skill") if a.get("status") == "ok" else None
+    if skill is None:
+        return None
+    # The Brier skill the signal adds beside the pool decides; the recall gain
+    # of the signal alone breaks ties (a contextual signal is not meant to rank
+    # countries on its own).
+    return float(skill) + 1e-3 * float(d)
+
+
+def top_signals(results: Sequence[Mapping[str, Any]], n: int = 5,
+                prefix_only: bool = True) -> Dict[str, List[Dict[str, Any]]]:
+    """Per event, the ``n`` most informative judged signals (population all).
+    With ``prefix_only`` only the prompt-8 feature signals are ranked."""
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for kind in KINDS:
+        cand = []
+        for r in results:
+            if r.get("kind") != kind or r.get("population") != "all":
+                continue
+            if prefix_only and ":" not in str(r.get("signal")):
+                continue
+            v = informativeness(r)
+            if v is not None:
+                cand.append((v, r))
+        cand.sort(key=lambda t: -t[0])
+        out[kind] = [{"signal": r["signal"], "label": r["label"], "score": v,
+                      "recall_minus_pool": r.get(f"recall@{HEADLINE_K}_minus_pool"),
+                      "recall_lo90": r.get("recall_lo90"), "recall_hi90": r.get("recall_hi90"),
+                      "brier_skill_vs_pool": (r.get("brier") or {}).get("skill_vs_pool"),
+                      "added_skill": (r.get("added") or {}).get("skill"),
+                      "verdict": r.get("verdict")} for v, r in cand[:n]]
+    return out
+
+
+def render_top(top: Mapping[str, Sequence[Mapping[str, Any]]]) -> str:
+    lines = ["## The most informative new signals", "",
+             "Ranked by the Brier skill the signal adds beside the pool (pool and signal together "
+             "against the pool alone, both calibrated on the same training rows, scored on the test "
+             "period); only signals with at least "
+             f"{MIN_EVENTS} episodes in the months they cover.", ""]
+    for kind, items in top.items():
+        lines.append(f"**{kind}**")
+        if not items:
+            lines.append("- none can yet be judged")
+        for it in items:
+            lines.append(f"- {it['signal']} ({it['label']}): {it['verdict']}")
+        lines.append("")
+    return "\n".join(lines)
 
 
 CSV_FIELDS = ("signal", "kind", "population", "months", "first_month", "last_month", "at_risk_rows",
@@ -581,7 +741,8 @@ CSV_FIELDS = ("signal", "kind", "population", "months", "first_month", "last_mon
               "pool_precision@15", f"recall@{HEADLINE_K}_minus_pool", "recall_lo90", "recall_hi90",
               "brier_status", "brier_transform", "brier_n_test", "brier_test_events", "brier", "pool_brier",
               "pool_brier_raw", "brier_skill_vs_pool", "brier_skill_vs_pool_raw", "brier_lo90", "brier_hi90", "lead_months_mean", "lead_months_counts",
-              "sig_pauprc@20", "pool_pauprc@20", "verdict")
+              "sig_pauprc@20", "pool_pauprc@20", "added_status", "added_skill", "added_lo90", "added_hi90",
+              "added_transform", "verdict")
 
 
 def flat(r: Mapping[str, Any]) -> Dict[str, Any]:
@@ -594,6 +755,9 @@ def flat(r: Mapping[str, Any]) -> Dict[str, Any]:
                 "brier_skill_vs_pool": b.get("skill_vs_pool"), "brier_lo90": b.get("lo90"),
                 "brier_hi90": b.get("hi90"),
                 "lead_months_counts": json.dumps(r.get("lead_months_counts")) if r.get("lead_months_counts") else None})
+    a = r.get("added") or {}
+    row.update({"added_status": a.get("status"), "added_skill": a.get("skill"), "added_lo90": a.get("lo90"),
+                "added_hi90": a.get("hi90"), "added_transform": a.get("transform")})
     return row
 
 
@@ -605,8 +769,9 @@ def render(rep: Mapping[str, Any]) -> str:
         return "" if x is None else f"{x:.0%}"
 
     lines = ["| Event | Signal | months | episodes | recall@15 | pool recall@15 | precision@15 | "
-             "recall minus pool [90%] | Brier skill vs pool [90% Brier diff] | lead (months) | verdict |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "recall minus pool [90%] | Brier skill vs pool [90% Brier diff] | added beside pool [90% Brier diff] | "
+             "lead (months) | verdict |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rep["results"]:
         if r["population"] != "all":
             continue
@@ -616,13 +781,16 @@ def render(rep: Mapping[str, Any]) -> str:
                 if diff is not None and r.get("recall_lo90") is not None else "")
         btxt = (f"{b['skill_vs_pool']:+.3f} [{b['lo90']:+.5f}, {b['hi90']:+.5f}]"
                 if b.get("status") == "ok" and b.get("skill_vs_pool") is not None else (b.get("status") or ""))
+        a = r.get("added") or {}
+        atxt = (f"{a['skill']:+.3f} [{a['lo90']:+.5f}, {a['hi90']:+.5f}]"
+                if a.get("status") == "ok" and a.get("skill") is not None else (a.get("status") or ""))
         lead = r.get("lead_months_mean")
         pr = r.get("sig_precision@15")
         prec = "" if pr is None else f"{pr:.1%}"
         lines.append(f"| {r['kind']} | {r['signal']} | {r.get('months', 0)} | {r.get('episodes', '')} | "
                      f"{p(r.get('sig_recall@15'))} | {p(r.get('pool_recall@15'))} | "
                      f"{prec} | "
-                     f"{dtxt} | {btxt} | {'' if lead is None else f'{lead:.1f}'} | {r['verdict']} |")
+                     f"{dtxt} | {btxt} | {atxt} | {'' if lead is None else f'{lead:.1f}'} | {r['verdict']} |")
     return "\n".join(lines) + "\n"
 
 
@@ -658,7 +826,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     md = ["# Escalation targets and the signals scored against them", "",
           f"Episodes 2019-{counts['series']['last_month'][:4]}: onset {counts['episodes']['onset']}, "
           f"major escalation {counts['episodes']['escalation']}, spike {counts['episodes']['spike']} "
-          f"(test period from {ee.TEST_START}: {counts['episodes_test_period']}).", "", render(rep)]
+          f"(test period from {ee.TEST_START}: {counts['episodes_test_period']}).", "", render(rep), render_top(rep.get("top") or {})]
     if not args.no_recheck:
         from pythia.tools import ace_routing
 

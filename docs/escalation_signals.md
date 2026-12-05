@@ -188,3 +188,141 @@ uncertainty-routed questions. It now reads one population
 20 resolved routed questions, then the routed ones alone. The first routed runs
 therefore use weights fitted on the flag-routed population (0.05 / 0.10 / 0.10 on
 Track 1, 0.20 on Track 2 today); routed questions first resolve in March 2027.
+
+# Prompt 8: new signals, stored as monthly country features (5 December 2026)
+
+Prompt 7 scored what Fred already held. These are the signals the research and
+Fred's own cases point to and that Fred did not store. Each is a monthly country
+feature, read only as of the forecast date (a stored row is used when its
+`known_at` is on or before the 13th of the forecast month), and scored with the
+machinery above. Code: `resolver/ingestion/acled_features.py` (Part A ingest),
+`pythia/tools/country_adjacency.py` (Part B borders),
+`pythia/tools/escalation_features.py` (every group's reader). The scorer picks
+up any group present in the database, so a re-run of `escalation_signals.yml`
+after a backfill scores the new rows with no code change.
+
+**A second comparison.** Most of these signals describe a country's context, not
+its own risk, so ranking countries by them alone is a weak test: ranked alone,
+every one catches fewer episodes than the pool. Each is therefore also scored
+BESIDE the pool: a logistic on the pool's logit and the signal together, against
+the pool's logit alone, both fitted on the same training rows (targets to 2021),
+the transform chosen on 2022-2023, Brier on the test period (targets from 2024),
+with a country-resampling interval. "Adds to the pool" means the interval of the
+Brier difference is entirely below zero. `top_signals` ranks by this.
+
+## Part A: ACLED events by country and month
+
+Fred's ACLED access returns event level data through the same client that builds
+the monthly death totals. The new ingest asks for event date, country, event type
+and sub-type, both actors, admin1, fatalities, civilian targeting and the
+coordinates, summarises them in memory, and stores derived monthly features
+only; no event row is written. Fields the API did not return are named in
+`acled_features_runs.fields_missing` and in the run summary.
+
+**Terms.** ACLED's terms of use let a registered user analyse the data and share
+derived, aggregated products with attribution; they bar redistributing the event
+data. Fred already stores and publishes `acled_monthly_fatalities` on that basis.
+The new published tables (`acled_country_month_features`, `acled_border_month`)
+are monthly counts of the same kind. The actor table holds a 16-hex SHA-1 of
+each actor name, not the name, and stays out of the release with the weekly
+counts and the working tables. The terms page could not be read from the build
+environment (the proxy denies acleddata.com), so this reading should be
+confirmed by the owner.
+
+`acled_country_month_features`, one row per country and complete month inside
+ACLED's coverage (a month with no event carries zeros): events and deaths by
+type (battles; explosions and remote violence; violence against civilians;
+riots; protests; strategic developments); share of violent events that target
+civilians; distinct admin1 regions with violence and with battles; distinct
+armed actors (crowds and "unidentified" are not actors) and those unseen in the
+country in the previous 24 months (null until 24 months of history exist);
+strategic developments of the mobilisation sub-types (change to group/activity,
+headquarters or base established) and territorial change (non-violent transfer
+of territory, government regains territory, non-state actor overtakes
+territory); the one- and three-month change of each; `known_at`, the 11th of the
+following month. ACLED revises and keeps no vintages, so the backtest reads
+today's version of every month: it is optimistic.
+
+The month in progress is stored as weekly counts (`acled_week_features`, one row
+per ISO week and ingest date), never as a month, as an input to the nowcast; the
+nowcast does not read it yet.
+
+Monthly refresh: Resolver Update, step "Phase 1: ACLED event features", the
+trailing three complete months (refetched, since ACLED revises), non-fatal.
+History: `escalation_features_backfill.yml` (`parts=acled`, from 2018-01, one API
+year at a time, resumable). Size added to the release: about 4 MB at most
+(measured on a full-size synthetic table of 25,359 rows; real counts compress
+further).
+
+**Scores: not yet.** The backfill needs ACLED credentials, which only CI holds.
+Until it has run, the scorer reports no Part A signal.
+
+## Part B: neighbours
+
+Land borders from Natural Earth 1:50m (public domain): two countries border
+where their polygons touch along at least 0.02 degree of boundary; 322 pairs
+over 162 countries (`resolver/data/country_adjacency.csv`, rebuilt by `python -m
+pythia.tools.country_adjacency --write`). Natural Earth gives no maritime
+neighbours, so none are listed; overseas territories count with their country.
+
+Features for the level month: deaths in neighbours summed and largest (from the
+monthly death totals, so available now); battles and new actors summed and
+largest (from Part A); the number of neighbours with an onset or major escalation
+whose first event month falls in the six months up to the level month.
+
+**Within 250 km of the border: built**, but from event coordinates rather than
+admin1, which cannot place an event against a border. Each country's polygon is
+widened by 250 km in degrees (latitude-corrected, approximate at high latitude)
+and a neighbour's violent event inside it counts (`acled_border_month`). It is
+filled by the Part A ingest.
+
+## Part E: stress from other hazards
+
+From data Fred already holds: the change in IPC Phase 3+ population between the
+last two figures known by the forecast date (FEWS NET first, then IPC; known from
+the stored publication date); a GDACS Orange or Red drought alert in the last three
+months; FEWS NET's projection for the target months against the latest current
+figure (the projection's issue date is not stored, so a projection about month T
+is assumed known from the 1st of T-3, and this signal's backtest is optimistic);
+a WFP market-monitor alert from HDX Signals in the last three months. Fred holds
+no food price index; the market alert is the nearest it holds. Fred holds no
+source on pastoral populations, so no pastoral cut is made.
+
+## Results so far (release database of 4 December 2026)
+
+Population: all at-risk countries. Recall at 15 alerts a month; "beside pool" is
+the Brier skill the signal adds to the pool on the test period with its 90%
+interval on the Brier difference.
+
+| Event | Signal | episodes | recall@15 | pool | recall minus pool [90%] | precision@15 | beside pool (skill) | lead |
+|---|---|---|---|---|---|---|---|---|
+| Onset | neighbours' deaths, summed | 16 | 13% | 64% | -51% [-70, -33] | 0.3% | +0.000, level | 2.0 |
+| Onset | neighbours' deaths, largest | 16 | 15% | 64% | -49% [-68, -31] | 0.4% | +0.000, level | 3.0 |
+| Onset | neighbours with an event in 6 months | 16 | 44% | 64% | -20% [-38, -2] | 0.9% | -0.000, level | 3.0 |
+| Onset | IPC Phase 3+ change | 16 | 0% | 64% | -64% [-81, -45] | 0.0% | not fitted (no training events) | |
+| Onset | FEWS NET projected deterioration | 15 | 0% | 68% | -68% [-87, -49] | 0.0% | not fitted | |
+| Onset | GDACS drought alert, 3 months | 16 | 29% | 64% | -35% [-53, -16] | 0.5% | -0.003, level | 3.0 |
+| Onset | WFP market alert, 3 months | 13 | 22% | 55% | -33% [-55, -12] | 0.3% | -0.000, level | |
+| Escalation | neighbours' deaths, summed | 21 | 52% | 76% | -24% [-45, 0] | 1.4% | +0.001, level | 1.7 |
+| Escalation | neighbours' deaths, largest | 21 | 32% | 76% | -44% [-66, -17] | 0.9% | -0.002, level | 1.6 |
+| Escalation | neighbours with an event in 6 months | 21 | 58% | 76% | -18% [-35, +1] | 1.4% | -0.001, level | 0.5 |
+| Escalation | IPC Phase 3+ change | 20 | 54% | 75% | -21% [-49, +6] | 1.4% | -0.001, level | 1.9 |
+| Escalation | FEWS NET projected deterioration | 20 | 45% | 75% | -30% [-54, -6] | 1.4% | +0.001, level | 1.9 |
+| Escalation | GDACS drought alert, 3 months | 21 | 47% | 76% | -29% [-43, -15] | 1.0% | +0.001, adds (interval below zero) | 2.0 |
+| Escalation | WFP market alert, 3 months | 17 | 60% | 65% | -5% [-18, +10] | 1.4% | +0.001, level | 0.3 |
+
+* **Neighbours' deaths (summed, largest)**: do not help. Ranked alone they catch
+  far fewer episodes than the pool; beside it they add nothing measurable.
+* **Neighbours with an onset or escalation in the last six months**: does not
+  help. Closer to the pool than the death counts, never above it.
+* **IPC Phase 3+ change**: does not help on escalation; cannot be judged on onset
+  (no onset in its training rows).
+* **FEWS NET projected deterioration**: does not help; optimistic by construction.
+* **GDACS drought alert**: on major escalation it is the one signal whose added
+  Brier skill clears zero, but the gain is about one part in a thousand on 22 test
+  rows: helps, barely, and on too little to act on. On onset it does not help.
+* **WFP market alert**: catches the same as the pool on escalation within the
+  interval and adds nothing measurable beside it; does not help on onset.
+
+Battles and new actors in neighbours, the 250 km border measure and every Part A
+signal wait on the ACLED backfill.
