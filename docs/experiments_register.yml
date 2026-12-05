@@ -1188,7 +1188,9 @@ experiments:
       review_by: "2027-03-15"
       proposed: true
       note: >-
-        Needs the one-time backfill (escalation_features_backfill.yml, parts=acled). ACLED
+        Backfilled 5 Dec 2026 (2.93 million events). Result: no feature catches more episodes than
+        the pool; on onset armed actors and civilian targeting add about one per cent of Brier beside
+        it on 8 test rows, within what chance gives across ~140 tests. ACLED
         revises events and keeps no vintages, so the backtest reads today's version of every
         month and is optimistic. A signal is judged only with 10 or more episodes in the months
         it covers; strict onsets from 2024 number 4 and major escalations 9.
@@ -1221,11 +1223,10 @@ experiments:
       review_by: "2027-03-15"
       proposed: true
       note: >-
-        Land borders from Natural Earth 1:50m (322 pairs; no maritime neighbours). On the release DB
-        of 4 Dec 2026, deaths summed and largest over neighbours and the count of neighbours with an
-        event caught fewer episodes than the pool alone and added nothing measurable beside it
-        (docs/escalation_signals.md, prompt 8). Battles, new actors and the 250 km border measure
-        wait on the ACLED backfill.
+        Land borders from Natural Earth 1:50m (322 pairs; no maritime neighbours). On the canonical
+        DB of 5 Dec 2026, after the ACLED backfill, every neighbour measure caught fewer episodes than
+        the pool; deaths near the border added +0.013 Brier skill on escalation with an interval
+        crossing zero (docs/escalation_signals.md, prompt 8).
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backfill
     measure:

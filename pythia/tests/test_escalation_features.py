@@ -171,7 +171,7 @@ def test_top_signals_rank_only_judged_feature_signals():
         {"signal": "pool", "kind": "onset", "population": "all", "episodes": 16},
         {"signal": "nbr:deaths_sum", "label": "x", "kind": "onset", "population": "all", "episodes": 16,
          "recall@15_minus_pool": 0.1, "brier": {"status": "ok", "skill_vs_pool": 0.02},
-         "added": {"status": "ok", "skill": 0.01}, "verdict": "v"},
+         "added": {"status": "ok", "skill": 0.01, "hi90": -1e-6}, "verdict": "v"},
         {"signal": "nbr:events_6m", "label": "z", "kind": "onset", "population": "all", "episodes": 16,
          "recall@15_minus_pool": -0.2, "added": {"status": "ok", "skill": 0.03}, "verdict": "u"},
         {"signal": "acled:events_vac", "label": "y", "kind": "onset", "population": "all", "episodes": 4,
@@ -179,7 +179,8 @@ def test_top_signals_rank_only_judged_feature_signals():
     ]
     top = es.top_signals(res)
     # Ranked by what each adds beside the pool; too few episodes is never ranked.
-    assert [t["signal"] for t in top["onset"]] == ["nbr:events_6m", "nbr:deaths_sum"]
+    # A signal whose interval clears zero outranks a larger skill that does not.
+    assert [t["signal"] for t in top["onset"]] == ["nbr:deaths_sum", "nbr:events_6m"]
 
 
 def test_border_zone_counts_violence_in_neighbours_near_the_border():
@@ -227,8 +228,8 @@ def test_cf_history_keeps_every_period_and_its_first_value():
     assert got["2024-02"] == 0.2 and got["2024-04"] == 0.5
     bf = dict(con.execute("SELECT period, backfilled FROM cf_forecast_history WHERE iso3 = 'NGA'").fetchall())
     assert bf["2024-01"] is True and bf["2024-03"] is False and bf["2024-04"] is False
-    # Period P is known from the 1st of P+1; the forecast on 13 Apr reads March.
-    frame = [{"iso3": "NGA", "month": "2024-04"}, {"iso3": "NGA", "month": "2024-03"}]
+    # Period P is known from the 1st of P+2; the forecast on 13 May reads March.
+    frame = [{"iso3": "NGA", "month": "2024-05"}, {"iso3": "NGA", "month": "2024-04"}]
     ef.cf_history_group(con, frame)
     assert frame[0]["cfh:risk_3m"] == 0.4 and abs(frame[0]["cfh:risk_3m_change"] - 0.2) < 1e-9
     assert frame[1]["cfh:risk_3m"] == 0.2
@@ -307,3 +308,13 @@ def test_crisiswatch_history_mode_is_resumable_and_stops_on_refusal(tmp_path):
     data = json.loads((tmp_path / "crisiswatch_2023-12.json").read_text())
     assert data["month"] == "December 2023" and data["entries"][0]["country"] == "Nigeria"
     assert not any("from_month=3&" in u for u in calls)      # stopped cleanly, asked no further
+
+
+def test_cf_restamp_moves_known_at_to_the_current_lag():
+    from pythia.tools import cf_history as cfh
+
+    con = duckdb.connect()
+    cfh.store(con, "cf_armed_conflict_risk_3m", [("NGA", "2024-03", 0.4)], date(2024, 5, 1), "c")
+    con.execute("UPDATE cf_forecast_history SET known_at = DATE '2024-04-01'")   # the old one-month stamp
+    cfh.restamp_known_at(con)
+    assert con.execute("SELECT known_at FROM cf_forecast_history").fetchone()[0] == date(2024, 5, 1)

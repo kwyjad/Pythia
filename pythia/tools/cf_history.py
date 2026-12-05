@@ -20,9 +20,8 @@ saw it in (``first_issue_date``), never a later restatement, and every value
 from the first import is marked ``backfilled = TRUE``: a backtest on those is
 optimistic. From the first import on, each new period is stored as issued.
 
-When a period is knowable: ``PERIOD_KNOWN_LAG`` (1) month after it, on the 1st
-(a forecast "made in period P" uses information up to the end of P and is
-published in the following month). Each import records the file's newest
+When a period is knowable: ``PERIOD_KNOWN_LAG`` (2) months after it, on the 1st:
+the file issued on 2026-12-01 carried 2026-10 as its newest period. Each import records the file's newest
 period beside its issue date in ``cf_history_imports`` so the lag can be read
 off the data; the scorer reads a period only where ``known_at`` is on or before
 the 13th of the forecast month.
@@ -49,7 +48,10 @@ import pandas as pd
 
 LOG = logging.getLogger(__name__)
 
-PERIOD_KNOWN_LAG = 1
+#: Months after a period that it is read as known. The file issued on
+#: 2026-12-01 carried 2026-10 as its newest period (first import, 5 Dec
+#: 2026), so a period is published at the start of the second month after it.
+PERIOD_KNOWN_LAG = 2
 TABLE = "cf_forecast_history"
 _ISO_COLS = ("iso3", "iso", "isocode", "iso_code", "isoab")
 _PERIOD_COLS = ("period", "ym", "month_id", "time")
@@ -138,6 +140,14 @@ def store(con, metric: str, rows: Sequence[Tuple[str, str, float]], issue_date: 
     return int(after - before)
 
 
+def restamp_known_at(con) -> int:
+    """Rewrite ``known_at`` from each period under the current lag rule."""
+    ensure_tables(con)
+    con.execute(f"""UPDATE {TABLE} SET known_at = CAST(
+        strptime(period || '-01', '%Y-%m-%d') + INTERVAL ({PERIOD_KNOWN_LAG}) MONTH AS DATE)""")
+    return int(con.execute(f"SELECT COUNT(*) FROM {TABLE}").fetchone()[0])
+
+
 def fetch_and_store(con, connector=None) -> Dict[str, Any]:
     from resolver.connectors.conflictforecast import _FILE_PATTERNS, ConflictForecastOrgConnector
 
@@ -146,7 +156,8 @@ def fetch_and_store(con, connector=None) -> Dict[str, Any]:
     if not listing:
         return {"status": "empty_listing"}
     issue = c._derive_issue_date(listing)
-    out: Dict[str, Any] = {"status": "ok", "issue_date": issue.isoformat(), "metrics": {}}
+    out: Dict[str, Any] = {"status": "ok", "issue_date": issue.isoformat(), "metrics": {},
+                           "restamped": restamp_known_at(con)}
     for pattern, metric, _lead in _FILE_PATTERNS:
         url = c._find_file_url(listing, pattern)
         if not url:

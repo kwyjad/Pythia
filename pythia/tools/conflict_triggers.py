@@ -19,7 +19,8 @@ Sources, each a document with a date and a URL:
   Known from the 10th of the month after the edition (ICG publishes by then:
   ``crisiswatch.EDITION_PUBLISHED_BY_DAY``). URL: the CrisisWatch database
   page for the country and edition.
-* ``unsc_forecast`` Security Council Report's Monthly Forecast for month M
+* ``unsc_forecast`` (answers 403 to GitHub's runners on every page, measured on
+  5 Dec 2026; kept for a run from elsewhere) Security Council Report's Monthly Forecast for month M
   (``https://www.securitycouncilreport.org/monthly-forecast/YYYY-MM/``), which
   names the mandates expiring and the reviews due. Known from the 1st of M (it
   is published on the last working day of M-1).
@@ -214,8 +215,18 @@ def _log_call(prompt: str, response: str, usage: Dict[str, Any], error: str, iso
 
 
 def _cost(usage: Mapping[str, Any]) -> float:
+    """The call's cost: the usage's own figure, else priced from its tokens.
+    ``call_chat_ms`` returns tokens and no price, so without the second branch
+    the spend cap never binds (the first backfill recorded USD 0 for 1,647 calls)."""
     try:
-        return float(usage.get("cost_usd") or 0.0)
+        c = float(usage.get("cost_usd") or 0.0)
+        if c > 0:
+            return c
+        from forecaster.providers import estimate_cost_usd
+        from pythia.llm_profiles import get_role_model, split_model_ref
+
+        _p, model_id = split_model_ref(get_role_model("hazard_extraction"))
+        return float(estimate_cost_usd(model_id, dict(usage)) or 0.0)
     except Exception:  # noqa: BLE001
         return 0.0
 
@@ -348,8 +359,11 @@ def election_documents(years: Sequence[int], get: Callable[..., str] = _http_get
         page = WIKI_PAGE.format(year=y)
         try:
             raw = get(WIKI_API, params={"action": "parse", "page": page, "prop": "text",
-                                        "format": "json", "formatversion": "2"})
-            html = json.loads(raw)["parse"]["text"]
+                                        "redirects": "1", "format": "json", "formatversion": "2"})
+            obj = json.loads(raw)
+            if "parse" not in obj:
+                raise RuntimeError((obj.get("error") or {}).get("code") or "no parse in answer")
+            html = obj["parse"]["text"]
         except Exception as exc:  # noqa: BLE001
             LOG.warning("[triggers] election calendar %s not read: %s", y, exc)
             continue
