@@ -51,6 +51,7 @@ import json
 import logging
 import random
 import re
+import time
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -357,7 +358,7 @@ def run(con, *, since: str = "2000-01", until: str = "9999-12", max_usd: float =
 # ---------------------------------------------------------------------------
 
 def agreement(con, *, n_items: int = 100, max_usd: float = 2.0, call: Optional[CallFn] = None,
-              seed: int = 20261205) -> Dict[str, Any]:
+              seed: int = 20261205, max_minutes: float = 0.0, max_docs: int = 0) -> Dict[str, Any]:
     """Re-code a seeded sample of coded documents with the check model and
     compare the two answers, item by item, until ``n_items`` items with a
     yes from either model have been compared (every item of a document is
@@ -366,7 +367,9 @@ def agreement(con, *, n_items: int = 100, max_usd: float = 2.0, call: Optional[C
     model_id = _model_of(ROLE)[1]
     keys = [r[0] for r in con.execute(
         "SELECT DISTINCT doc_key FROM escalation_precursor_docs WHERE model_id = ? AND prompt_version = ? "
-        "ORDER BY doc_key", [model_id, PROMPT_VERSION]).fetchall()]
+        "AND COALESCE(n_yes, 0) > 0 ORDER BY doc_key", [model_id, PROMPT_VERSION]).fetchall()]
+    t0 = time.monotonic()
+    stopped = None
     rng = random.Random(seed)
     rng.shuffle(keys)
     docs = {d["doc_key"]: d for d in sources(con)}
@@ -375,9 +378,19 @@ def agreement(con, *, n_items: int = 100, max_usd: float = 2.0, call: Optional[C
                                            for k in CHECKLIST}
     n_yes_items, n_docs = 0, 0
     for key in keys:
-        if n_yes_items >= n_items or budget.exhausted() or key not in docs:
-            if n_yes_items >= n_items or budget.exhausted():
-                break
+        if n_yes_items >= n_items:
+            stopped = "items"
+            break
+        if budget.exhausted():
+            stopped = "budget"
+            break
+        if max_minutes and (time.monotonic() - t0) > max_minutes * 60:
+            stopped = "time"
+            break
+        if max_docs and n_docs >= max_docs:
+            stopped = "documents"
+            break
+        if key not in docs:
             continue
         doc = docs[key]
         mine = {r[0]: r[1] for r in con.execute(
@@ -403,7 +416,7 @@ def agreement(con, *, n_items: int = 100, max_usd: float = 2.0, call: Optional[C
         u = s["yes_a"] + s["yes_b"] - s["yes_both"]
         s["yes_overlap"] = s["yes_both"] / u if u else None
     tot = sum(s["n"] for s in per_item.values())
-    return {"documents": n_docs, "items_with_a_yes": n_yes_items, "items_compared": tot,
+    return {"documents": n_docs, "items_with_a_yes": n_yes_items, "items_compared": tot, "stopped_by": stopped,
             "agreement": sum(s["agree"] for s in per_item.values()) / tot if tot else None,
             "per_item": per_item, "cost_usd": budget.spent,
             "coder": model_id, "checker": _model_of(CHECK_ROLE)[1]}
@@ -467,6 +480,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--until", default="9999-12")
     ap.add_argument("--max-usd", type=float, default=5.0)
     ap.add_argument("--n", type=int, default=100)
+    ap.add_argument("--max-minutes", type=float, default=0.0)
     ap.add_argument("--out", default=None)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
@@ -475,7 +489,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         con = duckdb.connect(args.db)
         rep = (run(con, since=args.since, until=args.until, max_usd=args.max_usd) if args.command == "code"
-               else agreement(con, n_items=args.n, max_usd=args.max_usd))
+               else agreement(con, n_items=args.n, max_usd=args.max_usd, max_minutes=args.max_minutes))
         text = json.dumps(rep, indent=1, default=str)
         if args.out:
             with open(args.out, "w", encoding="utf-8") as fh:
