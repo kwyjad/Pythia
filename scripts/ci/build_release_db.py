@@ -134,6 +134,13 @@ EXCLUDED_TABLES = frozenset(
         # pythia/tools/conflict_triggers.py): quotes from third-party text.
         "conflict_triggers",
         "conflict_trigger_docs",
+        # The escalation layer (Dec 2026, prompt 9): precursor quotes from
+        # CrisisWatch text, the judges' full answers, and the screen's fitted
+        # models. The screen's scores and outcomes are published.
+        "escalation_precursors",
+        "escalation_precursor_docs",
+        "escalation_judgements",
+        "escalation_screen_models",
     }
 )
 

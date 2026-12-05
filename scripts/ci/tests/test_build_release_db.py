@@ -309,6 +309,8 @@ class TestLicensedAndInternalTables:
             "cf_forecast_history", "cf_history_imports",
             # Calendar triggers: quotes from third-party text (Dec 2026, prompt 8).
             "conflict_triggers", "conflict_trigger_docs",
+            "escalation_precursors", "escalation_precursor_docs",
+            "escalation_judgements", "escalation_screen_models",
         }
 
     def test_nothing_served_reads_the_sibyl_evidence_table(self):

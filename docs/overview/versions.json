@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-05-3",
+    "label": "Before prompt 9: the escalation layer"
+  },
+  {
     "date": "2026-12-05-2",
     "label": "Escalation signals scored after the ACLED, conflictforecast and trigger backfills"
   },
