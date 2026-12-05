@@ -1749,6 +1749,135 @@ def backfill_editions(
     return result
 
 
+# ---------------------------------------------------------------------------
+# Historical mode (Dec 2026, prompt 8 Part F): CrisisWatch's own database
+# pages, month by month, through the system Chrome the local refresh uses.
+# ---------------------------------------------------------------------------
+
+_HISTORY_URL = (
+    "https://www.crisisgroup.org/crisiswatch/database?date_range=custom"
+    "&from_month={m}&from_year={y}&to_month={m}&to_year={y}&page={page}"
+)
+#: Tracked, so a run on the owner's machine reaches CI through a commit; every
+#: store of backfilled editions reads it (horizon_scanner.crisiswatch.HISTORY_DIR).
+_DEFAULT_HISTORY_DIR = Path("horizon_scanner/data/crisiswatch_history")
+_HISTORY_PAUSE_SEC = 6.0
+_HISTORY_MAX_PAGES = 12
+
+
+def _history_months(spec: str) -> list[tuple[int, int]]:
+    """'2021-01:2025-12' -> [(2021, 1), ..., (2025, 12)]."""
+    a, _, b = spec.partition(":")
+    y, m = int(a[:4]), int(a[5:7])
+    y2, m2 = (int(b[:4]), int(b[5:7])) if b else (y, m)
+    out = []
+    while (y, m) <= (y2, m2):
+        out.append((y, m))
+        y, m = _add_months(y, m, 1)
+    return out
+
+
+def _history_page_entries(html: str) -> list[dict[str, Any]]:
+    soup = BeautifulSoup(html, "html.parser")
+    entries, _month, _year = _parse_country_entries(soup)
+    return entries
+
+
+def history_editions(
+    spec: str,
+    *,
+    history_dir: Path = _DEFAULT_HISTORY_DIR,
+    channel: str = "chrome",
+    timeout_sec: int = 90,
+    pause_sec: float = _HISTORY_PAUSE_SEC,
+    fetch: Any = None,
+    sleep: Any = time.sleep,
+) -> dict[str, Any]:
+    """Read past editions from CrisisWatch's database, one month at a time.
+
+    Resumable: a month whose file exists is skipped. Polite: one page every
+    ``pause_sec`` seconds, through one browser session. Stops cleanly on a
+    refusal (a page with no entries where the previous month had some, a
+    challenge page, or an exception), naming where it stopped, so the next run
+    starts there. ``fetch(url) -> html`` is injectable for tests.
+    """
+    history_dir.mkdir(parents=True, exist_ok=True)
+    months = _history_months(spec)
+    done: list[str] = []
+    skipped: list[str] = []
+    stopped: str | None = None
+    browser_ctx = None
+    if fetch is None:
+        from playwright.sync_api import sync_playwright
+
+        browser_ctx = sync_playwright().start()
+        browser = browser_ctx.chromium.launch(headless=True, channel=channel)
+        page_obj = browser.new_page()
+
+        def fetch(url: str) -> str:  # type: ignore[no-redef]
+            page_obj.goto(url, wait_until="domcontentloaded", timeout=timeout_sec * 1000)
+            try:
+                page_obj.wait_for_selector("div.c-crisiswatch-entry", timeout=30_000)
+            except Exception:  # noqa: BLE001 - an empty month is possible
+                pass
+            return page_obj.content()
+
+    try:
+        for y, m in months:
+            key = f"{y:04d}-{m:02d}"
+            dest = history_dir / f"crisiswatch_{key}.json"
+            if dest.exists():
+                skipped.append(key)
+                continue
+            entries: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for page in range(_HISTORY_MAX_PAGES):
+                try:
+                    html = fetch(_HISTORY_URL.format(m=m, y=y, page=page))
+                except Exception as exc:  # noqa: BLE001
+                    stopped = f"{key} page {page}: {exc!r}"
+                    break
+                if "cf-challenge" in html or "Just a moment" in html[:4000]:
+                    stopped = f"{key} page {page}: challenge page"
+                    break
+                got = [e for e in _history_page_entries(html)
+                       if (e.get("country"), e.get("summary")) not in seen]
+                if not got:
+                    break
+                for e in got:
+                    seen.add((e.get("country"), e.get("summary")))
+                entries.extend(got)
+                sleep(pause_sec)
+            if stopped:
+                break
+            if not entries:
+                stopped = f"{key}: no entries (refused, or the page changed)"
+                break
+            month_name = datetime(y, m, 1).strftime("%B")
+            for e in entries:
+                e["month"] = f"{month_name} {y}"
+            payload = {
+                "month": f"{month_name} {y}", "year": y,
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "source": "crisiswatch_database_history",
+                "content_hash": entries_content_hash(entries),
+                "outlook_month": "", "conflict_risk_alerts": [], "resolution_opportunities": [],
+                "deteriorated": [], "improved": [], "entries": entries,
+            }
+            dest.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            done.append(key)
+            log.info("[history] %s: %d entries written to %s", key, len(entries), dest)
+    finally:
+        if browser_ctx is not None:
+            try:
+                browser_ctx.stop()
+            except Exception:  # noqa: BLE001
+                pass
+    return {"written": done, "already_held": skipped, "stopped": stopped,
+            "remaining": [f"{y:04d}-{m:02d}" for y, m in months
+                          if f"{y:04d}-{m:02d}" not in done and f"{y:04d}-{m:02d}" not in skipped]}
+
+
 def parse_edition(html: str, *, provenance: str) -> dict[str, Any]:
     """Parse one CrisisWatch page into the JSON payload. No gates, no write.
 
@@ -1986,6 +2115,16 @@ def main() -> None:
         help="Use system browser: 'chrome' or 'msedge' (bypasses Cloudflare)",
     )
     parser.add_argument(
+        "--history", type=str, default="",
+        help="Historical mode: read past editions from CrisisWatch's database "
+             "pages through the system browser, e.g. 2021-12:2026-10. "
+             "Resumable and polite; writes one JSON per month into --history-dir.",
+    )
+    parser.add_argument(
+        "--history-dir", type=str, default=str(_DEFAULT_HISTORY_DIR),
+        help="Where --history writes (tracked; default: %(default)s)",
+    )
+    parser.add_argument(
         "--auto-push", action="store_true",
         help="Git add, commit and push the output JSON after success",
     )
@@ -2064,6 +2203,16 @@ def main() -> None:
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+
+    if args.history:
+        outcome = history_editions(
+            args.history,
+            history_dir=Path(args.history_dir),
+            channel=args.channel or "chrome",
+            timeout_sec=args.timeout,
+        )
+        print(json.dumps(outcome, indent=2, sort_keys=True))
+        return
 
     if args.backfill_editions:
         outcome = backfill_editions(

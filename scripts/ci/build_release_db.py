@@ -125,6 +125,15 @@ EXCLUDED_TABLES = frozenset(
         "acled_week_features",
         "acled_features_levels",
         "acled_features_runs",
+        # conflictforecast.org's per-period history (Dec 2026, prompt 8 Part
+        # C, pythia/tools/cf_history.py): the provider's forecast panels,
+        # read only by the escalation backtest.
+        "cf_forecast_history",
+        "cf_history_imports",
+        # Calendar triggers (Dec 2026, prompt 8 Part D,
+        # pythia/tools/conflict_triggers.py): quotes from third-party text.
+        "conflict_triggers",
+        "conflict_trigger_docs",
     }
 )
 

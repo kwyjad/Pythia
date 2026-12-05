@@ -305,6 +305,10 @@ class TestLicensedAndInternalTables:
             # ACLED event features' working tables (Dec 2026, prompt 8).
             "acled_actor_months", "acled_week_features", "acled_features_levels",
             "acled_features_runs",
+            # conflictforecast.org's per-period history (Dec 2026, prompt 8).
+            "cf_forecast_history", "cf_history_imports",
+            # Calendar triggers: quotes from third-party text (Dec 2026, prompt 8).
+            "conflict_triggers", "conflict_trigger_docs",
         }
 
     def test_nothing_served_reads_the_sibyl_evidence_table(self):

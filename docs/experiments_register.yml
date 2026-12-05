@@ -1267,3 +1267,98 @@ experiments:
       sql: |
         SELECT 'p3' AS arm, COUNT(*) FROM facts_resolved WHERE lower(metric) = 'phase3plus_in_need'
       stamped_sql: "SELECT COUNT(*) FROM facts_resolved WHERE lower(metric) = 'phase3plus_in_need'"
+
+  - id: escalation_cf_history
+    title: conflictforecast.org's per-period history as an onset and escalation signal
+    status: running
+    hypothesis: >-
+      conflictforecast.org's news-based risk and intensity, read from its per-period history,
+      catch onsets in quiet countries and major escalations better than, or in addition to, the
+      reference pool's own probability.
+    origin: Prompt 8, Part C (pythia/tools/cf_history.py, escalation_features.cf_history_group)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: escalation_signal_scores.signal, values: [cfh, pool]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-05", run_id: null}
+    metric: brier
+    comparison: as escalation_acled_event_features
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        The provider publishes no archive of issues, only a panel per file; the first import's
+        older periods are the file's own statement of its past (backfilled = TRUE), so their
+        backtest is optimistic. Needs the backfill (escalation_features_backfill.yml, parts=cf).
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
+      sql: |
+        SELECT CAST(backfilled AS VARCHAR) AS arm, COUNT(*) FROM cf_forecast_history GROUP BY 1
+      stamped_sql: "SELECT COUNT(*) FROM cf_forecast_history"
+
+  - id: escalation_calendar_triggers
+    title: Scheduled triggers (elections, mandate ends, ceasefire expiries) as an escalation signal
+    status: running
+    hypothesis: >-
+      A verified trigger in the next one to three months adds to the reference pool's probability
+      of onset and major escalation, by trigger type.
+    origin: Prompt 8, Part D (pythia/tools/conflict_triggers.py, escalation_features.triggers_group)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: conflict_triggers.event_type, values: [election, mandate_end, ceasefire_expiry]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-05", run_id: null}
+    metric: brier
+    comparison: as escalation_acled_event_features
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        Election rows carry an assumed date_first_known three months before the event, as the
+        prompt directs. Needs the backfill (escalation_features_backfill.yml, parts=triggers).
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
+      sql: |
+        SELECT event_type AS arm, COUNT(*) FROM conflict_triggers WHERE quote_verified GROUP BY 1
+      stamped_sql: "SELECT COUNT(*) FROM conflict_triggers"
+
+  - id: escalation_crisiswatch_history
+    title: CrisisWatch arrows and alerts over five years, from the database pages
+    status: running
+    hypothesis: >-
+      With five years of editions, a deteriorated arrow or a conflict-risk alert catches onsets or
+      major escalations the reference pool's probability misses.
+    origin: Prompt 8, Part F (scripts/refresh_crisiswatch.py --history)
+    scope: {hazard: ACE, metric: FATALITIES, track: n/a}
+    unit: question
+    arms: {column: crisiswatch_entries.arrow, values: [deteriorated, unchanged]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-05", run_id: null}
+    metric: brier
+    comparison: as escalation_acled_event_features (signal crisiswatch)
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        Needs the owner to run the history mode once on the Mac
+        (bash scripts/refresh_crisiswatch_local.sh history 2021-12:2026-10).
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backfill
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
+      sql: |
+        SELECT CAST(year AS VARCHAR) AS arm, COUNT(*) FROM crisiswatch_entries GROUP BY 1
+      stamped_sql: "SELECT COUNT(*) FROM crisiswatch_entries"

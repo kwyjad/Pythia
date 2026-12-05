@@ -7,6 +7,12 @@
 # signals (Dec 2026). Dispatch only; the monthly refresh of each part runs
 # inside Resolver Update.
 #
+#   cf         conflictforecast.org's per-period history: every period of the
+#              current files (from 2010-01), first value kept.
+#   triggers   calendar triggers from `since`: CrisisWatch text, Security
+#              Council Report's monthly forecasts, the electoral calendar;
+#              a model transcribes with a quote that must hold the date;
+#              capped at `trigger_max_usd`.
 #   acled      ACLED events from `since` (default 2018-01) summarised by country
 #              and month, one API year at a time; years already stored are
 #              skipped unless `force`, so a run cut short is resumed by the next.
@@ -22,9 +28,9 @@ name: Escalation Features Backfill
   workflow_dispatch:
     inputs:
       parts:
-        description: "Comma-separated: acled"
+        description: "Comma-separated: acled, cf, triggers"
         required: false
-        default: "acled"
+        default: "acled,cf,triggers"
       since:
         description: "First month of the ACLED backfill (YYYY-MM)"
         required: false
@@ -33,10 +39,14 @@ name: Escalation Features Backfill
         description: "Refetch years already stored"
         type: boolean
         default: false
+      trigger_max_usd:
+        description: "Spend cap for the trigger extraction (USD)"
+        required: false
+        default: "15"
       max_minutes:
         description: "Stop starting new work after this many minutes (resumable)"
         required: false
-        default: "280"
+        default: "200"
 
 permissions:
   contents: read
@@ -96,6 +106,7 @@ jobs:
       SINCE: ${{ inputs.since }}
       FORCE: ${{ inputs.force == true || inputs.force == 'true' }}
       MAX_MINUTES: ${{ inputs.max_minutes }}
+      TRIGGER_MAX_USD: ${{ inputs.trigger_max_usd }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
@@ -120,10 +131,37 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           extra-workflows: Escalation Features Backfill
 
+      - name: conflictforecast.org history
+        if: ${{ contains(env.PARTS, 'cf') }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          python -m pythia.tools.cf_history --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --summary-out diagnostics/cf_history_backfill.json \
+            2>&1 | tee diagnostics/cf_history_backfill.log \
+            || echo "::warning title=conflictforecast.org history::import failed"
+
+      - name: Calendar triggers
+        if: ${{ contains(env.PARTS, 'triggers') }}
+        continue-on-error: true
+        timeout-minutes: 90
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          python -m pythia.tools.conflict_triggers --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --since "${SINCE:-2018-01}" --max-usd "${TRIGGER_MAX_USD:-15}" --max-minutes 80 \
+            --summary-out diagnostics/conflict_triggers_backfill.json \
+            2>&1 | tee diagnostics/conflict_triggers_backfill.log \
+            || echo "::warning title=Conflict triggers::extraction failed"
+
       - name: ACLED event features
         if: ${{ contains(env.PARTS, 'acled') }}
         continue-on-error: true
-        timeout-minutes: 300
+        timeout-minutes: 215
         run: |
           set -o pipefail
           mkdir -p diagnostics
@@ -132,7 +170,7 @@ jobs:
           python -m resolver.ingestion.acled_features \
             --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
             --since "${SINCE:-2018-01}" ${FORCE_ARG} \
-            --max-minutes "${MAX_MINUTES:-280}" \
+            --max-minutes "${MAX_MINUTES:-200}" \
             --summary-out diagnostics/acled_features_backfill.json \
             2>&1 | tee diagnostics/acled_features_backfill.log \
             || echo "::warning title=ACLED features::the backfill failed or stopped (resumable)"
@@ -147,6 +185,10 @@ jobs:
           path: |
             diagnostics/acled_features_backfill.json
             diagnostics/acled_features_backfill.log
+            diagnostics/cf_history_backfill.json
+            diagnostics/cf_history_backfill.log
+            diagnostics/conflict_triggers_backfill.json
+            diagnostics/conflict_triggers_backfill.log
           if-no-files-found: warn
 
       - name: Refuse to upload over a newer canonical DB
