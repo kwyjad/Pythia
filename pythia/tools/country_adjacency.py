@@ -68,7 +68,7 @@ def build_pairs() -> List[Tuple[str, str, float]]:
 def write(path: Path = ADJACENCY_PATH) -> int:
     pairs = build_pairs()
     with path.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
+        w = csv.writer(fh, lineterminator="\n")
         w.writerow(["iso3_a", "iso3_b", "shared_boundary_deg", "source"])
         for a, b, s in pairs:
             w.writerow([a, b, s, SOURCE])
