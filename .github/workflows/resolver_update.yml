@@ -35,7 +35,8 @@ concurrency:
           Conflict displacement: displacement_sources (ReliefWeb extraction for the trailing
           3 months + IOM DTM lower bounds), displacement_backfill (every listed ACE country
           from 2024-10, with the cap raised for this dispatch and a USD 60 stop, + DTM).
-          Escalation features: acled_features (ACLED event features, trailing months).
+          Escalation features: acled_features (ACLED event features, trailing months),
+          triggers (calendar triggers; also run with conflict).
           Leave empty to run all. Examples: "gdacs" or "gdacs, fewsnet_ipc".
         required: false
         default: ""
@@ -1126,6 +1127,34 @@ jobs:
           echo "::group::Conflict forecasts (VIEWS + conflictforecast.org + ACLED CAST)"
           python -m pythia.tools.ingest_structured_data --sources conflict 2>&1 | tee diagnostics/phase3_conflict.log || echo "WARNING: Conflict forecasts ingest failed (non-fatal)"
           echo "::endgroup::"
+
+      # conflictforecast.org's per-period history (prompt 8 Part C): every
+      # period of the current files, a stored period never overwritten.
+      - name: "Phase 3: conflictforecast.org history"
+        timeout-minutes: 15
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'conflict') }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python -m pythia.tools.cf_history --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" \
+            --summary-out diagnostics/cf_history.json 2>&1 | tee diagnostics/phase3_cf_history.log \
+            || echo "::warning title=conflictforecast.org history::import failed (non-fatal)"
+
+      # Known conflict triggers on the calendar (prompt 8 Part D): elections,
+      # mandate ends, ceasefire expiries and similar, transcribed with a quote
+      # that must hold the date, from CrisisWatch text, Security Council
+      # Report's monthly forecast and the electoral calendar. Trailing three
+      # months; a document already read is never read again. Capped at USD 3.
+      - name: "Phase 3: Conflict triggers on the calendar"
+        timeout-minutes: 20
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'conflict') || contains(inputs.only_connector, 'triggers') }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python -m pythia.tools.conflict_triggers --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" \
+            --max-usd 3 --max-minutes 15 \
+            --summary-out diagnostics/conflict_triggers.json 2>&1 | tee diagnostics/phase3_conflict_triggers.log \
+            || echo "::warning title=Conflict triggers::extraction failed (non-fatal)"
 
       - name: "Phase 3: Ingest ACAPS (4 datasets)"
         timeout-minutes: 30

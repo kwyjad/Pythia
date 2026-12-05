@@ -326,3 +326,77 @@ interval on the Brier difference.
 
 Battles and new actors in neighbours, the 250 km border measure and every Part A
 signal wait on the ACLED backfill.
+
+## Part C: conflictforecast.org history
+
+conflictforecast.org publishes no archive of past issues. Each monthly file it
+publishes is a panel from 2010-01 to the newest period, one row per country and
+period, the forecast made with information up to that period; the connector kept
+only the newest period. `pythia/tools/cf_history.py` keeps every period of the
+three files (risk at 3 and 12 months, intensity at 3 months; the combined `_all`
+column, never `_target` or `_naive`) in `cf_forecast_history`. A stored period
+keeps the value from the first file Fred saw it in, never a later restatement, and
+every period of the first import except the newest is marked `backfilled`:
+whether those older values are what was published at the time or a later
+re-estimate cannot be checked from the file, so a backtest on them is optimistic.
+A period is read as known from the 1st of the following month
+(`PERIOD_KNOWN_LAG`); each import records its newest period beside its issue date
+(`cf_history_imports`) so the lag can be checked on the data. Monthly: Resolver
+Update, step "Phase 3: conflictforecast.org history". History:
+`escalation_features_backfill.yml`, `parts=cf`. Not in the release.
+
+Onset at risk already means a country below 5 deaths a month for 12 months, so the
+onset rows ARE the quiet-country cut the authors built the measure for; it is
+reported as onset, apart from major escalation, under signal names `cfh:*`.
+
+**Scores: not yet.** The files can be read only from CI.
+
+## Part D: calendar triggers
+
+`conflict_triggers`: country, event type (election, referendum, constitutional
+deadline, ceasefire or peace-agreement expiry, mission mandate end, transition of
+power), scheduled date and its precision, source URL, the quoted line, whether the
+quote is in the document AND holds the date (`quote_verified`), and
+`date_first_known` with its basis. Sources: Fred's CrisisWatch text (known from the
+10th of the month after the edition), Security Council Report's Monthly Forecast
+(known from the 1st of its month; it names the mandates expiring), and Wikipedia's
+national electoral calendars, which give only the event date, so a row from them
+is marked known three months before (`assumed_3_months`). The model (the
+Haiku-class transcriber the PA machine uses) transcribes only; a row failing either
+check is stored unverified and never read. A document is read once per prompt
+version; spend is capped (USD 3 a month, USD 15 for the backfill) and logged to
+`llm_calls` as `conflict_trigger_extraction`. Not in the release (quotes from
+third-party text).
+
+Features: a verified trigger within the next 1, 2 or 3 months, the inverse of the
+months to the next, and per type within 3 months (`trig:*`).
+
+**Scores: not yet.** The sources can be read only from CI. The UN mandate schedule
+itself publishes no machine-readable history, and no election calendar with an
+open API could be reached; both are named here rather than worked around.
+
+## Part F: CrisisWatch history through the local scraper
+
+`scripts/refresh_crisiswatch.py --history FROM:TO` reads past editions from
+CrisisWatch's own database pages, one month and page at a time, through the
+system Chrome the monthly local refresh already uses: a page every 6 seconds,
+months already written skipped, stopping cleanly at a challenge page, an error
+or an empty month, and saying where. Each month becomes
+`horizon_scanner/data/crisiswatch_history/crisiswatch_YYYY-MM.json` in the live
+format. That folder is tracked; every store of backfilled editions reads it and
+never replaces an edition the table already holds from a page as published.
+`signal_hit_rates` is rebuilt every calibration round and `escalation_signals.yml`
+rescores the arrows and alerts on dispatch, so once five years are stored both
+follow with no code change.
+
+For Kevin, on the Mac:
+
+1. `cd ~/Documents/Github/Pythia && git pull`
+2. `bash scripts/refresh_crisiswatch_local.sh history 2021-12:2026-10`
+3. If it reports `stopped`, wait an hour and run the same line again.
+4. It commits and pushes the new files itself.
+5. The next Resolver Update stores them; then dispatch `escalation_signals.yml`.
+
+The database page's markup could not be checked from the build environment (the
+proxy denies crisisgroup.org); the parser is the live page's, and an empty month
+stops the run rather than writing nothing.

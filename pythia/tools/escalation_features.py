@@ -31,6 +31,9 @@ Groups:
   about month T is assumed known from the 1st of T-3; optimistic), and a WFP
   market-monitor alert (HDX Signals) in the last three months. Fred holds no food price index; the market-monitor alert is
   the nearest thing it holds.
+* ``cf_history`` (Part C): conflictforecast.org's per-period history
+  (``cf_forecast_history``), the newest period known by the forecast day and
+  its change from the period before, signal names ``cfh:*``.
 * ``triggers`` (Part D): a scheduled trigger within the next 1, 2 or 3
   months, and days to the next, from ``conflict_triggers`` rows known by the
   forecast date, overall and per trigger type.
@@ -336,11 +339,54 @@ def triggers_group(con, frame: List[Dict[str, Any]]) -> Dict[str, str]:
     return labels
 
 
+# ---------------------------------------------------------------------------
+# Part C
+# ---------------------------------------------------------------------------
+
+CF_METRICS = {"cf_armed_conflict_risk_3m": "risk_3m", "cf_armed_conflict_risk_12m": "risk_12m",
+              "cf_violence_intensity_3m": "intensity_3m"}
+
+
+def cf_history_group(con, frame: List[Dict[str, Any]]) -> Dict[str, str]:
+    """conflictforecast.org's per-period history (``cf_forecast_history``):
+    the newest period known by the forecast day, and its change from the
+    period before. ``cfh_backfilled`` marks rows the first import restated."""
+    if not _table_exists(con, "cf_forecast_history"):
+        return {}
+    rows = con.execute("SELECT upper(iso3), metric, period, value, known_at FROM cf_forecast_history "
+                       "WHERE value IS NOT NULL").fetchall()
+    by: Dict[Tuple[str, str], List[Tuple[str, date, float]]] = {}
+    for iso, metric, per, v, ka in rows:
+        if metric in CF_METRICS and _as_date(ka):
+            by.setdefault((iso, metric), []).append((str(per), _as_date(ka), float(v)))
+    for v in by.values():
+        v.sort()
+    labels: Dict[str, str] = {}
+    for metric, key in CF_METRICS.items():
+        if any(k[1] == metric for k in by):
+            labels[f"cfh:{key}"] = f"conflictforecast.org {key.replace('_', ' ')}, newest period known (history)"
+            labels[f"cfh:{key}_change"] = f"conflictforecast.org {key.replace('_', ' ')}, change from the period before"
+    for d in frame:
+        f = forecast_day(d["month"])
+        for metric, key in CF_METRICS.items():
+            seq = [t for t in by.get((d["iso3"], metric), ()) if t[1] <= f]
+            if not seq:
+                continue
+            # stale beyond three months: not held
+            if ee.ym_add(seq[-1][0], 3) < ee.ym_add(d["month"], -1):
+                continue
+            d[f"cfh:{key}"] = seq[-1][2]
+            if len(seq) > 1:
+                d[f"cfh:{key}_change"] = seq[-1][2] - seq[-2][2]
+    return labels
+
+
 GROUPS: Dict[str, Callable[..., Dict[str, str]]] = {
     "acled": acled_group,
     "neighbours": neighbours_group,
     "stress": stress_group,
     "triggers": triggers_group,
+    "cf_history": cf_history_group,
 }
 
 

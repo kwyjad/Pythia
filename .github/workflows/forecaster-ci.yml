@@ -60,6 +60,8 @@ on:
       - "resolver/ingestion/acled_features.py"
       - "resolver/data/country_adjacency.csv"
       - ".github/workflows/escalation_features_backfill.yml"
+      - "scripts/refresh_crisiswatch.py"
+      - "horizon_scanner/crisiswatch.py"
       # Batch 2 (Dec 2026): the ACLED nowcast's ingest hook and the relative
       # outside-forecast formatter live outside pythia/tools.
       - "resolver/cli/acled_to_duckdb.py"

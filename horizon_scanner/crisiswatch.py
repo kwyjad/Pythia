@@ -1107,6 +1107,10 @@ def bulk_store_crisiswatch(path: Path | str | None = None) -> int:
 #: recovered edition. Kept beside the reader so the two halves of the
 #: backfill cannot drift apart.
 BACKFILL_DIR = _DATA_DIR / "crisiswatch_editions"
+#: Past editions read from CrisisWatch's own database on the owner's machine
+#: (``scripts/refresh_crisiswatch.py --history``, prompt 8 Part F). Tracked, so
+#: they reach CI through a commit; every store of backfilled editions reads it.
+HISTORY_DIR = _DATA_DIR / "crisiswatch_history"
 
 
 def missing_editions(months_back: int = 12, today: Any | None = None) -> List[str]:
@@ -1407,6 +1411,21 @@ def backfill_state(months_back: int, report: Dict[str, Any] | None = None,
     }
 
 
+def _editions_held() -> set:
+    """{(year, month)} the table holds. Empty when it cannot be read."""
+    try:
+        from pythia.db.schema import connect
+
+        con = connect(read_only=False)
+        try:
+            return {(int(y), int(m)) for y, m in con.execute(
+                "SELECT DISTINCT year, month FROM crisiswatch_entries").fetchall()}
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def store_backfilled_editions(directory: Path | str | None = None) -> Dict[str, Any]:
     """Store every recovered edition JSON in *directory* into the table.
 
@@ -1415,12 +1434,25 @@ def store_backfilled_editions(directory: Path | str | None = None) -> Dict[str, 
     ``{"files": n, "rows": n, "per_file": {...}}``.
     """
 
-    target = Path(directory) if directory is not None else BACKFILL_DIR
+    targets = [Path(directory)] if directory is not None else [HISTORY_DIR, BACKFILL_DIR]
     outcome: Dict[str, Any] = {"files": 0, "rows": 0, "per_file": {}}
-    if not target.exists():
-        log.info("No backfilled CrisisWatch editions at %s", target)
-        return outcome
-    for path in sorted(target.glob("crisiswatch_*.json")):
+    paths = []
+    for target in targets:
+        if target.exists():
+            paths.extend(sorted(target.glob("crisiswatch_*.json")))
+        else:
+            log.info("No backfilled CrisisWatch editions at %s", target)
+    # The Wayback recovery (BACKFILL_DIR) is stored after the database history,
+    # so where both hold an edition the Wayback copy, a page as published,
+    # has the last word.
+    held = _editions_held() if any(p.parent == HISTORY_DIR for p in paths) else set()
+    for path in paths:
+        # A database-history file never replaces an edition the table already
+        # holds from a page as published (live or Wayback): it only fills holes.
+        m = re.match(r"crisiswatch_(\d{4})-(\d{2})\.json$", path.name)
+        if path.parent == HISTORY_DIR and m and (int(m.group(1)), int(m.group(2))) in held:
+            outcome["per_file"][path.name] = "already held"
+            continue
         outcome["files"] += 1
         try:
             rows = bulk_store_crisiswatch(path)
