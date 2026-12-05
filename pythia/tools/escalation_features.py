@@ -356,9 +356,14 @@ def cf_history_group(con, frame: List[Dict[str, Any]]) -> Dict[str, str]:
     rows = con.execute("SELECT upper(iso3), metric, period, value, known_at FROM cf_forecast_history "
                        "WHERE value IS NOT NULL").fetchall()
     by: Dict[Tuple[str, str], List[Tuple[str, date, float]]] = {}
-    for iso, metric, per, v, ka in rows:
-        if metric in CF_METRICS and _as_date(ka):
-            by.setdefault((iso, metric), []).append((str(per), _as_date(ka), float(v)))
+    from pythia.tools.cf_history import known_at as cf_known_at
+
+    for iso, metric, per, v, _stored_known in rows:
+        # Recomputed from the period with today's lag rule, never read from
+        # the stored column: rows imported before the lag was measured carry
+        # an earlier date.
+        if metric in CF_METRICS:
+            by.setdefault((iso, metric), []).append((str(per), cf_known_at(str(per)), float(v)))
     for v in by.values():
         v.sort()
     labels: Dict[str, str] = {}

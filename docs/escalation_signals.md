@@ -250,12 +250,11 @@ nowcast does not read it yet.
 Monthly refresh: Resolver Update, step "Phase 1: ACLED event features", the
 trailing three complete months (refetched, since ACLED revises), non-fatal.
 History: `escalation_features_backfill.yml` (`parts=acled`, from 2018-01, one API
-year at a time, resumable). Size added to the release: about 4 MB at most
-(measured on a full-size synthetic table of 25,359 rows; real counts compress
-further).
-
-**Scores: not yet.** The backfill needs ACLED credentials, which only CI holds.
-Until it has run, the scorer reports no Part A signal.
+year at a time, resumable). The first backfill (run 47464827813, 5 Dec 2026) read
+2.93 million events, 2018-01 to 2026-11, 148 countries in 2018 rising to 223 in
+2022; every requested field came back. `acled_country_month_features` holds
+23,035 rows over 233 countries (2.2 MB), `acled_border_month` 13,658 (0.2 MB):
+2.4 MB added to the release.
 
 ## Part B: neighbours
 
@@ -288,44 +287,67 @@ a WFP market-monitor alert from HDX Signals in the last three months. Fred holds
 no food price index; the market alert is the nearest it holds. Fred holds no
 source on pastoral populations, so no pastoral cut is made.
 
-## Results so far (release database of 4 December 2026)
+## Results (canonical database of 5 December 2026, after the backfills)
 
-Population: all at-risk countries. Recall at 15 alerts a month; "beside pool" is
-the Brier skill the signal adds to the pool on the test period with its 90%
-interval on the Brier difference.
+Population: all at-risk countries; recall at 15 alerts a month, episodes; "beside
+pool" is the Brier skill a signal adds to the pool on the test period (targets
+from 2024), and it "clears zero" only when the 90% interval of the Brier
+difference does. There are 8 onset and 22 escalation event rows in the test
+period. Full tables: `escalation_signal_scores.csv` from `escalation_signals.yml`.
 
-| Event | Signal | episodes | recall@15 | pool | recall minus pool [90%] | precision@15 | beside pool (skill) | lead |
-|---|---|---|---|---|---|---|---|---|
-| Onset | neighbours' deaths, summed | 16 | 13% | 64% | -51% [-70, -33] | 0.3% | +0.000, level | 2.0 |
-| Onset | neighbours' deaths, largest | 16 | 15% | 64% | -49% [-68, -31] | 0.4% | +0.000, level | 3.0 |
-| Onset | neighbours with an event in 6 months | 16 | 44% | 64% | -20% [-38, -2] | 0.9% | -0.000, level | 3.0 |
-| Onset | IPC Phase 3+ change | 16 | 0% | 64% | -64% [-81, -45] | 0.0% | not fitted (no training events) | |
-| Onset | FEWS NET projected deterioration | 15 | 0% | 68% | -68% [-87, -49] | 0.0% | not fitted | |
-| Onset | GDACS drought alert, 3 months | 16 | 29% | 64% | -35% [-53, -16] | 0.5% | -0.003, level | 3.0 |
-| Onset | WFP market alert, 3 months | 13 | 22% | 55% | -33% [-55, -12] | 0.3% | -0.000, level | |
-| Escalation | neighbours' deaths, summed | 21 | 52% | 76% | -24% [-45, 0] | 1.4% | +0.001, level | 1.7 |
-| Escalation | neighbours' deaths, largest | 21 | 32% | 76% | -44% [-66, -17] | 0.9% | -0.002, level | 1.6 |
-| Escalation | neighbours with an event in 6 months | 21 | 58% | 76% | -18% [-35, +1] | 1.4% | -0.001, level | 0.5 |
-| Escalation | IPC Phase 3+ change | 20 | 54% | 75% | -21% [-49, +6] | 1.4% | -0.001, level | 1.9 |
-| Escalation | FEWS NET projected deterioration | 20 | 45% | 75% | -30% [-54, -6] | 1.4% | +0.001, level | 1.9 |
-| Escalation | GDACS drought alert, 3 months | 21 | 47% | 76% | -29% [-43, -15] | 1.0% | +0.001, adds (interval below zero) | 2.0 |
-| Escalation | WFP market alert, 3 months | 17 | 60% | 65% | -5% [-18, +10] | 1.4% | +0.001, level | 0.3 |
+**The overall picture.** About 140 signal-and-event tests were run. Not one
+catches more episodes than the pool with an interval clear of zero. Beside the
+pool, 9 clear zero in Fred's favour and 23 against, every one by a hair (Brier
+differences of a few millionths). With that many tests, a handful clearing zero
+either way is what chance gives. **No new signal helps enough to act on.**
 
-* **Neighbours' deaths (summed, largest)**: do not help. Ranked alone they catch
-  far fewer episodes than the pool; beside it they add nothing measurable.
-* **Neighbours with an onset or escalation in the last six months**: does not
-  help. Closer to the pool than the death counts, never above it.
-* **IPC Phase 3+ change**: does not help on escalation; cannot be judged on onset
-  (no onset in its training rows).
-* **FEWS NET projected deterioration**: does not help; optimistic by construction.
-* **GDACS drought alert**: on major escalation it is the one signal whose added
-  Brier skill clears zero, but the gain is about one part in a thousand on 22 test
-  rows: helps, barely, and on too little to act on. On onset it does not help.
-* **WFP market alert**: catches the same as the pool on escalation within the
-  interval and adds nothing measurable beside it; does not help on onset.
+The strongest, for the record (recall minus pool at 15 alerts; skill beside pool):
 
-Battles and new actors in neighbours, the 250 km border measure and every Part A
-signal wait on the ACLED backfill.
+| Event | Signal | episodes | recall@15 | pool | minus pool [90%] | precision@15 | beside pool | clears zero | lead |
+|---|---|---|---|---|---|---|---|---|---|
+| Onset | armed actors in violent events (level month) | 16 | 67% | 64% | +3% [-19, +24] | 1.8% | +0.012 | yes | 2.7 |
+| Onset | violent events, three-month change | 16 | 38% | 64% | -25% [-47, -1] | 0.9% | +0.004 | yes | 2.2 |
+| Onset | battles, three-month change | 16 | 23% | 64% | -41% [-60, -22] | 0.3% | +0.003 | yes | 1.0 |
+| Onset | armed actors new to the country | 14 | 53% | 59% | -6% [-32, +19] | 1.0% | +0.002 | yes | 2.5 |
+| Onset | violence against civilians | 16 | 66% | 64% | +2% [-22, +24] | 1.6% | +0.002 | yes | 2.4 |
+| Escalation | GDACS drought alert, 3 months | 21 | 47% | 76% | -29% [-43, -15] | 1.0% | +0.001 | yes | 2.0 |
+| Escalation | deaths in neighbours within 250 km | 21 | 48% | 76% | -29% [-52, 0] | 1.3% | +0.013 | no | 1.7 |
+| Escalation | conflictforecast.org intensity, change | 21 | 76% | 76% | +0% [-14, +16] | 1.7% | +0.012 | no | 1.2 |
+| Escalation | explosions and remote violence, three-month change | 21 | 68% | 76% | -8% [-33, +20] | 2.3% | +0.011 | no | 1.6 |
+| Escalation | new armed actors, one-month change | 18 | 77% | 72% | +5% [-12, +21] | 1.7% | -0.000 | no | 1.2 |
+
+One sentence per group:
+
+* **ACLED event features (Part A)**: none helps. On onset the number of armed
+  actors and civilian targeting catch about as many episodes as the pool and add
+  about one per cent in Brier beside it on 8 test rows; strategic developments and
+  battle spread make it worse. On escalation nothing adds anything.
+* **Neighbours (Part B)**: do not help. Deaths and battles in neighbours, near the
+  border or anywhere, and neighbours with a recent event, catch fewer episodes
+  than the pool; the border-death measure's added skill on escalation does not
+  clear zero.
+* **conflictforecast.org history (Part C)**: does not help. On onset, which is
+  the quiet-country case it was built for, its risk catches 44% of episodes
+  against the pool's 64%; the change in intensity matches the pool on escalation
+  and adds nothing that clears zero. The history it rests on is restated, so even
+  this is optimistic.
+* **Calendar triggers (Part D)**: cannot be judged. The triggers start in 2022, so
+  no training row exists for the Brier test, and 10 onset and 14 escalation
+  episodes fall in the months they cover; at 15 alerts they catch fewer than the
+  pool.
+* **Stress (Part E)**: does not help, except that a recent GDACS drought alert
+  adds about one part in a thousand on escalation, too little to act on.
+* **CrisisWatch history (Part F)**: not yet rescored; it waits on the run on the Mac.
+
+**The five strongest new signals overall**, by what they add beside the pool with
+an interval clear of zero: armed actors in violent events (onset), the
+three-month change in violent events (onset), the three-month change in battles
+(onset), armed actors new to the country (onset), and a GDACS drought alert
+(escalation). All five are within noise of the pool.
+
+**Since the release database.** Neighbour deaths and stress were first scored on
+the release of 4 December 2026, before the backfills; the canonical numbers above
+agree with those to within a few points.
 
 ## Part C: conflictforecast.org history
 
@@ -349,7 +371,10 @@ Onset at risk already means a country below 5 deaths a month for 12 months, so t
 onset rows ARE the quiet-country cut the authors built the measure for; it is
 reported as onset, apart from major escalation, under signal names `cfh:*`.
 
-**Scores: not yet.** The files can be read only from CI.
+First import (run 47467582374, 5 Dec 2026): 36,746 rows per measure, 2010-01 to
+2026-10, from the file issued 2026-12-01. Its newest period was two months behind
+its issue date, so `PERIOD_KNOWN_LAG` is 2, not the 1 first assumed; the reader
+recomputes the date from the period and each import restamps the table.
 
 ## Part D: calendar triggers
 
@@ -371,9 +396,16 @@ third-party text).
 Features: a verified trigger within the next 1, 2 or 3 months, the inverse of the
 months to the next, and per type within 3 months (`trig:*`).
 
-**Scores: not yet.** The sources can be read only from CI. The UN mandate schedule
-itself publishes no machine-readable history, and no election calendar with an
-open API could be reached; both are named here rather than worked around.
+First backfill (run 47467582374): 1,647 documents, 1,647 calls, USD 0.97. Every
+row came from CrisisWatch text: 173 triggers, 103 with a verified quote, known
+from 2022-01 on (Fred holds CrisisWatch from 2021-12). **Security Council Report
+answered 403 to every page from GitHub's runners**, so no mandate schedule was
+read; the source is kept for a run from elsewhere. Wikipedia's calendar had no
+page under that title for 2021, 2023, 2025-2027, and the five years it read gave
+no event (likely redirect stubs; the request now follows redirects). The spend cap
+read a cost the call does not return, so it could not bind; it now prices the
+tokens. The UN mandate schedule publishes no machine-readable history and no
+election calendar with an open API was found.
 
 ## Part F: CrisisWatch history through the local scraper
 

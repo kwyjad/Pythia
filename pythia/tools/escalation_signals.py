@@ -688,10 +688,12 @@ def informativeness(r: Mapping[str, Any]) -> Optional[float]:
     skill = a.get("skill") if a.get("status") == "ok" else None
     if skill is None:
         return None
-    # The Brier skill the signal adds beside the pool decides; the recall gain
-    # of the signal alone breaks ties (a contextual signal is not meant to rank
-    # countries on its own).
-    return float(skill) + 1e-3 * float(d)
+    # A signal whose added Brier difference is entirely below zero ranks above
+    # every signal whose interval crosses zero; within each, the added skill
+    # decides and the recall gain of the signal alone breaks ties (a
+    # contextual signal is not meant to rank countries on its own).
+    clears = a.get("hi90") is not None and float(a["hi90"]) < 0
+    return (10.0 if clears else 0.0) + float(skill) + 1e-3 * float(d)
 
 
 def top_signals(results: Sequence[Mapping[str, Any]], n: int = 5,
@@ -721,9 +723,9 @@ def top_signals(results: Sequence[Mapping[str, Any]], n: int = 5,
 
 def render_top(top: Mapping[str, Sequence[Mapping[str, Any]]]) -> str:
     lines = ["## The most informative new signals", "",
-             "Ranked by the Brier skill the signal adds beside the pool (pool and signal together "
-             "against the pool alone, both calibrated on the same training rows, scored on the test "
-             "period); only signals with at least "
+             "Ranked first by whether the Brier skill the signal adds beside the pool clears zero "
+             "(pool and signal together against the pool alone, both calibrated on the same "
+             "training rows, scored on the test period), then by that skill; only signals with at least "
              f"{MIN_EVENTS} episodes in the months they cover.", ""]
     for kind, items in top.items():
         lines.append(f"**{kind}**")
