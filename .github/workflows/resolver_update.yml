@@ -614,6 +614,22 @@ jobs:
       # snapshot in its own tables (never as a month). This turns it into a
       # nowcast with honest uncertainty (pythia/tools/acled_nowcast.py, Dec
       # 2026, conflict batch 2 Part B); __ext_nowcast_pool reads it at scoring.
+      # Prompt 10 Part C: backtest the nowcast at the 13th on the event
+      # features' day-12 counts and record which method (v1, or v2 with early
+      # signals) the live nowcast below uses. Non-fatal; with no day-12 counts
+      # it records nothing and the build keeps v1.
+      - name: "Phase 1: ACLED nowcast backtest (chooses the method)"
+        if: ${{ (inputs.only_connector == '' || contains(inputs.only_connector, 'acled_client')) && steps.phase1_acled_fatalities.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics/nowcast_backtest
+          python -m pythia.tools.nowcast_backtest \
+            --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" --out-dir diagnostics/nowcast_backtest --write-fit \
+            2>&1 | tee diagnostics/phase1_nowcast_backtest.log \
+            || echo "::warning title=ACLED nowcast backtest::the backtest failed (non-fatal); the nowcast keeps its last method"
+
       - name: "Phase 1: ACLED nowcast of the month in progress"
         if: ${{ (inputs.only_connector == '' || contains(inputs.only_connector, 'acled_client')) && steps.phase1_acled_fatalities.outcome == 'success' }}
         continue-on-error: true

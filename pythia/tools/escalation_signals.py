@@ -89,6 +89,25 @@ TRAIN_LAST_MONTH = "2021-09"     # targets end by 2021-12
 VALID_FIRST_MONTH = "2021-10"
 VALID_LAST_MONTH = "2023-09"     # targets end by 2023-12
 TEST_FIRST_MONTH = "2023-12"     # targets from 2024-01
+#: (train last, valid first, valid last, test first, test start for event
+#: counts). ``present`` is prompt 7/8's split; ``long`` is prompt 10 Part A's,
+#: for the extended history: train to 2015, validate 2016-2019, test 2020 on.
+SPLITS = {
+    "present": ("2021-09", "2021-10", "2023-09", "2023-12", "2024-01"),
+    "long": ("2015-09", "2015-10", "2019-09", "2019-12", "2020-01"),
+}
+SPLIT = "present"
+
+
+def set_split(name: str) -> None:
+    """Point every period constant here, in ``escalation_screen`` (which reads
+    them at call time) and ``escalation_events.TEST_START`` at one split."""
+    global TRAIN_LAST_MONTH, VALID_FIRST_MONTH, VALID_LAST_MONTH, TEST_FIRST_MONTH, SPLIT
+    if name not in SPLITS:
+        raise ValueError(f"unknown split {name!r}; one of {sorted(SPLITS)}")
+    TRAIN_LAST_MONTH, VALID_FIRST_MONTH, VALID_LAST_MONTH, TEST_FIRST_MONTH, test_start = SPLITS[name]
+    ee.TEST_START = test_start
+    SPLIT = name
 KINDS = (ee.ONSET, ee.ESCALATION, ee.COMBINED)
 POPULATIONS = ("all", "asked")
 SIGNALS = ("pool", "routing", "mass", "edge", "vol", "rc_level", "cf_risk", "cf_intensity",
@@ -803,7 +822,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--no-recheck", action="store_true",
                     help="skip the uncertainty-routing recheck (ace_routing.recheck)")
+    ap.add_argument("--history", choices=("present", "extended"), default="present",
+                    help="extended: read ACLED months before 2018 from the event features")
+    ap.add_argument("--split", choices=sorted(SPLITS), default="present")
     args = ap.parse_args(argv)
+    ee.set_history(args.history == "extended")
+    set_split(args.split)
     logging.basicConfig(level=logging.INFO)
     import duckdb
 
@@ -827,7 +851,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for r in rep["results"]:
             w.writerow(flat(r))
     md = ["# Escalation targets and the signals scored against them", "",
-          f"Episodes 2019-{counts['series']['last_month'][:4]}: onset {counts['episodes']['onset']}, "
+          f"History: {args.history}; split: {args.split} (train to {TRAIN_LAST_MONTH}, validate "
+          f"{VALID_FIRST_MONTH} to {VALID_LAST_MONTH}, test from {TEST_FIRST_MONTH}).", "",
+          f"Episodes {(counts.get('forecast_months') or ['2019'])[0][:4]}-{counts['series']['last_month'][:4]}: onset {counts['episodes']['onset']}, "
           f"major escalation {counts['episodes']['escalation']}, spike {counts['episodes']['spike']} "
           f"(test period from {ee.TEST_START}: {counts['episodes_test_period']}).", "", render(rep), render_top(rep.get("top") or {})]
     if not args.no_recheck:

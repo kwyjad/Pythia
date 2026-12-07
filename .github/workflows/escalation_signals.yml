@@ -21,11 +21,24 @@ on:
         required: false
         default: ""
         type: string
+      history:
+        description: "present (ACLED from 2018) or extended (adds the event features' months before 2018)"
+        required: false
+        default: "present"
+        type: choice
+        options: ["present", "extended"]
+      split:
+        description: "present (test from 2024) or long (train to 2015, validate 2016-2019, test from 2020)"
+        required: false
+        default: "present"
+        type: choice
+        options: ["present", "long"]
   pull_request:
     paths:
       - "pythia/tools/escalation_events.py"
       - "pythia/tools/escalation_signals.py"
       - "pythia/tools/escalation_features.py"
+      - "pythia/tools/nowcast_backtest.py"
       - "pythia/tools/country_adjacency.py"
       - "resolver/data/country_adjacency.csv"
       - ".github/workflows/escalation_signals.yml"
@@ -78,11 +91,33 @@ jobs:
           fi
 
       - name: Count the events and score the signals
+        env:
+          HISTORY: ${{ inputs.history || 'present' }}
+          SPLIT: ${{ inputs.split || 'present' }}
         run: |
           set -euo pipefail
           rm -f data/resolver.duckdb.wal
           python -m pythia.tools.escalation_signals --db data/resolver.duckdb \
-            --out-dir diagnostics/escalation_signals
+            --out-dir diagnostics/escalation_signals --history "${HISTORY}" --split "${SPLIT}"
+
+      - name: Rerun the escalation screen backtest on the same history and split
+        if: ${{ inputs.history == 'extended' || inputs.split == 'long' }}
+        continue-on-error: true
+        env:
+          HISTORY: ${{ inputs.history || 'present' }}
+          SPLIT: ${{ inputs.split || 'present' }}
+        run: |
+          set -euo pipefail
+          python -m pythia.tools.escalation_screen backtest --db data/resolver.duckdb \
+            --out-dir diagnostics/escalation_signals --history "${HISTORY}" --split "${SPLIT}" \
+            | tee diagnostics/escalation_signals/escalation_screen_backtest.log
+
+      - name: Backtest the ACLED nowcast at the 13th (read-only)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python -m pythia.tools.nowcast_backtest --db data/resolver.duckdb \
+            --out-dir diagnostics/escalation_signals/nowcast_backtest
 
       - name: Render the report into the step summary
         if: always()

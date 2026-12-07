@@ -356,6 +356,20 @@ def build(con, *, snapshot_date: Optional[str] = None) -> Dict[str, Any]:
     con.execute(f"DELETE FROM {NOWCAST_TABLE} WHERE month = ? AND snapshot_date = ?", [mon, snap])
     now = _utcnow()
     n = 0
+    # The method the backtest chose (prompt 10 Part C): v2 where it beat v1.
+    v2 = None
+    try:
+        from pythia.tools import nowcast_backtest as nb
+
+        chosen = nb.latest_fit(con)
+        if chosen and chosen.get("method") == "v2" and chosen.get("fit"):
+            try:
+                from pythia.tools import early_signals  # noqa: F401  registers predictors
+            except Exception:  # noqa: BLE001
+                pass
+            v2 = (nb, chosen["fit"], nb.extra_features(con) if chosen["fit"].get("names") else {})
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("acled_nowcast: chosen method unreadable, using v1 (%s)", exc)
     for iso in sorted(universe):
         hist_months = brs._window_months(ym, 12)
         series = brs._filled(by_iso.get(iso, {}), hist_months, live)
@@ -364,8 +378,14 @@ def build(con, *, snapshot_date: Optional[str] = None) -> Dict[str, Any]:
         level_ym = max(series) if series else None
         level_v = float(series[level_ym]) if level_ym else 0.0
         size = nb_size_from_history(list(series.values()))
-        sims = predictive_counts(partial.get(iso, 0), share, g, level_v, size,
-                                 seed=SEED + (sum(ord(c) for c in iso)))
+        seed = SEED + (sum(ord(c) for c in iso))
+        if v2 is not None and share > 0:
+            last3 = [float(series[m]) for m in sorted(series)[-3:]] or [level_v]
+            row = {"iso3": iso, "ym": ym, "partial": float(partial.get(iso, 0)), "level": level_v,
+                   "mean3": sum(last3) / len(last3), "share": share}
+            sims = v2[0].v2_counts(row, v2[1], v2[2], seed)
+        else:
+            sims = predictive_counts(partial.get(iso, 0), share, g, level_v, size, seed=seed)
         sims_sorted = sorted(sims)
         probs = counts_to_bucket_probs(sims, brs.LEVEL_VOLATILITY_FLOOR)
         con.execute(
@@ -377,7 +397,8 @@ def build(con, *, snapshot_date: Optional[str] = None) -> Dict[str, Any]:
         )
         n += 1
     return {"status": "ok", "month": ym, "snapshot_date": str(snap), "share_covered": share,
-            "reporting_completeness": g, "completeness_source": g_source, "rows": n}
+            "reporting_completeness": g, "completeness_source": g_source, "rows": n,
+            "method": "v2" if v2 is not None and share > 0 else "v1"}
 
 
 # ---------------------------------------------------------------------------

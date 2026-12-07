@@ -303,7 +303,7 @@ class TestLicensedAndInternalTables:
             "acled_daily_fatalities", "acled_partial_month_snapshots",
             "acled_partial_snapshot_runs",
             # ACLED event features' working tables (Dec 2026, prompt 8).
-            "acled_actor_months", "acled_week_features", "acled_features_levels",
+            "acled_actor_months", "acled_week_features", "acled_features_levels", "acled_conflict_cells",
             "acled_features_runs",
             # conflictforecast.org's per-period history (Dec 2026, prompt 8).
             "cf_forecast_history", "cf_history_imports",
