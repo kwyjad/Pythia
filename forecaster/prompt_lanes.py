@@ -52,6 +52,8 @@ BATCH1_LANES = ("ace_v2a", "ace_v2b")
 BATCH3_LANES = (
     "ace_movecall", "ace_dated", "ace_hitrates", "ace_blind_numbers", "ace_blind_text",
     "ace_short", "ace_short_low",
+    # prompt 10 Parts D to F (forecaster/prompt_variants_p10.py)
+    "ace_count_history", "ace_track_record", "ace_v3", "ace_v3_plus",
 )
 LANE_IDS = BATCH1_LANES + BATCH3_LANES
 #: ``PYTHIA_PROMPT_LANES=auto``: ace_v2a and ace_v2b plus the batch 3 variants
@@ -340,7 +342,16 @@ def variant_data(con, *, iso3: str, window_ym: str, known_at: Any,
             )
         except Exception as exc:  # noqa: BLE001
             out["change_reason"] = f"change context failed: {exc}"
-    if variant == "ace_movecall" and out.get("anchor_spds"):
+    if variant in BATCH3_LANES:
+        try:
+            from forecaster.prompt_variants_p10 import variant_extras
+
+            out.update(variant_extras(con, iso3=iso3, window_ym=window_ym, known_at=known_at, variant=variant))
+        except Exception as exc:  # noqa: BLE001
+            out["p10_reason"] = f"prompt 10 data failed: {exc}"
+    from forecaster.prompt_variants import response_kind
+
+    if response_kind(variant) == "move_call" and out.get("anchor_spds"):
         from forecaster.prompt_variants import render_move_classes
 
         out["move_classes_block"] = render_move_classes(out["anchor_spds"], list(forecast_keys))
@@ -366,6 +377,7 @@ def attach_dating(data: Dict[str, Any], items: Sequence[Dict[str, Any]]) -> Dict
     """Put the dated evidence block into ``data`` (ace_dated)."""
     from forecaster.prompt_variants import render_dated
 
+    data["dated_items"] = list(items or [])
     if items and data.get("level_ym"):
         block, lane_ids = render_dated(items, data["level_ym"])
         data["dated_block"] = block
@@ -459,6 +471,9 @@ def build_variant_prompt(prefix: str, suffix: str, variant: str,
         from forecaster.prompt_variants import EXPECTED
 
         expected += list(EXPECTED.get(variant) or [])
+        from forecaster.prompt_variants_p10 import expected_for
+
+        expected += expected_for(variant, data)
         if variant == "ace_dated" and data.get("dated_block"):
             expected.append("dated_evidence")
     missing = [e for e in expected if not any(a in applied for a in e.split("|"))]

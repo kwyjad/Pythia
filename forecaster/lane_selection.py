@@ -224,8 +224,9 @@ def _hindcast_by(rows: Sequence[Mapping[str, Any]]) -> Dict[Tuple[str, str], Dic
 def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, Any]],
            live: Mapping[Tuple[str, str], Mapping[str, Any]], call_usd: Mapping[str, float],
            n_questions: Mapping[str, int], cap_usd: float,
-           opus_fallback: Iterable[str]) -> Dict[str, Any]:
+           opus_fallback: Iterable[str], live_only: Iterable[str] = ()) -> Dict[str, Any]:
     """The lanes to run and why, per variant (pure)."""
+    live_only_set = set(live_only)
     hc = _hindcast_by(hindcast_rows)
     can_rank = any(int(r.get("n_pairs") or 0) >= MIN_PAIRS for r in hc.values())
     opus_fb = set(opus_fallback)
@@ -263,6 +264,15 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
                 best_mean = float(mean) if best_mean is None else min(best_mean, float(mean))
         d["evidence"] = per_model
         passing = [p for p, e in per_model.items() if e["passes"]]
+        if not per_model and v in live_only_set:
+            # A live-only variant (no hindcast is possible) runs on the flash
+            # model, ranked last, until it has its own live pairs.
+            models = [FLASH]
+            d.update({"verdict": "gathering", "reason": "live only: no hindcast is possible; runs on the "
+                      f"flash model until it has {MIN_PAIRS} live paired question-horizons"})
+            ranked.append((float("inf"), v, models))
+            decisions[v] = d
+            continue
         if not per_model:
             d.update({"verdict": "excluded",
                       "reason": f"no model has {MIN_PAIRS} paired question-horizons against ace_v2b"})
@@ -399,9 +409,12 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
             LOG.warning("[prompt-lanes] hindcast summary not loaded: %s", exc)
     hc_id, hc_rows = latest_hindcast(con)
     live = live_evidence(con, candidates)
+    from forecaster.prompt_variants_p10 import hindcast_allowed
+
     sel = decide(candidates=candidates, hindcast_rows=hc_rows, live=live,
                  call_usd=call_cost_estimates(con), n_questions=n_questions, cap_usd=cap_usd,
-                 opus_fallback=opus_fallback)
+                 opus_fallback=opus_fallback,
+                 live_only=[v for v in candidates if not hindcast_allowed(v)])
     sel["hindcast_run_id"] = hc_id
     sel["hindcast_source"] = _hindcast_source(hindcast_path)
     sel["run_id"] = run_id

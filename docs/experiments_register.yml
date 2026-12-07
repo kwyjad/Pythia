@@ -53,7 +53,7 @@ experiments:
   - id: calibration_advice_arm
     title: Calibration advice shown to forecasting members
     status: running
-    hypothesis: Showing members their calibration findings lowers the primary aggregate's RPS.
+    hypothesis: "Showing members their calibration findings lowers the primary aggregate's RPS."
     origin: CLAUDE.md, Per-horizon architecture, Calibration (2026-09-30)
     scope: {hazard: all, metric: SPD metrics, track: both}
     unit: question
@@ -516,7 +516,7 @@ experiments:
   - id: ace_v2a_flash
     title: Prompt lane ace_v2a (reference-pool anchor only), flash model
     status: running
-    hypothesis: Showing the reference pool as the Step 1 prior lowers the flash model's RPS on the same question.
+    hypothesis: "Showing the reference pool as the Step 1 prior lowers the flash model's RPS on the same question."
     origin: November 2026 scoring round; batch 1, Part C
     scope: {hazard: ACE, metric: FATALITIES, track: both}
     unit: paired question
@@ -756,6 +756,182 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_short, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: ace_count_history_flash
+    title: Lane ace_count_history (the country's own count history and its closest past months), flash model
+    status: running
+    hypothesis: "Showing how ACLED's count has behaved in this country, and what followed the past months most like this one, improves RPS against ace_v2b, most on months that move."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_count_history", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_count_history, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_count_history_opus
+    title: Lane ace_count_history (the country's own count history and its closest past months), ensemble's Claude member, Track 1
+    status: running
+    hypothesis: "Showing how ACLED's count has behaved in this country, and what followed the past months most like this one, improves RPS against ace_v2b, most on months that move."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_count_history", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_count_history, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: ace_track_record_flash
+    title: Lane ace_track_record (each model's own record on this country), flash model
+    status: running
+    hypothesis: "Showing a member its own last resolved forecasts for the country beside the reference pool's improves RPS against ace_v2b. Live only: the record cannot be rebuilt for a hindcast model."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_track_record", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: lane, variant: ace_track_record, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_track_record_opus
+    title: Lane ace_track_record (each model's own record on this country), ensemble's Claude member, Track 1
+    status: running
+    hypothesis: "Showing a member its own last resolved forecasts for the country beside the reference pool's improves RPS against ace_v2b. Live only: the record cannot be rebuilt for a hindcast model."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_track_record", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: lane, variant: ace_track_record, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: ace_v3_flash
+    title: Lane ace_v3 (a move call from evidence after the count, with early signals and the nowcast), flash model
+    status: running
+    hypothesis: "Asking only for a move relative to the anchor, from evidence dated after the last counted month, improves RPS against ace_v2b and against the reference pool on months that move."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_v3", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_v3, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_v3_opus
+    title: Lane ace_v3 (a move call from evidence after the count, with early signals and the nowcast), ensemble's Claude member, Track 1
+    status: running
+    hypothesis: "Asking only for a move relative to the anchor, from evidence dated after the last counted month, improves RPS against ace_v2b and against the reference pool on months that move."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_v3", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_v3, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: ace_v3_plus_flash
+    title: Lane ace_v3_plus (ace_v3 with the count history and the track record), flash model
+    status: running
+    hypothesis: "The count history and the track record add to ace_v3. Live only, for the track record."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: ["<flash>__lane_ace_v3_plus", "<flash>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: lane, variant: ace_v3_plus, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_v3_plus_opus
+    title: Lane ace_v3_plus (ace_v3 with the count history and the track record), ensemble's Claude member, Track 1
+    status: running
+    hypothesis: "The count history and the track record add to ace_v3. Live only, for the track record."
+    origin: Prompt 10 Parts D to F (forecaster/prompt_variants_p10.py), Dec 2026
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_v3_plus", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: lane, variant: ace_v3_plus, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
 
   - id: ace_short_low_flash
     title: Lane ace_short_low (the three-step method one thinking level lower), flash model

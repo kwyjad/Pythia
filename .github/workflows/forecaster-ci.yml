@@ -481,6 +481,7 @@ jobs:
             pythia/tests/test_escalation_layer.py \
             forecaster/tests/test_prompt_variants.py \
             forecaster/tests/test_batch3_lanes_e2e.py \
+            forecaster/tests/test_prompt_variants_p10.py \
             pythia/tests/test_hindcast_batch3.py \
             pythia/tests/test_hindcast_rescore.py \
             pythia/tests/test_conflict_breaks.py \

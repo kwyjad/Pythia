@@ -893,7 +893,8 @@ LANE_COLUMNS = ["variant", "base_model", "track", "n_questions", "n_pairs", "rps
 #: Every lane the code knows, so a variant with no rows still gets a line
 #: saying why (kept in step with forecaster.prompt_lanes.LANE_IDS by a test).
 KNOWN_LANES = ("ace_v2a", "ace_v2b", "ace_movecall", "ace_dated", "ace_hitrates", "ace_blind_numbers",
-               "ace_blind_text", "ace_short", "ace_short_low")
+               "ace_blind_text", "ace_short", "ace_short_low", "ace_count_history", "ace_track_record",
+               "ace_v3", "ace_v3_plus")
 
 
 def _latest_selection(con) -> Optional[Dict[str, Any]]:
