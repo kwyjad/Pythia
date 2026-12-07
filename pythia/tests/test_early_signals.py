@@ -171,3 +171,20 @@ def test_local_news_runs_under_its_cap(monkeypatch):
     assert out["spent_usd"] <= 1.0 + 0.02
     stored = con.execute(f"SELECT COUNT(*) FROM {ln.TABLE}").fetchone()[0]
     assert stored == len([r for r in out["rows"] if r.get("lang")])
+
+
+def test_a_signal_is_judged_only_in_months_the_pool_also_covers():
+    from pythia.tools import escalation_signals as sig
+
+    def row(month, pool):
+        return {"month": month, "asked": True, "iso3": "A",
+                "values": {"x": 1.0}, "pool": pool}
+
+    frame = [row("2016-01", None), row("2019-01", 0.2)]
+    orig_vo, orig_ar = sig.value_of, sig.at_risk
+    try:
+        sig.value_of = lambda d, s, k: d["pool"] if s == "pool" else d["values"].get(s)
+        sig.at_risk = lambda d, k: True
+        assert list(sig._months_for(frame, "x", "onset", "all")) == ["2019-01"]
+    finally:
+        sig.value_of, sig.at_risk = orig_vo, orig_ar
