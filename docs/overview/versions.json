@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-07-3",
+    "label": "Early signals: ReliefWeb reports, IOM emergency tracking, fires, local news"
+  },
+  {
     "date": "2026-12-07-2",
     "label": "Longer ACLED history option; nowcast backtest and its chosen method"
   },

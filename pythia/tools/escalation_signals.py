@@ -109,6 +109,40 @@ def set_split(name: str) -> None:
     ee.TEST_START = test_start
     SPLIT = name
 KINDS = (ee.ONSET, ee.ESCALATION, ee.COMBINED)
+#: Prompt 10 Part B: the move targets the early signals are also scored
+#: against. ``break``: month M+1 leaves the level month's bucket; ``up2``: a
+#: month of M+1..M+3 two buckets or more above it. Opt-in (``set_targets``),
+#: so prompt 7 and 8's outputs are unchanged.
+BREAK = "break"
+UP2 = "up2"
+MOVE_KINDS = (BREAK, UP2)
+EVENT_KINDS = KINDS
+
+
+def set_targets(which: str) -> None:
+    """``events`` (onset, escalation, combined) or ``moves`` (adds break, up2)."""
+    global KINDS
+    KINDS = EVENT_KINDS + (MOVE_KINDS if which == "moves" else ())
+
+
+def _moves(r: ee.Row, ref: Optional[Mapping[int, Sequence[float]]]) -> Dict[str, Any]:
+    """Risk, event, first month and the pool's probability for each move kind."""
+    out: Dict[str, Any] = {}
+    if r.level_value is None:
+        return out
+    lb = ee.bucket_of(r.level_value)
+    tb = [ee.bucket_of(v) for v in r.targets]
+    up = [i for i, b in enumerate(tb) if b >= lb + 2]
+    out[BREAK] = {"event": tb[0] != lb, "first": ee.ym_add(r.month, 1) if tb[0] != lb else None}
+    out[UP2] = {"event": bool(up), "first": ee.ym_add(r.month, up[0] + 1) if up else None}
+    if ref:
+        v1 = ref.get(1)
+        if v1 and lb < len(v1):
+            out[BREAK]["p"] = 1.0 - float(v1[lb])
+        vecs = [ref[h] for h in ee.TARGET_HORIZONS if ref.get(h)]
+        if vecs:
+            out[UP2]["p"] = combine_months([float(sum(v[lb + 2:])) if lb + 2 < len(v) else 0.0 for v in vecs])
+    return out
 POPULATIONS = ("all", "asked")
 SIGNALS = ("pool", "routing", "mass", "edge", "vol", "rc_level", "cf_risk", "cf_intensity",
            "cf_risk_change", "cf_intensity_change", "views_ratio", "crisiswatch", "nowcast")
@@ -296,10 +330,16 @@ def build_frame(con, rows: Optional[Sequence[ee.Row]] = None, *,
                 "onset": r.onset, "escalation": r.escalation, "targets": list(r.targets),
                 "base_bucket": r.base_bucket,
                 "asked": ee.asked(windows, r.iso3, window),
-                "episode": {k: ep_of.get((id(r), k)) for k in KINDS},
-                "first": {k: r.first(k) for k in KINDS},
+                "episode": {k: ep_of.get((id(r), k)) for k in EVENT_KINDS},
+                "first": {k: r.first(k) for k in EVENT_KINDS},
             }
             ref, _s, _d = brs.reference_pool_v2_spds(con, r.iso3, window, ee.TARGET_HORIZONS, known)
+            if any(k in MOVE_KINDS for k in KINDS):
+                mv = _moves(r, ref)
+                d["moves"] = mv
+                for k, m in mv.items():
+                    d["first"][k] = m.get("first")
+                    d["episode"][k] = (r.iso3, k, m["first"]) if m.get("first") else None
             if ref:
                 vecs = [ref[h] for h in ee.TARGET_HORIZONS if ref.get(h)]
                 d["p_onset"] = combine_months([prob_at_least(v, ee.ONSET_REACH) for v in vecs])
@@ -337,6 +377,8 @@ def _add_routing(frame: List[Dict[str, Any]]) -> None:
 
 
 def pool_prob(d: Mapping[str, Any], kind: str) -> Optional[float]:
+    if kind in MOVE_KINDS:
+        return ((d.get("moves") or {}).get(kind) or {}).get("p")
     if kind == ee.ONSET:
         return d.get("p_onset")
     if kind == ee.ESCALATION:
@@ -345,6 +387,8 @@ def pool_prob(d: Mapping[str, Any], kind: str) -> Optional[float]:
 
 
 def at_risk(d: Mapping[str, Any], kind: str) -> bool:
+    if kind in MOVE_KINDS:
+        return kind in (d.get("moves") or {})
     if kind == ee.ONSET:
         return bool(d["onset_at_risk"])
     if kind == ee.ESCALATION:
@@ -353,6 +397,8 @@ def at_risk(d: Mapping[str, Any], kind: str) -> bool:
 
 
 def is_event(d: Mapping[str, Any], kind: str) -> bool:
+    if kind in MOVE_KINDS:
+        return bool(((d.get("moves") or {}).get(kind) or {}).get("event"))
     if kind == ee.ONSET:
         return bool(d["onset"])
     if kind == ee.ESCALATION:
@@ -825,7 +871,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--history", choices=("present", "extended"), default="present",
                     help="extended: read ACLED months before 2018 from the event features")
     ap.add_argument("--split", choices=sorted(SPLITS), default="present")
+    ap.add_argument("--targets", choices=("events", "moves"), default="events",
+                    help="moves: also score every signal against one-bucket breaks and rises of two or more")
     args = ap.parse_args(argv)
+    set_targets(args.targets)
     ee.set_history(args.history == "extended")
     set_split(args.split)
     logging.basicConfig(level=logging.INFO)

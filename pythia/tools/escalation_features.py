@@ -419,6 +419,14 @@ def precursors_group(con, frame: List[Dict[str, Any]]) -> Dict[str, str]:
     return labels
 
 
+def early_group(con, frame: List[Dict[str, Any]]) -> Dict[str, str]:
+    """Prompt 10 Part B: ReliefWeb flash updates and sitreps, IOM emergency
+    tracking, fires in the conflict cells (``pythia.tools.early_signals``)."""
+    from pythia.tools import early_signals
+
+    return early_signals.early_group(con, frame)
+
+
 GROUPS: Dict[str, Callable[..., Dict[str, str]]] = {
     "acled": acled_group,
     "neighbours": neighbours_group,
@@ -426,6 +434,7 @@ GROUPS: Dict[str, Callable[..., Dict[str, str]]] = {
     "triggers": triggers_group,
     "cf_history": cf_history_group,
     "precursors": precursors_group,
+    "early": early_group,
 }
 
 

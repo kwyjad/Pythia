@@ -486,6 +486,7 @@ jobs:
             pythia/tests/test_conflict_breaks.py \
             pythia/tests/test_conflict_scorecard.py \
             pythia/tests/test_prompt10_history_nowcast.py \
+            pythia/tests/test_early_signals.py \
             pythia/tests/test_primary_aggregate.py
 
       - name: Run conflict prior-anchor tests
