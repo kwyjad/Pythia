@@ -58,6 +58,7 @@ on:
       - "pythia/tools/hindcast_rescore.py"
       - "forecaster/prompt_lanes.py"
       - "forecaster/prompt_variants.py"
+      - "forecaster/prompt_variants_p10.py"
       - ".github/workflows/hindcast.yml"
 
 permissions:

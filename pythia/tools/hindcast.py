@@ -297,7 +297,9 @@ def variant_prompt(con, src: Source, variant: str,
                         forecast_keys=keys, variant=variant)
     if not data.get("anchor_block"):
         return None, {"variant": variant, "reason": data.get("anchor_reason")}
-    if variant == "ace_dated":
+    from forecaster.prompt_variants import VARIANTS
+
+    if (VARIANTS.get(variant) or {}).get("dating"):
         if dated is None:
             return None, {"variant": variant, "reason": "evidence not dated"}
         attach_dating(data, dated)
@@ -514,7 +516,7 @@ def plan(con, *, variants: Sequence[str], models: Sequence[str], hazard: str, me
             mrep["eligible_question_horizons"] += len(hs)
             ms = _model_spec(model_id)
             dated = None
-            if "ace_dated" in arms and date_evidence:
+            if date_evidence and any((VARIANTS.get(a) or {}).get("dating") for a in arms):
                 if src.call_id not in dated_by_src:
                     d, meta = date_source(con, src, call=dating_call)
                     dated_by_src[src.call_id] = d
@@ -532,7 +534,7 @@ def plan(con, *, variants: Sequence[str], models: Sequence[str], hazard: str, me
                     continue
                 # Only ace_dated takes the dated items (the three-argument
                 # form is the test seam every other variant keeps).
-                text, rep = (variant_prompt(con, src, v, dated=dated) if v == "ace_dated"
+                text, rep = (variant_prompt(con, src, v, dated=dated) if (VARIANTS.get(v) or {}).get("dating")
                              else variant_prompt(con, src, v))
                 if text is None:
                     mrep["variant_unbuildable"] += 1
@@ -873,11 +875,15 @@ def resolve_variants(raw: str) -> List[str]:
     always run when a batch 3 variant is: every batch 3 variant is compared
     with it, paired."""
     from forecaster.prompt_lanes import BATCH3_LANES, LANE_IDS
+    from forecaster.prompt_variants_p10 import hindcast_allowed
 
     parts = [v.strip() for v in (raw or "").split(",") if v.strip()]
+    # A live-only variant (prompt 10's track record: the record a model would
+    # have had then cannot be rebuilt for a model that was not live then) is
+    # never hindcast, even when named.
     if not parts or "all" in parts:
-        return list(LANE_IDS)
-    out = [v for v in parts if v in LANE_IDS or v == CONTROL]
+        return [v for v in LANE_IDS if hindcast_allowed(v)]
+    out = [v for v in parts if (v in LANE_IDS and hindcast_allowed(v)) or v == CONTROL]
     if any(v in BATCH3_LANES for v in out) and V2B not in out:
         out.insert(0, V2B)
     return out

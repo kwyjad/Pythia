@@ -42,7 +42,10 @@ def _add(con, qid, track=1):
 def test_resolve_variants():
     from forecaster.prompt_lanes import LANE_IDS
 
-    assert hc.resolve_variants("all") == list(LANE_IDS)
+    from forecaster.prompt_variants_p10 import hindcast_allowed
+
+    assert hc.resolve_variants("all") == [v for v in LANE_IDS if hindcast_allowed(v)]
+    assert "ace_track_record" not in hc.resolve_variants("all")      # live only (prompt 10)
     assert hc.resolve_variants("ace_short,bogus") == ["ace_v2b", "ace_short"]
     assert hc.resolve_variants("ace_v2a") == ["ace_v2a"]
 

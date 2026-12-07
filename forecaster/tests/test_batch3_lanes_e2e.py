@@ -83,7 +83,7 @@ def _patch(monkeypatch, seen):
 
     async def fake_call(ms, prompt, **_kwargs):
         seen["calls"].append((ms.name, getattr(ms, "thinking", None), prompt))
-        if ms.name.endswith("__lane_ace_movecall"):
+        if ms.name.endswith(("__lane_ace_movecall", "__lane_ace_v3", "__lane_ace_v3_plus")):
             body = {"move_call": {"month_1": [0.0, 0.1, 0.5, 0.3, 0.1], "month_3": [0.0, 0.1, 0.5, 0.3, 0.1]},
                     "signals": ["s"], "point_estimate_month_1": 60, "reason": "r"}
         else:
@@ -128,7 +128,9 @@ def test_auto_lanes_on_track1(tmp_path, monkeypatch):
             "WHERE run_id = 'fc_b3' AND model_name LIKE '%\\_\\_lane\\_%' ESCAPE '\\' GROUP BY 1").fetchall())
         expected = {f"gemini-3.8-flash__lane_{v}" for v in pl.LANE_IDS} | {
             "claude-opus-5-5__lane_ace_v2b", "claude-opus-5-5__lane_ace_movecall",
-            "claude-opus-5-5__lane_ace_short", "claude-opus-5-5__lane_ace_short_low"}
+            "claude-opus-5-5__lane_ace_short", "claude-opus-5-5__lane_ace_short_low",
+            # prompt 10: the two lanes a hindcast can test also fall back to Claude
+            "claude-opus-5-5__lane_ace_count_history", "claude-opus-5-5__lane_ace_v3"}
         assert set(lanes) == expected
         # The move call was composed by the machine onto the anchor.
         mc = con.execute(
@@ -164,7 +166,11 @@ def test_auto_lanes_on_track1(tmp_path, monkeypatch):
     assert "EVIDENCE, SORTED BY WHEN IT HAPPENED" in prompts["gemini-3.8-flash__lane_ace_dated"]
     diag = cli.lane_diagnostics()
     assert diag["dated_lane"]["share_updates_citing_group_a"] == 1.0
-    assert diag["movecall"]["composed"] == 2
+    # ace_movecall on both models, ace_v3 on both, ace_v3_plus on the flash model (prompt 10)
+    assert diag["movecall"]["composed"] == 5
+    v3 = prompts["gemini-3.8-flash__lane_ace_v3"]
+    assert "NEW EVIDENCE (dated after the last counted month" in v3
+    assert "A. Already inside the ACLED count" not in v3
 
 
 def test_lanes_off_write_nothing(tmp_path, monkeypatch):

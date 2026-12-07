@@ -1350,6 +1350,16 @@ EXPECTED = {
 }
 
 
+# Prompt 10 Parts D to F (Dec 2026): four more variants, registered here so
+# every reader of VARIANTS (the CLI, the hindcast, the selection) sees them.
+from forecaster import prompt_variants_p10 as _p10  # noqa: E402
+
+VARIANTS.update(_p10.P10_VARIANTS)
+APPLIERS.update(_p10.APPLIERS)
+EXPECTED.update(_p10.EXPECTED)
+BATCH3_VARIANTS = tuple(VARIANTS)
+
+
 def apply_variant(text: str, variant: str, data: Dict[str, Any], applied: List[str]) -> str:
     fn = APPLIERS.get(variant)
     return fn(text, data, applied) if fn else text

@@ -5103,10 +5103,33 @@ async def _run_prompt_lanes(
                     con, iso3=iso3, window_ym=window, known_at=known_at,
                     forecast_keys=keys, variant=v,
                 )
-            if "ace_dated" in data_by_variant and data_by_variant["ace_dated"].get("level_ym"):
-                await _date_lane_evidence(con, run_id=run_id, qid=qid, data=data_by_variant["ace_dated"],
+            # Every lane that reads dated evidence (ace_dated; prompt 10's ace_v3
+            # and ace_v3_plus) shares ONE dating pass per question.
+            from forecaster.prompt_lanes import attach_dating as _attach
+            from forecaster.prompt_variants import VARIANTS as _VARS
+
+            dating = [v for v in lanes if (_VARS.get(v) or {}).get("dating")
+                      and (data_by_variant.get(v) or {}).get("level_ym")]
+            if dating:
+                first = data_by_variant[dating[0]]
+                await _date_lane_evidence(con, run_id=run_id, qid=qid, data=first,
                                           prompt_text=(prompt_prefix or "") + (prompt_suffix or ""),
                                           known_at=known_at)
+                for v in dating[1:]:
+                    if first.get("dated_items") is not None:
+                        _attach(data_by_variant[v], first["dated_items"])
+            # prompt 10 Part E: each member's own record, by stored model name.
+            tr = [v for v in lanes if (_VARS.get(v) or {}).get("track_record")]
+            if tr:
+                from forecaster.prompt_variants_p10 import track_records_for
+
+                names = sorted({ms.name for ms in specs} | ({"track2_flash"} if track == 2 else set()))
+                recs = track_records_for(con, names, iso3, known_at)
+                if track == 2 and "track2_flash" in recs:
+                    for ms in specs:
+                        recs.setdefault(ms.name, recs["track2_flash"])
+                for v in tr:
+                    data_by_variant[v]["track_records"] = recs
         finally:
             con.close()
         cap = lanes_max_usd()
@@ -5117,6 +5140,8 @@ async def _run_prompt_lanes(
             _LANE_STATE["skipped"].append(_sk)
         for ms, variant in _pairs:
             data = data_by_variant.get(variant) or {}
+            if data.get("track_records") is not None:
+                data = {**data, "model_name": ms.name}
             if not data.get("anchor_block"):
                 # No reference pool: the variant prompt would not differ
                 # where it matters, so there is nothing to compare.
