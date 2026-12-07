@@ -116,6 +116,32 @@ def use_pinned(out_dir: Path, pinned: Path = PINNED_DIR) -> Dict[str, Any]:
             "source": "pinned"}
 
 
+def merge_older(out_dir: Path, older: Path = PINNED_DIR) -> int:
+    """Add the older summary's rows for every (variant, model, track) the
+    newest summary lacks; returns how many were added. Selection reads one
+    hindcast run, so a newest run that tested a few lanes would otherwise
+    leave every other lane with no evidence (7 Dec 2026: three lanes tested,
+    nine batch 3 lanes would have been excluded)."""
+    new_p, old_p = out_dir / "hindcast_summary.csv", older / "hindcast_summary.csv"
+    if not (summary_has_rows(new_p) and summary_has_rows(old_p)) or new_p.resolve() == old_p.resolve():
+        return 0
+    with new_p.open(encoding="utf-8") as fh:
+        new_rows = list(csv.DictReader(fh))
+    with old_p.open(encoding="utf-8") as fh:
+        old_rows = list(csv.DictReader(fh))
+    have = {(r.get("variant"), r.get("model"), str(r.get("track"))) for r in new_rows}
+    add = [r for r in old_rows if (r.get("variant"), r.get("model"), str(r.get("track"))) not in have]
+    if not add:
+        return 0
+    fields = list(new_rows[0].keys()) + [k for k in old_rows[0].keys() if k not in new_rows[0]]
+    with new_p.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        for r in new_rows + add:
+            w.writerow(r)
+    return len(add)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY", ""))
@@ -125,6 +151,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         res = fetch(args.repo, Path(args.out_dir))
     except Exception as exc:  # noqa: BLE001
         res = {"found": False, "reason": f"{type(exc).__name__}: {exc}"}
+    if res.get("found") and res.get("source", "artifact") == "artifact":
+        try:
+            res["rows_added_from_pinned"] = merge_older(Path(args.out_dir))
+        except Exception as exc:  # noqa: BLE001
+            res["merge_error"] = f"{type(exc).__name__}: {exc}"
     if not res.get("found"):
         why = res.get("reason")
         res = use_pinned(Path(args.out_dir))

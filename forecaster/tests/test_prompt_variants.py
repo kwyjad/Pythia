@@ -567,3 +567,26 @@ def test_a_call_with_tokens_and_no_price_is_priced_from_its_tokens():
     assert usage_cost("claude-opus-5-5", {**u, "service_tier": "batch"}) == pytest.approx(priced / 2)
     assert usage_cost("claude-opus-5-5", {**u, "cost_usd": 0.5}) == 0.5
     assert usage_cost("claude-opus-5-5", None) == 0.0
+
+
+def test_a_partial_newest_hindcast_keeps_older_evidence_for_other_lanes(tmp_path):
+    import csv as _csv
+
+    from scripts.ci import fetch_hindcast_summary as fh
+
+    def write(d, rows):
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / "hindcast_summary.csv").open("w", newline="") as f:
+            w = _csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+
+    new, old = tmp_path / "new", tmp_path / "old"
+    write(new, [{"variant": "ace_v3", "model": "m", "track": "all", "rps_diff_vs_v2b": "0.001"},
+                {"variant": "ace_v2b", "model": "m", "track": "all", "rps_diff_vs_v2b": ""}])
+    write(old, [{"variant": "ace_movecall", "model": "m", "track": "all", "rps_diff_vs_v2b": "-0.002"},
+                {"variant": "ace_v2b", "model": "m", "track": "all", "rps_diff_vs_v2b": "x"}])
+    assert fh.merge_older(new, old) == 1
+    rows = list(_csv.DictReader((new / "hindcast_summary.csv").open()))
+    assert {r["variant"] for r in rows} == {"ace_v3", "ace_v2b", "ace_movecall"}
+    assert [r for r in rows if r["variant"] == "ace_v2b"][0]["rps_diff_vs_v2b"] == ""   # newest wins
