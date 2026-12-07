@@ -1684,6 +1684,11 @@ def _write_digest(
         "- `experiment_followup.csv` — where each experiment in `docs/experiments_register.yml` "
         "stands (also under `experiments_followup` in `monthly_report_inputs.json`); "
         "`prompt_lanes.csv` — the paired prompt lanes against their member.",
+        "- `conflict_scorecard.csv` / `.md` — every conflict-death candidate on one yardstick: "
+        "five outcome classes, paired against the reference pool v2 and the published forecast, "
+        "with the pairs each verdict still needs (also under `conflict_scorecard` in "
+        "`monthly_report_inputs.json`); `conflict_scorecard_cases.csv` — onsets and major "
+        "escalations one by one.",
         "- `monthly_report_inputs.json` — the figures the monthly performance report quotes "
         "(round, forecast vintage, new this round, Track 1 paired comparisons, CrisisWatch "
         "split, GDACS blocks as shown, confounded flags, case candidates); "
@@ -2044,6 +2049,21 @@ def build_bundle(
                 except Exception as exc:  # noqa: BLE001
                     doc["escalation"] = {"stub": True, "reason": f"{type(exc).__name__}: {exc}",
                                          "fallback_file": "escalation/round.json"}
+                # The conflict scorecard (prompt 10 Part G): every conflict-death
+                # candidate on one yardstick, five outcome classes, power.
+                try:
+                    from pythia.tools import conflict_scorecard as _csc
+
+                    sc = _csc.build(con)
+                    _csc.write_outputs(sc, staging)
+                    doc["conflict_scorecard"] = {**_csc.summary_json(sc),
+                                                 "source": "conflict_scorecard.csv"}
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning("conflict scorecard skipped: %s", exc)
+                    write_csv(staging / "conflict_scorecard.csv", ["stub_reason"],
+                              [{"stub_reason": f"{type(exc).__name__}: {exc}"}])
+                    doc["conflict_scorecard"] = {"stub": True, "reason": f"{type(exc).__name__}: {exc}",
+                                                 "fallback_file": "conflict_scorecard.csv"}
                 doc["experiments_followup"] = (
                     {"rows": followup.get("rows") or [], "source": _efu.FOLLOWUP_FILE}
                     if not followup.get("error")
