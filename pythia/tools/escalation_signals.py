@@ -442,8 +442,12 @@ def _months_for(frame: Sequence[Mapping[str, Any]], signal: str, kind: str, pop:
         if not at_risk(d, kind) or (pop == "asked" and not d["asked"]):
             continue
         by_m.setdefault(d["month"], []).append(i)
+    # A signal is compared with the pool only in months where BOTH have a
+    # value: on the extended history the pool does not exist before 2018,
+    # and counting those months credited the pool with catching nothing.
     return {m: idx for m, idx in by_m.items()
-            if any(value_of(frame[i], signal, kind) is not None for i in idx)}
+            if any(value_of(frame[i], signal, kind) is not None for i in idx)
+            and any(value_of(frame[i], "pool", kind) is not None for i in idx)}
 
 
 def _credits(frame, months: Mapping[str, List[int]], signal: str, kind: str, k: int) -> Dict[int, float]:

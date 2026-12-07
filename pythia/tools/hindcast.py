@@ -992,7 +992,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             report["blind_lanes"] = {"error": str(exc)}
         export_rows(con, out / ROWS_FILE, None if args.dry_run else run_id)
         (out / "hindcast_report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
-        n_pairs = max([r["n_eligible_pairs"] for r in rows] or [0])
+        n_pairs = max([int(r.get("n_eligible_pairs") or 0) for r in rows] or [0])
         if n_pairs < 30:
             print(f"[hindcast] {n_pairs} eligible paired question-horizons per variant: "
                   "the harness works but cannot yet judge (under 30).")
