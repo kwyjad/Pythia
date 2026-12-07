@@ -884,11 +884,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--db", required=True)
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--month", default=None)
+    ap.add_argument("--history", choices=("present", "extended"), default="present",
+                    help="backtest only: read ACLED months before 2018 from the event features")
+    ap.add_argument("--split", choices=sorted(es.SPLITS), default="present",
+                    help="backtest only: the train/validate/test periods")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     import duckdb
 
     if args.command == "backtest":
+        ee.set_history(args.history == "extended")
+        es.set_split(args.split)
         con = duckdb.connect(args.db, read_only=True)
         frame = build_history_frame(con)
         rep = backtest(frame)

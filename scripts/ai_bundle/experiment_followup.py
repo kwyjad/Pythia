@@ -768,13 +768,19 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
 
     started = bool(first) and str(first) <= today.isoformat()
     early_met = False
-    if early and row.get("lo90") is not None and n_min >= int(early.get("n") or 0):
+    # ``on: breaks`` (Dec 2026, prompt 10) judges the early rule on the months
+    # that left the level month's bucket alone.
+    on_breaks = bool(early) and str(early.get("on") or "") == "breaks"
+    e_lo = row.get("lo90_breaks") if on_breaks else row.get("lo90")
+    e_hi = row.get("hi90_breaks") if on_breaks else row.get("hi90")
+    e_n = int(row.get("n_breaks") or 0) if on_breaks else n_min
+    if early and e_lo is not None and e_hi is not None and e_n >= int(early.get("n") or 0):
         if early.get("rule") == "interval_below_zero":
-            early_met = row["hi90"] < 0
+            early_met = e_hi < 0
         elif early.get("rule") == "interval_above_zero":
-            early_met = row["lo90"] > 0
+            early_met = e_lo > 0
         else:
-            early_met = row["hi90"] < 0 or row["lo90"] > 0
+            early_met = e_hi < 0 or e_lo > 0
     # A watch (Dec 2026: the published conflict figure against BayesMC) is
     # decided by its early rule alone; reaching min_n is not a reason to act.
     if rule.get("watch"):

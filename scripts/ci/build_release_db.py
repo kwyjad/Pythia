@@ -124,6 +124,7 @@ EXCLUDED_TABLES = frozenset(
         "acled_actor_months",
         "acled_week_features",
         "acled_features_levels",
+        "acled_conflict_cells",
         "acled_features_runs",
         # conflictforecast.org's per-period history (Dec 2026, prompt 8 Part
         # C, pythia/tools/cf_history.py): the provider's forecast panels,

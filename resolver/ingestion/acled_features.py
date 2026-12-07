@@ -92,7 +92,19 @@ LEVEL_COLUMNS = (
     + ["events_civ_targeted", "civ_target_share", "admin1_violent", "admin1_battles",
        "actors_violent", "actors_new", "sd_mobilisation", "territory_change"]
 )
-CHANGE_BASE = [c for c in LEVEL_COLUMNS if c != "civ_target_share"] + ["civ_target_share"]
+#: Counts of the month's events dated on or before ``NOWCAST_DAY`` (prompt 10
+#: Part C): what a nowcast on the 13th could have counted, in today's data.
+#: Appended after the scored columns so an older table only gains columns.
+NOWCAST_DAY = 12
+PARTIAL_COLUMNS = ["deaths_to_day12", "events_violent_to_day12"]
+LEVEL_COLUMNS = LEVEL_COLUMNS + PARTIAL_COLUMNS
+CHANGE_BASE = [c for c in LEVEL_COLUMNS if c not in ("civ_target_share", *PARTIAL_COLUMNS)] + ["civ_target_share"]
+#: Months before this are the extended history (prompt 10 Part A): stored and
+#: marked ``extended_history``, read only by a caller that asks for it.
+PRESENT_COVERAGE_START = "2018-01"
+#: Conflict cells for the fire signal (prompt 10 Part B): violent events
+#: binned to a grid of this many degrees.
+CELL_DEG = 0.5
 
 FEATURES_TABLE = "acled_country_month_features"
 
@@ -186,8 +198,34 @@ def summarise(frame: pd.DataFrame) -> Tuple[List[Dict[str, Any]], List[Tuple[str
         sub = g["sub_event_type"].astype("string").fillna("")
         d["sd_mobilisation"] = int(((g["kind"] == "sd") & sub.isin(SD_MOBILISATION)).sum())
         d["territory_change"] = int(sub.isin(TERRITORY).sum())
+        early = g["event_date"].dt.day <= NOWCAST_DAY
+        d["deaths_to_day12"] = float(g.loc[early, "fatalities"].sum())
+        d["events_violent_to_day12"] = int((early & g["kind"].isin(VIOLENT)).sum())
         rows.append(d)
     return rows, sorted(actor_months)
+
+
+def cell_id(lat: float, lon: float, deg: float = CELL_DEG) -> str:
+    """The grid cell a point falls in, named by its south-west corner."""
+    return f"{math.floor(float(lat) / deg) * deg:.1f},{math.floor(float(lon) / deg) * deg:.1f}"
+
+
+def conflict_cells(frame: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Per country-month, the grid cells holding violent events (a derived
+    aggregate: a cell and a count, never an event)."""
+    if frame.empty or "latitude" not in frame.columns or "longitude" not in frame.columns:
+        return []
+    viol = frame[frame["kind"].isin(VIOLENT)]
+    lat = pd.to_numeric(viol["latitude"], errors="coerce")
+    lon = pd.to_numeric(viol["longitude"], errors="coerce")
+    viol = viol.assign(_lat=lat, _lon=lon).dropna(subset=["_lat", "_lon"])
+    if viol.empty:
+        return []
+    viol = viol.assign(cell=[cell_id(a, b) for a, b in zip(viol["_lat"], viol["_lon"])])
+    out = []
+    for (iso, ym, cell), g in viol.groupby(["iso3", "ym", "cell"]):
+        out.append({"iso3": iso, "ym": ym, "cell": cell, "events": int(len(g))})
+    return out
 
 
 def week_rows(frame: pd.DataFrame, month: str, ingest: date) -> List[Dict[str, Any]]:
@@ -267,23 +305,31 @@ def ensure_tables(con) -> None:
                 "deaths DOUBLE, PRIMARY KEY (iso3, ym))")
     con.execute("CREATE TABLE IF NOT EXISTS acled_features_runs (run_at TIMESTAMP, first_month VARCHAR, "
                 "last_month VARCHAR, events_read BIGINT, countries INTEGER, fields_missing VARCHAR, note VARCHAR)")
+    con.execute("CREATE TABLE IF NOT EXISTS acled_conflict_cells (iso3 VARCHAR, ym VARCHAR, cell VARCHAR, "
+                "events INTEGER, PRIMARY KEY (iso3, ym, cell))")
+    have = {r[1] for r in con.execute("PRAGMA table_info('acled_features_levels')").fetchall()}
+    for c in PARTIAL_COLUMNS:
+        if c not in have:
+            con.execute(f"ALTER TABLE acled_features_levels ADD COLUMN {c} DOUBLE")
 
 
 def store_month_block(con, months: Sequence[str], levels: Sequence[Mapping[str, Any]],
                       actor_months: Sequence[Tuple[str, str, str]],
-                      border: Sequence[Mapping[str, Any]]) -> None:
+                      border: Sequence[Mapping[str, Any]],
+                      cells: Sequence[Mapping[str, Any]] = ()) -> None:
     """Replace every stored row of ``months`` with this read (a refetched month
     replaces its earlier version; ACLED revises)."""
     ensure_tables(con)
     if not months:
         return
     ph = ",".join("?" for _ in months)
-    for t in ("acled_features_levels", "acled_actor_months", "acled_border_month"):
+    for t in ("acled_features_levels", "acled_actor_months", "acled_border_month", "acled_conflict_cells"):
         con.execute(f"DELETE FROM {t} WHERE ym IN ({ph})", list(months))
     if levels:
         df = pd.DataFrame(levels).reindex(columns=["iso3", "ym", *LEVEL_COLUMNS])
         con.register("_lv", df)
-        con.execute("INSERT INTO acled_features_levels SELECT * FROM _lv")
+        names = ", ".join(["iso3", "ym", *LEVEL_COLUMNS])
+        con.execute(f"INSERT INTO acled_features_levels ({names}) SELECT {names} FROM _lv")
         con.unregister("_lv")
     if actor_months:
         df = pd.DataFrame(actor_months, columns=["iso3", "actor", "ym"])
@@ -295,6 +341,11 @@ def store_month_block(con, months: Sequence[str], levels: Sequence[Mapping[str, 
         con.register("_bm", df)
         con.execute("INSERT INTO acled_border_month SELECT * FROM _bm")
         con.unregister("_bm")
+    if cells:
+        df = pd.DataFrame(cells).reindex(columns=["iso3", "ym", "cell", "events"])
+        con.register("_cc", df)
+        con.execute("INSERT INTO acled_conflict_cells SELECT * FROM _cc")
+        con.unregister("_cc")
 
 
 def store_weeks(con, rows: Sequence[Mapping[str, Any]]) -> None:
@@ -328,8 +379,16 @@ def rebuild_features(con) -> int:
     grid = [(iso, ym) for iso in countries
             for ym in _months(region_start[region_of(iso)], last)]
     full = pd.DataFrame(grid, columns=["iso3", "ym"]).merge(lv, on=["iso3", "ym"], how="left")
-    zero_cols = [c for c in LEVEL_COLUMNS if c not in ("civ_target_share", "actors_new", "events_civ_targeted")]
+    zero_cols = [c for c in LEVEL_COLUMNS
+                 if c not in ("civ_target_share", "actors_new", "events_civ_targeted", *PARTIAL_COLUMNS)]
     full[zero_cols] = full[zero_cols].fillna(0.0)
+    # day-12 counts: zero only in months read since the columns existed; a
+    # month read before them is unknown, never a quiet fortnight.
+    part_months = set(lv.loc[lv["deaths_to_day12"].notna(), "ym"]) if "deaths_to_day12" in lv else set()
+    pm = full["ym"].isin(part_months)
+    for c in PARTIAL_COLUMNS:
+        if c in full:
+            full.loc[pm & full[c].isna(), c] = 0.0
     # civilian targeting: zero events targeted where the field was read that month
     civ_months = set(lv.loc[lv["events_civ_targeted"].notna(), "ym"])
     m = full["ym"].isin(civ_months) & full["events_civ_targeted"].isna()
@@ -357,6 +416,7 @@ def rebuild_features(con) -> int:
         full[f"{c}_d1"] = full[c] - g[c].shift(1)
         full[f"{c}_d3"] = full[c] - g[c].shift(3)
     full["known_at"] = [known_at(ym) for ym in full["ym"]]
+    full["extended_history"] = full["ym"] < PRESENT_COVERAGE_START
     con.register("_full", full)
     con.execute(f"CREATE OR REPLACE TABLE {FEATURES_TABLE} AS SELECT * FROM _full")
     con.unregister("_full")
@@ -401,7 +461,7 @@ def ingest_window(con, start: date, end: date, *, today: Optional[date] = None, 
     levels, am = summarise(complete)
     months = _months(f"{start.year:04d}-{start.month:02d}", min(_ym_add(cur, -1), f"{end.year:04d}-{end.month:02d}"))
     border = border_rows(complete, zones)
-    store_month_block(con, months, levels, am, border)
+    store_month_block(con, months, levels, am, border, conflict_cells(complete))
     weeks = week_rows(frame, cur, today)
     store_weeks(con, weeks)
     info = {"first_month": months[0] if months else None, "last_month": months[-1] if months else None,
@@ -415,8 +475,14 @@ def ingest_window(con, start: date, end: date, *, today: Optional[date] = None, 
 
 
 def stored_months(con) -> Set[str]:
+    """Months stored under the current columns. A month read before the day-12
+    counts and conflict cells existed (prompt 10) is not stored for this
+    purpose, so a backfill re-reads it without ``force`` and a run cut short
+    resumes where it stopped."""
     try:
-        return {r[0] for r in con.execute("SELECT DISTINCT ym FROM acled_features_levels").fetchall()}
+        cols = {r[1] for r in con.execute("PRAGMA table_info('acled_features_levels')").fetchall()}
+        cond = " WHERE deaths_to_day12 IS NOT NULL" if "deaths_to_day12" in cols else " WHERE FALSE"
+        return {r[0] for r in con.execute(f"SELECT DISTINCT ym FROM acled_features_levels{cond}").fetchall()}
     except Exception:  # noqa: BLE001
         return set()
 
@@ -450,10 +516,18 @@ def run(con, *, since: Optional[str] = None, today: Optional[date] = None, force
             LOG.warning("[acled-features] wall clock reached; %d window(s) left for the next run",
                         len(windows) - len(done))
             break
-        results.append(ingest_window(con, s, e, today=today, client=client, zones=zones))
+        try:
+            results.append(ingest_window(con, s, e, today=today, client=client, zones=zones))
+        except Exception as exc:  # noqa: BLE001 - one refused year costs only itself
+            LOG.warning("[acled-features] window %s..%s not read: %r", s, e, exc)
+            results.append({"first_month": f"{s.year:04d}-{s.month:02d}", "error": repr(exc)[:500],
+                            "events_read": 0})
         done.append((s.isoformat(), e.isoformat()))
     n = rebuild_features(con)
+    by_year = {str(r.get("first_month") or "")[:4]: {"events_read": r.get("events_read", 0),
+                                                     "error": r.get("error")} for r in results}
     return {"windows_done": done, "windows_left": len(windows) - len(done), "feature_rows": n,
+            "by_year": by_year, "years_refused": sorted(y for y, v in by_year.items() if v.get("error")),
             "results": results}
 
 

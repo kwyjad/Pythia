@@ -227,3 +227,24 @@ def test_the_published_conflict_figure_is_watched_and_the_ace_adversarial_arm_cl
         assert by[f"anchored_pool_{t}"]["status"] == "decided"
     assert by["adversarial_withheld_arm"]["status"] == "decided"
     assert by["adversarial_withheld_arm_other"]["status"] == "running"
+
+
+def test_an_early_rule_on_breaks_reads_the_break_months(tmp_path):
+    """Prompt 10 (Dec 2026): ``early: {on: breaks}`` decides on break months
+    alone. Here the candidate is better on every pair, but the stays outnumber
+    the breaks; the rule fires once there are enough breaks, not before."""
+    con = _db(tmp_path)
+    for i in range(14):
+        _add_question(con, f"q{i}", "advice", 0.2 + i * 0.001, 0.0)
+    rule = {"min_n_per_arm": 60, "review_by": "2030-01-01", "watch": True,
+            "early": {"n": 10, "rule": "interval_below_zero", "on": "breaks"},
+            "on_trigger": "propose using the nowcast pool"}
+    reg = _reg(stopping_rule=rule, measure={"kind": "paired_models", "a": "ensemble_anchored_v1",
+                                             "b": "ensemble_bayesmc_v2", "score_type": "crps"})
+    few = lambda qid, h, run: "break" if int(str(qid)[1:]) < 4 else "stay"  # noqa: E731
+    r = ef.evaluate_entry(con, reg["experiments"][0], today=date(2026, 9, 20), classify=few)
+    assert r["n_breaks"] == 4 and r["next_action"] == "wait"
+    many = lambda qid, h, run: "break" if int(str(qid)[1:]) < 12 else "stay"  # noqa: E731
+    r = ef.evaluate_entry(con, reg["experiments"][0], today=date(2026, 9, 20), classify=many)
+    assert r["n_breaks"] == 12 and r["next_action"] == "decide_now"
+    assert "nowcast" in r["rule_says"]

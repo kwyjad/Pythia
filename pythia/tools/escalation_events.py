@@ -185,8 +185,48 @@ class Series:
         return out
 
 
-def load_series(con) -> Series:
-    """Every complete ACLED month, and where each country's coverage starts."""
+#: Read the extended history (prompt 10 Part A) when a caller sets this, or
+#: passes ``extended=True``. Off by default: no production reader changes.
+EXTENDED_HISTORY = False
+
+
+def set_history(extended: bool) -> None:
+    """Make every later :func:`load_series` read (or not) the extended history."""
+    global EXTENDED_HISTORY
+    EXTENDED_HISTORY = bool(extended)
+
+
+def extended_rows(con, before: Optional[str]) -> List[Tuple[str, str, float]]:
+    """(iso3, ym, deaths) for months before ``before`` from the ACLED event
+    features (all event types, the same quantity as ``acled_monthly_fatalities``;
+    rows inside the region's coverage, zeros filled), marked
+    ``extended_history``. Empty when the table or the marker is absent."""
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info('acled_country_month_features')").fetchall()}
+    except Exception:  # noqa: BLE001
+        return []
+    if "deaths_total" not in cols:
+        return []
+    cond = "extended_history" if "extended_history" in cols else "TRUE"
+    params: List[Any] = []
+    extra = ""
+    if before:
+        extra = " AND ym < ?"
+        params.append(before)
+    try:
+        return [(str(i).upper(), str(ym), float(v or 0.0)) for i, ym, v in con.execute(
+            f"SELECT iso3, ym, deaths_total FROM acled_country_month_features WHERE {cond}{extra}",
+            params).fetchall()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def load_series(con, extended: Optional[bool] = None) -> Series:
+    """Every complete ACLED month, and where each country's coverage starts.
+
+    With ``extended`` (default :data:`EXTENDED_HISTORY`) the months before
+    ``acled_monthly_fatalities``' first month come from the event features'
+    extended history, so a region's coverage starts where ACLED's did."""
     from pythia.tools.base_rate_spd import acled_complete_month_clause
 
     complete = acled_complete_month_clause(con)
@@ -198,6 +238,10 @@ def load_series(con) -> Series:
     by_iso: Dict[str, Dict[str, float]] = {}
     for iso, ym, v in rows:
         by_iso.setdefault(str(iso), {})[str(ym)] = float(v or 0.0)
+    if EXTENDED_HISTORY if extended is None else extended:
+        first = min((ym for d in by_iso.values() for ym in d), default=None)
+        for iso, ym, v in extended_rows(con, first):
+            by_iso.setdefault(iso, {}).setdefault(ym, v)
     region_start: Dict[str, str] = {}
     for iso, d in by_iso.items():
         reg = region_of(iso)
@@ -437,7 +481,8 @@ def summary(con, rows: Optional[Sequence[Row]] = None, series: Optional[Series] 
         "rows": len(rows),
         "at_risk": {"onset": sum(r.onset_at_risk for r in rows),
                     "escalation": sum(r.esc_at_risk for r in rows)},
-        "episodes": totals, "episodes_test_period": test,
+        "episodes": totals, "episodes_test_period": test, "test_start": TEST_START,
+        "reaches_min_test_events": {k: test[k] >= MIN_TEST_EVENTS for k in (ONSET, ESCALATION)},
         "table": counts_table(rows),
     }
     if min(test[ONSET], test[ESCALATION]) < MIN_TEST_EVENTS:

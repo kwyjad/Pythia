@@ -1002,6 +1002,35 @@ experiments:
     evidence: live
     measure: {kind: paired_models, a: __ext_nowcast_pool, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
 
+  - id: nowcast_pool_vs_ref_pool_v2
+    title: The nowcast pool against reference pool v2, live, on break months (watch)
+    status: running
+    hypothesis: The reference pool rebuilt with the ACLED month in progress as a second level (the method the nowcast backtest chose, v1 or v2 with early signals) beats ref_pool_v2 on months that left the level month's bucket.
+    origin: Prompt 10 Part C (pythia/tools/nowcast_backtest.py, pythia/tools/acled_nowcast.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_nowcast_pool, __ext_ref_pool_v2]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: rps
+    comparison: __ext_nowcast_pool minus __ext_ref_pool_v2 (break months decide; all months beside it)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 60, rule: interval_below_zero, on: breaks}
+      watch: true
+      on_trigger: "propose using the nowcast pool as the anchored pool's base"
+      review_by: "2027-09-15"
+      proposed: false
+      note: >-
+        A watch: after 60 live break pairs with the interval on break months
+        entirely below zero, the row reads decide_now with the proposal. The
+        nowcast's backtest is optimistic (ACLED keeps no vintages; the day-12
+        count is today's count of events dated by the 12th), so only live pairs
+        decide. Nothing changes in production on its own.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: __ext_nowcast_pool, b: __ext_ref_pool_v2, score_type: crps, hazard: ACE, metric: FATALITIES}
+
   - id: rc_conditional_reference
     title: Reference pool tilted by what the production RC flag has been worth
     status: running
