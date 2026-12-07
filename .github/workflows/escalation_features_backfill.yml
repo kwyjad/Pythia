@@ -35,7 +35,7 @@ name: Escalation Features Backfill
   workflow_dispatch:
     inputs:
       parts:
-        description: "Comma-separated: acled, cf, triggers, precursors, agreement, screen"
+        description: "Comma-separated: acled, cf, triggers, precursors, agreement, screen, early"
         required: false
         default: "acled,cf,triggers"
       since:
@@ -114,6 +114,8 @@ jobs:
       FORCE: ${{ inputs.force == true || inputs.force == 'true' }}
       MAX_MINUTES: ${{ inputs.max_minutes }}
       TRIGGER_MAX_USD: ${{ inputs.trigger_max_usd }}
+      RELIEFWEB_APPNAME: ${{ secrets.RELIEFWEB_APPNAME }}
+      FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
@@ -222,6 +224,23 @@ jobs:
             2>&1 | tee diagnostics/acled_features_backfill.log \
             || echo "::warning title=ACLED features::the backfill failed or stopped (resumable)"
 
+      # Prompt 10 Part B: ReliefWeb flash updates and sitreps, IOM emergency
+      # tracking, and FIRMS fires in the conflict cells, from `since`, a year
+      # at a time, skipping what the fetch log holds (resumable). Runs after
+      # the ACLED step, whose conflict cells the fire signal reads.
+      - name: Early signals (ReliefWeb, FIRMS)
+        if: ${{ contains(env.PARTS, 'early') }}
+        continue-on-error: true
+        timeout-minutes: 200
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          python -m pythia.tools.early_signals fetch \
+            --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --since "${SINCE:-2015-01}" --max-minutes "${MAX_MINUTES:-200}" --out-dir diagnostics \
+            2>&1 | tee diagnostics/early_signals_backfill.log \
+            || echo "::warning title=Early signals::the backfill failed or stopped (resumable)"
+
       - name: Upload diagnostics
         if: always()
         continue-on-error: true
@@ -232,6 +251,8 @@ jobs:
           path: |
             diagnostics/acled_features_backfill.json
             diagnostics/acled_features_backfill.log
+            diagnostics/early_signals_fetch.json
+            diagnostics/early_signals_backfill.log
             diagnostics/cf_history_backfill.json
             diagnostics/cf_history_backfill.log
             diagnostics/conflict_triggers_backfill.json

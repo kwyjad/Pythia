@@ -276,6 +276,7 @@ class Row:
     spike: Optional[bool] = False
     spike_first: Optional[str] = None
     targets: List[float] = field(default_factory=list)
+    level_value: Optional[float] = None       # the level month, M-1 (prompt 10 move targets)
 
     def at_risk(self, kind: str) -> bool:
         if kind == ONSET:
@@ -320,6 +321,7 @@ def classify(series: Series, iso3: str, month: str, *,
         return None
     row = Row(iso3=iso3, month=month, region=region_of(iso3), targets=targets)
     level = ym_add(month, -1)
+    row.level_value = series.value(iso3, level)
     quiet = series.values(iso3, [ym_add(level, -k) for k in range(ONSET_QUIET_MONTHS - 1, -1, -1)])
     if quiet is not None and all(v < quiet_below for v in quiet):
         row.onset_at_risk = True

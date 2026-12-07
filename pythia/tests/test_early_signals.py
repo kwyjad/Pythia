@@ -1,0 +1,173 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+"""Prompt 10 Part B (Dec 2026): ReliefWeb counts, fires in conflict cells,
+local-language news, and the move targets the signals are scored against."""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import date
+
+import duckdb
+import pytest
+
+from pythia.tools import early_signals as es
+
+
+def _rw_response(days_titles, total=None):
+    data = [{"fields": {"date": {"created": f"{d}T08:00:00+00:00"}, "title": t}} for d, t in days_titles]
+    return {"data": data, "totalCount": total if total is not None else len(data)}
+
+
+def test_reliefweb_counts_by_day_and_pages_to_the_total():
+    con = duckdb.connect()
+    es.ensure_tables(con)
+    calls = []
+
+    def post(url, payload, params, timeout):
+        calls.append(payload)
+        src = [c["value"] for c in payload["filter"]["conditions"] if c["field"] == "source.shortname"][0]
+        if src == "OCHA":
+            if payload["offset"] == 0:
+                return _rw_response([("2024-03-02", "Sudan: Flash Update No. 3"), ("2024-03-02", "Sitrep")], total=1001)
+            return _rw_response([("2024-03-09", "Situation Report")], total=1001)
+        return _rw_response([("2024-03-05", "DTM Emergency Tracking - Darfur")])
+
+    tot = es.fetch_reliefweb(con, "SDN", date(2024, 3, 1), date(2024, 3, 31), post=post, pause=0)
+    assert tot == {"rw_ocha_conflict": 3, "rw_ocha_flash": 1, "rw_iom_ett": 1}
+    assert sum(1 for c in calls if any(x["value"] == "OCHA" for x in c["filter"]["conditions"])) == 2
+    rows = con.execute(f"SELECT source, day, n FROM {es.DAILY_TABLE} ORDER BY 1, 2").fetchall()
+    assert ("rw_ocha_conflict", date(2024, 3, 2), 2) in rows
+    # the country filter uses the primary country, never any country tagged
+    assert calls[0]["filter"]["conditions"][0]["field"] == "primary_country.iso3"
+
+
+def test_a_changed_reliefweb_shape_is_a_failed_read_not_zero_reports():
+    con = duckdb.connect()
+    es.ensure_tables(con)
+    tot = es.fetch_reliefweb(con, "SDN", date(2024, 3, 1), date(2024, 3, 31),
+                             post=lambda *a: {"error": "moved"}, pause=0)
+    assert tot == {}
+    ok = con.execute(f"SELECT COUNT(*) FROM {es.FETCH_LOG_TABLE} WHERE ok").fetchone()[0]
+    assert ok == 0
+    assert es.read_spans(con) == {}          # so no feature reads the month as quiet
+
+
+def test_rate_ratio_needs_the_year_before_to_have_been_read():
+    days = {date(2024, 3, 10): 4}
+    spans = [(date(2023, 3, 1), date(2024, 3, 31))]
+    v = es.rate_ratio(days, date(2024, 3, 1), date(2024, 3, 12), spans)
+    assert v == pytest.approx(math.log(5.0 / 1.0))
+    assert es.rate_ratio(days, date(2024, 3, 1), date(2024, 3, 12), [(date(2024, 1, 1), date(2024, 3, 31))]) is None
+
+
+def test_firms_counts_only_conflict_cells_and_hides_the_key():
+    con = duckdb.connect()
+    es.ensure_tables(con)
+    con.execute("CREATE TABLE acled_conflict_cells (iso3 TEXT, ym TEXT, cell TEXT, events INTEGER)")
+    con.execute("INSERT INTO acled_conflict_cells VALUES ('SDN', '2024-02', '13.0,25.0', 3)")
+    body = ("latitude,longitude,brightness,acq_date\n13.2,25.1,330,2024-03-03\n13.3,25.4,331,2024-03-04\n"
+            "15.0,30.0,320,2024-03-04\n")
+    urls = []
+
+    def get(url, timeout):
+        urls.append(url)
+        return 200, body
+
+    n = es.fetch_firms_month(con, "SDN", "2024-03", key="SECRETKEY", get=get, today=date(2026, 1, 1), pause=0)
+    assert n == 2 * len(urls)                 # each 10-day call returns the same two in-cell fires
+    assert all("/MODIS_SP/" in u for u in urls)
+    bad = es.fetch_firms_month(con, "SDN", "2024-04", key="SECRETKEY",
+                               get=lambda u, t: (403, "Invalid MAP_KEY SECRETKEY"), today=date(2026, 1, 1), pause=0)
+    assert bad is None
+    err = con.execute(f"SELECT error FROM {es.FETCH_LOG_TABLE} WHERE NOT ok").fetchone()[0]
+    assert "SECRETKEY" not in err
+
+
+def test_the_firms_anomaly_needs_two_earlier_years():
+    firms = {("c", "2024-03"): 30, ("c", "2023-03"): 10, ("c", "2022-03"): 10}
+    cache = {"firms": firms, "cells": lambda iso, ym: {"c"}}
+    assert es.firms_anomaly(cache, "X", "2024-03") == pytest.approx(math.log(31 / 11))
+    del firms[("c", "2022-03")]
+    assert es.firms_anomaly(cache, "X", "2024-03") is None
+
+
+def test_the_early_group_reads_only_what_was_known_on_the_13th():
+    con = duckdb.connect()
+    es.ensure_tables(con)
+    es._log_fetch(con, "rw_ocha_conflict", "SDN", date(2022, 1, 1), date(2024, 12, 31), 3, True)
+    for d in (date(2024, 3, 5), date(2024, 3, 12), date(2024, 3, 13)):
+        con.execute(f"INSERT INTO {es.DAILY_TABLE} VALUES ('rw_ocha_conflict', 'SDN', ?, 1)", [d])
+    frame = [{"iso3": "SDN", "month": "2024-03"}]
+    labels = es.early_group(con, frame)
+    # the report on the 13th is not counted in the 14 days before the 13th
+    assert frame[0]["early:rw_ocha_conflict_14d"] == pytest.approx(math.log(3.0 / 1.0))
+    assert "early:rw_ocha_conflict_14d" in labels
+
+
+def test_the_early_group_is_registered_and_kept_out_of_the_screen():
+    from pythia.tools import escalation_features as ef
+    from pythia.tools import escalation_screen as scr
+
+    assert "early" in ef.GROUPS
+    assert not any(p.startswith("early") for p in scr.V1_PREFIXES)
+
+
+def test_move_targets_are_opt_in():
+    from pythia.tools import escalation_events as ee
+    from pythia.tools import escalation_signals as sig
+
+    assert sig.KINDS == sig.EVENT_KINDS
+    try:
+        sig.set_targets("moves")
+        assert sig.BREAK in sig.KINDS and sig.UP2 in sig.KINDS
+        r = ee.Row(iso3="A", month="2024-03", region="x", targets=[30.0, 600.0, 10.0], level_value=10.0)
+        mv = sig._moves(r, {1: [0.1, 0.2, 0.5, 0.1, 0.05, 0.03, 0.02], 2: [0.0] * 7, 3: [0.0] * 7})
+        assert mv[sig.BREAK]["event"] and mv[sig.BREAK]["p"] == pytest.approx(0.5)
+        assert mv[sig.UP2]["event"] and mv[sig.UP2]["first"] == "2024-05"   # 30 is one up; 600 is two
+        d = {"moves": mv}
+        assert sig.at_risk(d, sig.UP2) and sig.is_event(d, sig.UP2)
+    finally:
+        sig.set_targets("events")
+    assert sig.KINDS == sig.EVENT_KINDS
+
+
+def test_local_news_keeps_only_quotes_found_in_a_listed_result():
+    from pythia.tools import local_news_signal as ln
+
+    results = [{"url": "https://a", "title": "Affrontements à Ménaka", "snippet": "De violents combats ont éclaté"}]
+    ans = json.dumps({"reports": [
+        {"url": "https://a", "quote": "De violents combats ont éclaté", "kind": "new_fighting"},
+        {"url": "https://a", "quote": "invented sentence not in the text", "kind": "new_fighting"},
+        {"url": "https://b", "quote": "Affrontements", "kind": "new_fighting"},
+    ]})
+    ok, bad = ln.verify(ans, results)
+    assert len(ok) == 1 and bad == 2
+
+
+def test_local_news_runs_under_its_cap(monkeypatch):
+    from pythia.tools import local_news_signal as ln
+
+    con = duckdb.connect()
+    monkeypatch.setattr(ln, "top_countries", lambda con, **k: ("2027-01", ["MLI", "SDN", "XXX"]))
+    searched = []
+
+    def search(q, lang, country):
+        searched.append((lang, country))
+        return [{"url": "https://a", "title": "t", "snippet": "combats à Gao aujourd'hui"}]
+
+    def call(prompt):
+        return json.dumps({"reports": [{"url": "https://a", "quote": "combats à Gao", "kind": "new_fighting"}]}), \
+            {"cost_usd": 0.01}, ""
+
+    out = ln.run(con, max_usd=1.0, search=search, call=call, log_calls=False)
+    by = {(r["iso3"], r.get("lang")): r for r in out["rows"]}
+    assert by[("MLI", "fr")]["reports"] == 1
+    assert by[("XXX", None)]["status"] == "no_language_listed"
+    assert out["spent_usd"] <= 1.0 + 0.02
+    stored = con.execute(f"SELECT COUNT(*) FROM {ln.TABLE}").fetchone()[0]
+    assert stored == len([r for r in out["rows"] if r.get("lang")])

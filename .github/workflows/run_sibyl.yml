@@ -348,6 +348,26 @@ jobs:
             --max-usd 5 --out diagnostics/escalation_judge.json
           exit 0
 
+      # Local-language news on new fighting (prompt 10 Part B5, live only): the
+      # 15 most uncertain conflict countries searched in their own languages,
+      # a cheap model lists reports, code keeps only quotes found in a result.
+      # Stored in local_news_signal, scored once its months resolve, never
+      # used. Capped at USD 3. Non-fatal.
+      - name: Local-language news signal (live only)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
+          PYTHIA_LOCAL_NEWS_MAX_USD: "3"
+        run: |
+          set +e
+          mkdir -p diagnostics
+          timeout 18m python -m pythia.tools.local_news_signal --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --max-usd 3 --out diagnostics/local_news_signal.json
+          exit 0
+
       # The interpreter's input pack: what this run forecast, deviation from
       # base rates, deltas vs the previous run. Built here because this is
       # the last stage of the forecast chain — the DB now holds the run's

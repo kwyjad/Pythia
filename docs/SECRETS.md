@@ -108,3 +108,13 @@ The **Sync Analysis Reports** workflow (`.github/workflows/sync_analysis_reports
    ```
 
 5. **Run it once.** **Actions → Sync Analysis Reports → Run workflow**. From then on it runs daily at 09:41 UTC. If the remote lists no four-digit year folder, the run fails and says its `root_folder_id` is wrong.
+
+## NASA FIRMS fire detections (`FIRMS_MAP_KEY`)
+
+Read by `pythia/tools/early_signals.py` (prompt 10 Part B): fire detections in each country's conflict cells, one of the early signals scored against ACLED's count. Without it the fire signal is skipped with a warning and nothing else changes.
+
+1. Request a free MAP_KEY at https://firms.modaps.eosdis.nasa.gov/api/map_key/ (an email address is all it asks).
+2. In the repository: Settings, Secrets and variables, Actions, New repository secret. Name `FIRMS_MAP_KEY`, value the key.
+3. The next Resolver Update reads the trailing two months. For history, dispatch `escalation_features_backfill.yml` with `parts=early` and `since=2015-01` (resumable; FIRMS allows 5,000 requests per 10 minutes, and the backfill stays well under it with a pause between requests).
+
+The key travels in the request path, as FIRMS requires; every error message that could quote the URL has the key replaced with `<key>` before it is logged or stored.

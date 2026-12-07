@@ -125,6 +125,13 @@ EXCLUDED_TABLES = frozenset(
         "acled_week_features",
         "acled_features_levels",
         "acled_conflict_cells",
+        # Early signals (Dec 2026, prompt 10 Part B, pythia/tools/early_signals.py
+        # and local_news_signal.py): daily ReliefWeb counts, the fetch log,
+        # fire detections per cell, and quoted lines from local news.
+        "early_signal_daily",
+        "early_signal_fetch_log",
+        "firms_cell_month",
+        "local_news_signal",
         "acled_features_runs",
         # conflictforecast.org's per-period history (Dec 2026, prompt 8 Part
         # C, pythia/tools/cf_history.py): the provider's forecast panels,

@@ -54,6 +54,7 @@ CONSUMED_ROLES = [
     "interpreter",
     "escalation_precursors",
     "escalation_precursors_check",
+    "local_news_signal",
     "escalation_judge",
     "escalation_judge_second",
 ]

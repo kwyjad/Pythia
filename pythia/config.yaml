@@ -221,6 +221,9 @@ llm:
         escalation_precursors: anthropic:claude-haiku-4-5-20251001
         # A second family for the 100-item agreement check.
         escalation_precursors_check: gemini_flash
+        # Prompt 10 Part B5: local-language news on new fighting, read by a cheap
+        # model with a code check on every quoted line (pythia/tools/local_news_signal.py).
+        local_news_signal: anthropic:claude-haiku-4-5-20251001
         # The narrow question for the screen's top 12 (pythia/tools/escalation_judge.py):
         # the strongest ensemble member, and Sibyl's model. Both are Claude
         # Opus 5.5 today, so the second reader is Sibyl's shadow model.

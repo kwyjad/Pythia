@@ -664,6 +664,24 @@ jobs:
             2>&1 | tee diagnostics/phase1_acled_features.log \
             || echo "::warning title=ACLED features::the event-feature step failed (non-fatal)"
 
+      # Prompt 10 Part B: early signals for the trailing two months, after the
+      # ACLED event features (the fire signal reads their conflict cells).
+      # ReliefWeb counts need RELIEFWEB_APPNAME; FIRMS needs FIRMS_MAP_KEY and
+      # warns and skips without it. Non-fatal.
+      - name: "Phase 1: Early signals (ReliefWeb, FIRMS)"
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'acled_features') || contains(inputs.only_connector, 'early_signals') }}
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics
+          timeout 22m python -m pythia.tools.early_signals fetch \
+            --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" --max-minutes 20 --out-dir diagnostics \
+            2>&1 | tee diagnostics/phase1_early_signals.log \
+            || echo "::warning title=Early signals::the early-signal step failed (non-fatal)"
+
       - name: "ACLED history: verify, re-score the references, compare"
         if: ${{ contains(inputs.only_connector, 'acled_history') && steps.phase1_acled_fatalities.outcome == 'success' }}
         continue-on-error: true
