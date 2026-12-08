@@ -148,10 +148,11 @@ def _cached_acled_series():
     from pythia.tools import base_rate_spd as brs  # noqa: PLC0415
 
     original = brs._acled_series_all
-    cache: Dict[Tuple[str, str], Any] = {}
+    cache: Dict[Tuple[str, str, bool], Any] = {}
 
     def cached(con, first_ym, last_ym):
-        key = (first_ym, last_ym)
+        # The extended-history switch (prompt 10b) changes what the read returns.
+        key = (first_ym, last_ym, brs.extended_history_on())
         if key not in cache:
             cache[key] = original(con, first_ym, last_ym)
         return cache[key]

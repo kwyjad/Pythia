@@ -894,6 +894,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.command == "backtest":
         ee.set_history(args.history == "extended")
+        from pythia.tools import base_rate_spd as _brs
+
+        _brs.set_extended_history(args.history == "extended")
         es.set_split(args.split)
         con = duckdb.connect(args.db, read_only=True)
         frame = build_history_frame(con)
