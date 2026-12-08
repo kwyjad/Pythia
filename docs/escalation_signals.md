@@ -817,6 +817,131 @@ not made: `ace_v3_plus` is live-only by design and cannot be hindcast, and Gemin
 not be read from the build sandbox), so no flash control is eligible. No money was
 spent.
 
+## Prompt 13 (8 Dec 2026)
+
+### Fewer prompt lanes, and a gate on all months (Part A, merged in #1077)
+
+The break-month gate of prompt 10b bound on four cells, and its explore budget
+added USD 1.5: on November's counts (18 Track 1 and 21 Track 2 conflict-death
+questions) and November's call prices it projected USD 9.09 for 13 December. A lane
+now also has to be not worse than `ref_pool_v2` on all months. While every fitted
+Track 1 member weight is below 0.15 (0.05, 0.10, 0.10 in the 4 Dec fit), Track 1
+runs only `ace_dated` and `ace_v2b`, on Opus. The cap is USD 3, and lanes with no
+evidence of their own run only on flash on Track 2, inside USD 0.5. Projected for
+13 December: USD 2.30, made up of Track 1 `ace_dated` and `ace_v2b` on Opus
+(USD 1.93) and Track 2 `ace_movecall` and `ace_hitrates` on flash (USD 0.37).
+
+On all months, Track 2 now excludes `ace_dated` (+0.0036 [+0.0012, +0.0064], 97
+pairs), `ace_short`, `ace_short_low`, `ace_v3` and `ace_blind_text`.
+
+The prompt assumed every Track 1 lane was clearly worse than `ref_pool_v2` on all
+months. That is true of the 7 December run alone. On the pinned merge only
+`ace_v3`, `ace_blind_numbers`, `ace_blind_text` and `ace_v2a` are, while `ace_v2b`
+(+0.0013 [-0.0017, +0.0041], 117 pairs) and `ace_dated` (+0.0006 [-0.0018,
++0.0029]) reach zero.
+
+### The nowcast chosen on all months (Part B)
+
+The nowcast backtest now chooses the method with the lower RPS on all months.
+It switches to the other method only if the winner is worse on break months,
+with the paired interval clear of zero, by more than it gains on all months.
+The two are compared on one scale: the break loss is weighted by the share of
+months that break. Rerun on the canonical DB of 8 December 2026: fitted to
+2022-12 on 28,327 country-months, tested on 2023-01 to 2026-11 on 10,951
+country-months in 233 countries.
+
+| method | all months RPS | stays (8,848) | breaks (2,103) |
+|---|---|---|---|
+| persistence | 0.0348 | 0.0027 | 0.1700 |
+| v1 | 0.0165 | 0.0037 | 0.0704 |
+| v2 (with early signals) | 0.0237 | 0.0174 | 0.0504 |
+
+**v1 is chosen.** It is worse on break months by +0.0199 [+0.0185, +0.0214] (2,103
+country-months, 165 countries). Breaks are 19% of months, so that loss is 0.0038
+on the all-months scale, smaller than the 0.0072 v1 gains over all months.
+
+Per break month the loss (0.0199) is larger than the per-month gain (0.0072). A
+rule that compared those two numbers directly would have chosen v2 again, so the
+rule says which scale it uses, and the record keeps both readings.
+
+`__ext_nowcast_pool` is rebuilt with v1 at the next Resolver Update, whose
+backtest step writes the fit. The register entry `nowcast_pool_vs_ref_pool_v2` is
+now judged on all months, with break months as a check.
+
+### The early sources on a clean country set (Part C)
+
+Prompt 10b read ReliefWeb only for the 94 countries with 25 or more ACLED deaths
+in some year. Every onset country was therefore in the set by construction. Now
+every country ACLED can cover is read: 248 countries, chosen without outcomes. A
+row counts only where its region's coverage had started. A report counts on its
+ReliefWeb publication day, and only windows ending before the 13th are read.
+Each source is scored as a change from the country's own rate and as a presence
+flag, against onsets, major escalations, breaks and two-band rises.
+
+**On 8 December the clean test could not be judged.** The canonical DB holds
+readings for 55 of the 194 at-risk countries, 15% of at-risk onset rows from
+2015-02. The test is judged from 95%. The ReliefWeb API cannot be reached from
+the build sandbox, so the backfill runs in CI. The monthly Resolver Update reads
+the countries never read first, each in one paged query, at most 800 calls a run.
+The 248-country set needs about 390 calls, so one run should cover it.
+`escalation_signals.yml` rescores it on the 16th of each month.
+
+The biased figure is reproduced exactly from the same data:
+
+| event | best signal (biased set) | episodes | recall@15 | pool | difference [90%] |
+|---|---|---|---|---|---|
+| onset | OCHA flash updates, 14 days before the 13th | 20 | 97% | 61% | +36% [+19%, +54%] |
+| onset | any OCHA conflict report in the level month (presence) | 29 | 94% | 56% | +37% [+23%, +52%] |
+| major escalation | OCHA conflict reports, 14 days | 26 | 64% | 77% | -13% [-32%, +8%] |
+| breaks | IOM emergency tracking, level month | 5,543 | 14% | 26% | -12% [-14%, -9%] |
+| two-band rises | any OCHA flash update, 14 days | 605 | 24% | 61% | -38% [-43%, -32%] |
+
+The presence flags reach 29 onsets, against 20 for the rate signals. A rate needs
+the country's previous year to have been read, so it starts in 2016.
+
+As calibrated probabilities beside the pool, the presence flags add nothing on
+onsets (Brier skill -0.002). Among the countries read, 37% never had an OCHA
+conflict report in a covered month, 57% never a flash update and 74% never an
+IOM tracking report.
+
+**Verdict: not yet.** Whether these sources catch onsets the pool misses, on a
+set chosen without hindsight, is decided by the first rescore after the backfill.
+If an onset gain survives with its interval clear of zero, the register entry
+`early_signal_onset_watch` proposes adding the sources to the escalation screen's
+inputs and showing them in the Track 2 conflict prompt. If not, the item is
+closed.
+
+### FIRMS history (Part D)
+
+**Blocked.** The repository has no `FIRMS_MAP_KEY` secret: the 5 and 7 December
+backfills warned and fetched nothing, so `firms_cell_month` is empty and there
+are no scores. Once the key is set, `escalation_features_backfill.yml`
+(`parts=early`) reads MODIS from 2000-11 and VIIRS from 2012-01, newest months
+first, resumable, under FIRMS's rate limit. No list of countries with heavy
+seasonal farm burning is held, so that split is not reported. Register entry:
+`early_signal_firms_watch` (planned).
+
+### The hindcast cap (Part E)
+
+The cap walked the plan source by source, oldest run first. It skipped any job
+that would overshoot, then carried on. On 7 December it admitted the 64 oldest
+of 111 sources, all from the 15 July and 1 August runs; the 47 from September
+and October were never asked. `ace_v3` was compared on 63 sources, the other
+lanes on 64.
+
+Restated on the 63 shared sources, from stored rows, no verdict moves. Only
+`ace_count_history` and `ace_v2b` on Track 1 lose two pairs: `ace_v2b` minus
+`ref_pool_v2` on all months goes from +0.0026 [+0.0002, +0.0051] to +0.0027
+[+0.0003, +0.0053]. The cap now admits whole sources in a seeded random order
+(`hindcast.cap_by_source`).
+
+Gemini 3.8 Flash's knowledge cutoff is still unrecorded, because Google's pages
+could not be read from the session (ai.google.dev does not resolve). A search
+summary attributes March 2026 to the DeepMind model card, adding that some
+knowledge stops at January 2025. Google's Gemini 3 guide gives January 2025 for
+the family. Two unverified dates are not a documented cutoff, so
+`llm.knowledge_cutoffs` is unchanged.
+
 ## The results-note check
 
 `scripts/ci/check_results_note.py` (ci-lint, every pull request) fails a pull
