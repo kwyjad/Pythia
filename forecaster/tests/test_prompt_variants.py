@@ -430,10 +430,25 @@ def _grow(v, track, mean, lo, hi, n=20, model=OPUS_ID):
             "n_pairs": n, "rps_diff": mean, "lo90": lo, "hi90": hi}
 
 
-def _decide(rows, live=None, cap=100, explore=1.5):
+def _arow(v, track, mean, lo, hi, n=100, model=OPUS_ID):
+    """The gate's other half (prompt 13): lane minus ref_pool_v2 on all months."""
+    return {"variant": v, "model": model, "track": str(track), "comparison": ls.GATE_ALL_COMPARISON,
+            "n_pairs": n, "rps_diff": mean, "lo90": lo, "hi90": hi}
+
+
+def _decide(rows, live=None, cap=100, explore=1.5, track1_restricted=False, auto_all=True):
+    # Tests written for the break-month gate get a passing all-months half for
+    # each (variant, track) they gate, unless they supply one (prompt 13).
+    rows = list(rows)
+    if auto_all:
+        have = {(r["variant"], r["track"]) for r in rows if r.get("comparison") == ls.GATE_ALL_COMPARISON}
+        rows += [_arow(r["variant"], r["track"], 0.0, -0.002, 0.002, model=r.get("model", OPUS_ID))
+                 for r in list(rows) if r.get("comparison") == ls.GATE_COMPARISON
+                 and (r["variant"], r["track"]) not in have]
     return ls.decide(candidates=list(pl.BATCH3_LANES), hindcast_rows=rows, live=live or {}, call_usd=COST,
                      n_questions=N_Q, cap_usd=cap, opus_fallback=FB, explore_cap_usd=explore,
-                     n_by_track=NBT, live_only=["ace_track_record", "ace_v3_plus"])
+                     n_by_track=NBT, live_only=["ace_track_record", "ace_v3_plus"],
+                     track1_restricted=track1_restricted)
 
 
 def test_a_lane_worse_than_ref_pool_v2_on_breaks_is_excluded_whatever_its_rank():
@@ -470,27 +485,28 @@ def test_the_fixed_lanes_are_gated_too():
 
 
 def test_a_lane_with_no_evidence_runs_only_inside_the_explore_budget_cheapest_first():
-    # No gate row at all: every slot is explore. 30 flash questions at 0.01
-    # = 0.30 a (lane, track); a 1.5 budget buys five flash slots and no Opus
-    # slot (30 x 0.05 = 1.50 alone would fit only first).
+    # No gate row at all: only the flash model on Track 2 may explore (prompt
+    # 13). 30 flash questions at 0.01 = 0.30 a lane; a 1.5 budget buys five.
     sel = _decide([], explore=1.5)
     assert sel["mode"] == "no_gate_evidence"
     admitted = [(v, s["provider"], s["track"]) for v, d in sel["decisions"].items()
                 for s in d["slots"] if s.get("admitted")]
-    assert len(admitted) == 5 and all(p == "google" for _v, p, _t in admitted)
+    assert len(admitted) == 5 and all((p, t) == ("google", "2") for _v, p, t in admitted)
     assert sel["explore_usd"] <= 1.5 and sel["main_usd"] == 0
-    assert all(s["pool"] == "explore" for d in sel["decisions"].values() for s in d["slots"])
+    for d in sel["decisions"].values():
+        for s in d["slots"]:
+            assert s["pool"] == ("explore" if (s["provider"], s["track"]) == ("google", "2") else "no_evidence")
     assert "explore budget is spent" in sel["decisions"]["ace_v3_plus"]["reason"]
 
 
 def test_lanes_that_passed_elsewhere_are_explored_before_lanes_with_no_evidence():
-    rows = [_grow("ace_short", 1, -0.001, -0.004, 0.002), _hrow("ace_short", OPUS_ID, -0.002, -0.004, 0.0)]
+    rows = [_grow("ace_short", 2, -0.001, -0.004, 0.002), _hrow("ace_short", OPUS_ID, -0.002, -0.004, 0.0)]
     sel = _decide(rows, cap=0, explore=0.3)
-    # The main budget is zero, so ace_short's Opus slot is dropped by the cap;
-    # the explore budget's one flash slot goes to ace_short on Track 1.
-    s = [x for x in sel["decisions"]["ace_short"]["slots"] if x["provider"] == "google" and x["track"] == "1"][0]
+    # ace_short passed the gate on Opus on Track 2, where only the flash model
+    # carries lanes: the explore budget's one flash slot goes to it first.
+    s = [x for x in sel["decisions"]["ace_short"]["slots"] if x["provider"] == "google" and x["track"] == "2"][0]
     assert s["pool"] == "explore" and s["admitted"]
-    assert sel["decisions"]["ace_short"]["live_on_track"]["1"] == ["google"]
+    assert sel["decisions"]["ace_short"]["live_on_track"]["2"] == ["google"]
 
 
 def test_the_main_cap_admits_gated_lanes_best_first_against_ace_v2b():
@@ -514,6 +530,96 @@ def test_live_evidence_against_ace_v2b_overrides_the_hindcast_in_the_ranking():
     d = sel["decisions"]
     assert d["ace_movecall"]["evidence"]["anthropic"]["source"] == "live"
     assert d["ace_movecall"]["rank"] == 1 and d["ace_short"]["rank"] == 2
+
+
+def test_a_lane_worse_than_ref_pool_v2_on_all_months_is_excluded_whatever_its_break_result():
+    # Prompt 13: ace_movecall is the best lane against ace_v2b and well inside
+    # the break-month gate, but worse than ref_pool_v2 on all months with the
+    # interval clear of zero on Track 2: it runs on no model there.
+    rows = [_hrow("ace_movecall", OPUS_ID, -0.05, -0.06, -0.04),
+            _grow("ace_movecall", 2, -0.01, -0.03, 0.01),
+            _arow("ace_movecall", 2, 0.004, 0.001, 0.007),
+            _grow("ace_movecall", 1, -0.01, -0.03, 0.01),
+            _arow("ace_movecall", 1, 0.001, -0.001, 0.003)]
+    sel = _decide(rows, explore=100, auto_all=False)
+    g2 = sel["decisions"]["ace_movecall"]["gate"]["2"]
+    assert g2["status"] == "fails" and g2["breaks"]["status"] == "passes"
+    assert g2["all_months"]["status"] == "fails" and "all months" in g2["reason"]
+    assert sel["live_on_track"]["ace_movecall"]["2"] == []
+    assert all(s["pool"] == "excluded" for s in sel["decisions"]["ace_movecall"]["slots"] if s["track"] == "2")
+    # Track 1: the all-months interval reaches zero, so both halves pass.
+    assert sel["decisions"]["ace_movecall"]["gate"]["1"]["status"] == "passes"
+    assert "anthropic" in sel["live_on_track"]["ace_movecall"]["1"]
+    # The fixed lanes are gated the same way.
+    sel = _decide([_grow("ace_v2b", 1, -0.01, -0.03, 0.01), _arow("ace_v2b", 1, 0.003, 0.001, 0.005)],
+                  explore=100, auto_all=False)
+    assert sel["decisions"]["ace_v2b"]["gate"]["1"]["status"] == "fails"
+    assert "anthropic" not in sel["live_on_track"]["ace_v2b"]["1"]
+
+
+def test_a_missing_all_months_half_is_no_evidence_not_a_pass():
+    sel = _decide([_grow("ace_short", 1, -0.01, -0.03, 0.01)], explore=0, auto_all=False)
+    g = sel["decisions"]["ace_short"]["gate"]["1"]
+    assert g["status"] == "no_evidence" and g["breaks"]["status"] == "passes"
+    assert "anthropic" not in sel["live_on_track"]["ace_short"]["1"]
+
+
+def test_with_track1_weights_below_the_floor_at_most_two_track1_lanes_run():
+    # Every lane passes both halves on Track 1 and the budgets are unlimited:
+    # with the restriction on, only ace_dated and ace_v2b run there, on Opus.
+    rows = []
+    for v in pl.LANE_IDS:
+        rows += [_hrow(v, OPUS_ID, -0.01, -0.02, 0.0), _grow(v, 1, 0.0, -0.003, 0.003)]
+    sel = _decide(rows, cap=1000, explore=1000, track1_restricted=True)
+    on_t1 = {v: ps for v, on in sel["live_on_track"].items() for t, ps in on.items() if t == "1" and ps}
+    assert set(on_t1) == {"ace_dated", "ace_v2b"} and len(on_t1) <= 2
+    assert all(ps == ["anthropic"] for ps in on_t1.values())
+    assert sel["track1_restricted"] is True
+    blocked = [s for s in sel["decisions"]["ace_movecall"]["slots"] if s["track"] == "1"]
+    assert blocked and all(s["pool"] == "restricted" and not s["admitted"] for s in blocked)
+    # The restricted lanes are still gated: ace_dated failing on all months
+    # leaves ace_v2b alone on Track 1.
+    rows += [_arow("ace_dated", 1, 0.004, 0.002, 0.006)]
+    sel = _decide(rows, cap=1000, explore=1000, track1_restricted=True)
+    on_t1 = {v for v, on in sel["live_on_track"].items() if on.get("1")}
+    assert on_t1 == {"ace_v2b"}
+    # Off: the normal rule, more than two lanes on Track 1.
+    sel = _decide(rows[:-1], cap=1000, explore=1000, track1_restricted=False)
+    assert len({v for v, on in sel["live_on_track"].items() if on.get("1")}) > 2
+
+
+def test_track1_weights_reader_restricts_only_when_every_group_is_below_the_floor(tmp_path):
+    duckdb = pytest.importorskip("duckdb")
+    con = duckdb.connect(str(tmp_path / "w.duckdb"))
+    assert ls.track1_weights(con)["restricted"] is False
+    con.execute("""CREATE TABLE anchored_pool_weights (hazard_code TEXT, metric TEXT, track INTEGER,
+                   horizon_group TEXT, w DOUBLE, as_of_month TEXT, is_test BOOLEAN, pool_version TEXT)""")
+    for g, w1, w2 in (("1", 0.05, 0.40), ("2", 0.10, 0.40), ("3-6", 0.10, 0.40)):
+        con.execute("INSERT INTO anchored_pool_weights VALUES ('ACE','FATALITIES',1,?,?,'2026-12',FALSE,'v2')",
+                    [g, w1])
+        con.execute("INSERT INTO anchored_pool_weights VALUES ('ACE','FATALITIES',1,?,?,'2026-12',FALSE,'v1')",
+                    [g, w2])
+    t1 = ls.track1_weights(con)
+    assert t1["restricted"] is True and t1["pool_version"] == "v2"
+    # A newer month where one group reaches the floor: the normal rule again.
+    for g, w in (("1", 0.05), ("2", 0.15), ("3-6", 0.10)):
+        con.execute("INSERT INTO anchored_pool_weights VALUES ('ACE','FATALITIES',1,?,?,'2027-01',FALSE,'v2')",
+                    [g, w])
+    assert ls.track1_weights(con)["restricted"] is False
+    con.close()
+
+
+def test_the_13_december_selection_on_the_pinned_hindcast_costs_three_dollars_or_less():
+    # Prompt 13 Part A: November's question counts (18 Track 1, 21 Track 2
+    # ACE/FATALITIES), Track 1 weights below 0.15, November's call prices.
+    sel = ls.simulate(db=None, hindcast_path="pythia/data/hindcast_pinned/hindcast_summary.csv",
+                      n_t1=18, n_t2=21, cap_usd=3.0, explore_cap_usd=0.5, track1_restricted=True)
+    on_t1 = {v for v, on in sel["live_on_track"].items() if on.get("1")}
+    assert on_t1 <= {"ace_dated", "ace_v2b"}
+    assert all(ps in ([], ["google"]) for on in sel["live_on_track"].values() for t, ps in on.items() if t == "2")
+    assert sel["projected_usd"] <= 3.0
+    for v in ("ace_dated", "ace_short", "ace_short_low", "ace_v3", "ace_blind_text"):
+        assert sel["decisions"][v]["gate"]["2"]["status"] == "fails"
 
 
 def test_lane_specs_follow_the_per_track_decision(monkeypatch):
@@ -541,10 +647,11 @@ def test_select_for_run_stores_and_reuses_the_decision(tmp_path):
     csv_path.write_text(
         "variant,model,track,n_eligible_pairs,n_questions,rps_diff_vs_control,lo90,hi90,rps_diff_vs_v2b,"
         "v2b_lo90,v2b_hi90,n_pairs_vs_v2b,vs_ref_pool_v2_breaks,vs_ref_pool_v2_breaks_lo90,"
-        "vs_ref_pool_v2_breaks_hi90,vs_ref_pool_v2_breaks_n\n"
-        "ace_short,claude-opus-5-5,all,60,30,-0.01,-0.02,0.0,-0.004,-0.008,0.001,60,,,,\n"
-        "ace_short,claude-opus-5-5,1,30,15,-0.01,-0.02,0.0,,,,,-0.001,-0.004,0.003,12\n"
-        "ace_v3,claude-opus-5-5,1,30,15,-0.01,-0.02,0.0,,,,,0.006,0.002,0.011,12\n",
+        "vs_ref_pool_v2_breaks_hi90,vs_ref_pool_v2_breaks_n,minus_ref_pool_v2,minus_ref_pool_v2_lo90,"
+        "minus_ref_pool_v2_hi90,n_ref_pairs\n"
+        "ace_short,claude-opus-5-5,all,60,30,-0.01,-0.02,0.0,-0.004,-0.008,0.001,60,,,,,,,,\n"
+        "ace_short,claude-opus-5-5,1,30,15,-0.01,-0.02,0.0,,,,,-0.001,-0.004,0.003,12,0.0,-0.002,0.002,30\n"
+        "ace_v3,claude-opus-5-5,1,30,15,-0.01,-0.02,0.0,,,,,0.006,0.002,0.011,12,0.0,-0.002,0.002,30\n",
         encoding="utf-8")
     (tmp_path / "source.json").write_text(json.dumps({"gh_run_id": "123"}), encoding="utf-8")
     sel = ls.select_for_run(con, run_id="fc_1", n_questions=N_Q, cap_usd=50,
