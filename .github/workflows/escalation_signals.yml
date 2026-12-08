@@ -14,6 +14,11 @@
 name: Escalation targets and signals
 
 on:
+  # Prompt 13 Part C: monthly, so the clean early-signal test is rescored as
+  # the Resolver Update's ReliefWeb backfill fills the clean country set (the
+  # 16th: after the ingest on the 11th, outside the 10th to the 14th).
+  schedule:
+    - cron: "23 6 16 * *"
   workflow_dispatch:
     inputs:
       db_run_id:
