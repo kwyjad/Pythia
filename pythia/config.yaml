@@ -266,6 +266,17 @@ forecaster:
   # calibration chain reads it to keep the two routed populations apart.
   ace_routing:
     from: "2027-02"
+  # Anchored pool (pythia/tools/anchored_pool.py): the weight each track's
+  # member weight is shrunk toward (prior worth 20 questions). Track 1 moved
+  # to 0 for the 13 December 2026 run (prompt 11 Part B): the members' best
+  # weight was 0 in every horizon group, and on the backfill pairs the
+  # leave-one-month-out RPS under 0 beat 0.25 on all months (-0.0008
+  # [-0.0012, -0.0004]) and on breaks (-0.0004). Track 2 keeps 0.25 (0 would
+  # cost +0.0020 on breaks). Held equal to SHRINK_TARGET_BY_TRACK by a test.
+  anchored_pool:
+    shrink_target:
+      track1: 0.0
+      track2: 0.25
   # The escalation layer (prompt 9, pythia/escalation_flags.py). Each flag is
   # read env first (PYTHIA_ESCALATION_<NAME>), then here, then off. Here as
   # well as in the two production workflows because the Interpreter, the

@@ -669,6 +669,12 @@ def section_inputs(src: Sources) -> dict[str, Any]:
         "injects": injects,
         "gdacs_prompt_check": gp if gp else stub_with(
             "no gdacs_prompt_check file in this chain", "Sibyl stage diagnostics gdacs_prompt_check/"),
+        # Dec 2026: the three checks the review reports every run, per path
+        # (repeated months, a timeline shared across countries the data
+        # tells apart, event counts that disagree with the rebuild).
+        "gdacs_three_checks": (gp.get("three_checks") if isinstance(gp, dict) and gp.get("three_checks")
+                               else stub_with("gdacs_prompt_check carries no three_checks (written before Dec 2026)",
+                                              "gdacs_prompt_check violations by kind")),
         "food_security_health": _health(src).get("food_security_health")
         or stub("health_report food_security_health absent"),
     }

@@ -30,6 +30,22 @@ For every DR, FL and TC question of the run whose prompt carries a block:
    history block describe different windows or rates.
 6. ``recent_alerts_repeated_month`` (binary prompts) — the "Recent
    significant GDACS event months" list names a month more than once.
+7. ``timeline_mismatch`` (Dec 2026) — a timeline month's level differs from
+   the database's month as it stood on the forecast date. The count check
+   above compares totals over the whole window and cannot see a timeline
+   that is wrong month by month.
+8. ``shared_timeline`` (Dec 2026) — two questions for different countries,
+   on one path, carry the same timeline text while the database says their
+   months differ. Two countries may legitimately share a timeline (twelve
+   quiet months, or one regional drought episode), so a shared timeline is a
+   fault only where the rebuilds disagree; every shared timeline is still
+   counted under ``shared_timelines``.
+
+Prompts are read on every path that renders the block (Dec 2026): SPD and
+binary on Track 1 and Track 2, and the first step of every Sibyl trial,
+whose structured-data pack renders it with the SPD formatter. The report
+is broken down by path (``by_path``) and carries ``three_checks``, the
+repeated-month, shared-timeline and count summary the forecast review reads.
 
 Writes ``gdacs_prompt_check.json`` and ``gdacs_prompt_check.md`` and always
 exits 0: it is a diagnostic.
@@ -60,6 +76,8 @@ from forecaster.gdacs_history import (  # noqa: E402
 
 HAZARDS = ("DR", "FL", "TC")
 PHASES = ("spd_v2", "binary_v2")
+#: The paths a GDACS history block reaches a prompt by.
+PATHS = ("spd_track1", "spd_track2", "binary_track1", "binary_track2", "sibyl_pack")
 ISSUE_ID = "gdacs_prompt_block_invalid"
 
 
@@ -118,8 +136,58 @@ def forecast_timestamp(con, run_id: str) -> Optional[datetime]:
     return row[0] if row and row[0] else None
 
 
+def _tracks(con, run_id: str) -> dict[str, Any]:
+    """{question_id: track} as the run saw it (run_questions, else questions)."""
+
+    out: dict[str, Any] = {}
+    for sql in (
+        "SELECT question_id, track FROM run_questions WHERE forecaster_run_id = ?",
+        "SELECT q.question_id, q.track FROM questions q WHERE q.question_id IN "
+        "(SELECT DISTINCT question_id FROM llm_calls WHERE run_id = ?)",
+    ):
+        try:
+            for qid, track in con.execute(sql, [run_id]).fetchall():
+                if qid and qid not in out and track is not None:
+                    out[qid] = track
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def _hs_run_for(con, run_id: str) -> Optional[str]:
+    for sql in (
+        "SELECT hs_run_id FROM run_questions WHERE forecaster_run_id = ? LIMIT 1",
+        "SELECT q.hs_run_id FROM questions q JOIN llm_calls l USING (question_id) "
+        "WHERE l.run_id = ? AND q.hs_run_id IS NOT NULL LIMIT 1",
+    ):
+        try:
+            row = con.execute(sql, [run_id]).fetchone()
+        except Exception:  # noqa: BLE001
+            continue
+        if row and row[0]:
+            return row[0]
+    return None
+
+
+def path_of(phase: str, track: Any) -> str:
+    """The prompt path a stored prompt came by."""
+
+    if phase == "sibyl":
+        return "sibyl_pack"
+    kind = "binary" if phase == "binary_v2" else "spd"
+    try:
+        t = int(track)
+    except (TypeError, ValueError):
+        t = 1
+    return f"{kind}_track{2 if t == 2 else 1}"
+
+
 def load_prompts(con, run_id: str) -> list[dict[str, Any]]:
-    """One prompt per (question, phase): the first logged. Members share it."""
+    """One prompt per (question, path): the first logged. Members share it.
+
+    Sibyl's trials are logged under their own run id; their first step
+    carries the structured pack, and they are matched by the HS run.
+    """
 
     try:
         rows = con.execute(
@@ -135,18 +203,54 @@ def load_prompts(con, run_id: str) -> list[dict[str, Any]]:
         ).fetchall()
     except Exception:  # noqa: BLE001
         return []
+    hs_run = _hs_run_for(con, run_id)
+    if hs_run:
+        try:
+            rows += con.execute(
+                """
+                SELECT question_id, 'sibyl', upper(substr(question_id, 5, 2)), iso3, prompt_text
+                FROM llm_calls
+                WHERE phase = 'sibyl' AND hs_run_id = ? AND call_type LIKE 'sibyl_trial%_step1'
+                  AND substr(question_id, 5, 2) IN ('DR', 'FL', 'TC')
+                  AND prompt_text IS NOT NULL
+                ORDER BY question_id, timestamp
+                """,
+                [hs_run],
+            ).fetchall()
+        except Exception:  # noqa: BLE001
+            pass
+    tracks = _tracks(con, run_id)
     seen: set[tuple[str, str]] = set()
     out: list[dict[str, Any]] = []
     for qid, phase, hz, iso3, text in rows:
-        key = (qid, phase)
+        path = path_of(phase, tracks.get(qid))
+        key = (qid, path)
         if key in seen:
             continue
         seen.add(key)
         out.append({
-            "question_id": qid, "phase": phase, "hazard_code": hz,
+            "question_id": qid, "phase": phase, "path": path, "hazard_code": hz,
             "iso3": (iso3 or str(qid or "")[:3]).upper(), "prompt_text": text,
         })
     return out
+
+
+def timeline_text(prompt_text: str) -> Optional[str]:
+    """The block's "Recent event timeline" lines, as sent, or None."""
+
+    lines = (prompt_text or "").splitlines()
+    out: list[str] = []
+    inside = False
+    for line in lines:
+        if line.strip().startswith("Recent event timeline"):
+            inside = True
+            continue
+        if inside:
+            if line.startswith("  ") and ":" in line:
+                out.append(line.strip())
+                continue
+            break
+    return "\n".join(out) if out else None
 
 
 def _block_lines(text: str) -> list[str]:
@@ -180,6 +284,7 @@ def check_prompt(
     res: dict[str, Any] = {
         "question_id": prompt["question_id"],
         "phase": prompt["phase"],
+        "path": prompt.get("path") or path_of(prompt["phase"], None),
         "hazard_code": prompt["hazard_code"],
         "iso3": prompt["iso3"],
         "has_block": block is not None,
@@ -242,6 +347,23 @@ def check_prompt(
             f"block shows {block['event_months']} event months in {block.get('total_months')}; "
             f"the database held {asof['event_months']} in {asof['total_months']} on the forecast date",
         )
+
+    # 7: the timeline month by month.
+    db_months = {
+        m["ym"]: ((m["alertlevel"] or "?") if m["occurred"] else None) for m in asof["months"]
+    }
+    res["db_timeline"] = [
+        (ym, db_months.get(ym)) for ym, _ in block["timeline"]
+    ]
+    wrong = [
+        f"{ym} shows {lvl or '--'}, the database {db_months.get(ym) or '--'}"
+        for ym, lvl in block["timeline"]
+        if ym in db_months and (lvl or None) != (db_months.get(ym) or None)
+        and not (lvl and db_months.get(ym) and lvl.lower() == str(db_months.get(ym)).lower())
+    ]
+    if wrong:
+        violate("timeline_mismatch", "; ".join(wrong[:6]))
+    res["timeline_text"] = timeline_text(text)
 
     if prompt["phase"] == "binary_v2":
         base = parse_base_rate_section(text)
@@ -306,7 +428,9 @@ def check_run(con, run_id: Optional[str] = None) -> dict[str, Any]:
     )
     prompts = load_prompts(con, run_id)
     report["n_prompts"] = len(prompts)
+    report["by_path"] = {}
     cache: dict = {}
+    results: list[dict[str, Any]] = []
     for p in prompts:
         try:
             res = check_prompt(
@@ -317,6 +441,17 @@ def check_run(con, run_id: Optional[str] = None) -> dict[str, Any]:
             res = {"question_id": p["question_id"], "phase": p["phase"],
                    "hazard_code": p["hazard_code"], "has_block": None,
                    "violations": [], "error": f"{type(exc).__name__}: {exc}"}
+        results.append(res)
+        pth = report["by_path"].setdefault(p.get("path") or "?", {
+            "prompts": 0, "with_block": 0, "violating_prompts": 0, "by_kind": {},
+        })
+        pth["prompts"] += 1
+        if res.get("has_block"):
+            pth["with_block"] += 1
+        if res["violations"]:
+            pth["violating_prompts"] += 1
+            for v in res["violations"]:
+                pth["by_kind"][v["kind"]] = pth["by_kind"].get(v["kind"], 0) + 1
         hz = report["by_hazard"].setdefault(p["hazard_code"], {
             "prompts": 0, "with_block": 0, "violating_prompts": 0,
             "unavailable_line": 0, "added_after_forecast": 0, "by_kind": {},
@@ -337,11 +472,94 @@ def check_run(con, run_id: Optional[str] = None) -> dict[str, Any]:
                 hz["by_kind"][v["kind"]] = hz["by_kind"].get(v["kind"], 0) + 1
                 report["violations"].append({
                     "question_id": res["question_id"], "phase": res["phase"],
-                    "hazard_code": res["hazard_code"], **v,
+                    "path": res.get("path"), "hazard_code": res["hazard_code"], **v,
                 })
+    shared = shared_timeline_violations(results)
+    report["shared_timelines"] = shared["groups"]
+    flagged = {(v["question_id"], v["path"]) for v in shared["violations"]}
+    for v in shared["violations"]:
+        report["violations"].append(v)
+        hz = report["by_hazard"].setdefault(v["hazard_code"], {
+            "prompts": 0, "with_block": 0, "violating_prompts": 0,
+            "unavailable_line": 0, "added_after_forecast": 0, "by_kind": {},
+        })
+        hz["by_kind"]["shared_timeline"] = hz["by_kind"].get("shared_timeline", 0) + 1
+        pth = report["by_path"].setdefault(v["path"], {
+            "prompts": 0, "with_block": 0, "violating_prompts": 0, "by_kind": {},
+        })
+        pth["by_kind"]["shared_timeline"] = pth["by_kind"].get("shared_timeline", 0) + 1
+    for res in results:
+        if (res["question_id"], res.get("path")) in flagged and not res["violations"]:
+            report["n_violating_prompts"] += 1
+            report["by_hazard"][res["hazard_code"]]["violating_prompts"] += 1
+            report["by_path"][res["path"]]["violating_prompts"] += 1
+    report["three_checks"] = three_checks(report)
     if report["n_violating_prompts"]:
         report["status"] = "violations"
     return report
+
+
+def shared_timeline_violations(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Timelines two countries share on one path, and which are faults.
+
+    A shared timeline is a fault when the countries' own months, rebuilt from
+    the database, differ: the text was not drawn from each country's rows.
+    """
+
+    groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for res in results:
+        text = res.get("timeline_text")
+        if not text:
+            continue
+        groups.setdefault((res.get("path") or "?", res["hazard_code"], text), []).append(res)
+    out_groups: list[dict[str, Any]] = []
+    violations: list[dict[str, Any]] = []
+    for (path, hz, text), members in groups.items():
+        isos = sorted({m["iso3"] for m in members})
+        if len(isos) < 2:
+            continue
+        rebuilds = {m["iso3"]: tuple(m.get("db_timeline") or ()) for m in members}
+        differ = len(set(rebuilds.values())) > 1
+        quiet = all(cell.endswith(": --") for row in text.splitlines() for cell in row.split(" | "))
+        out_groups.append({
+            "path": path, "hazard_code": hz, "countries": isos, "n_questions": len(members),
+            "all_quiet": quiet, "rebuilds_differ": differ, "timeline_chars": len(text),
+        })
+        if differ:
+            for m in members:
+                violations.append({
+                    "question_id": m["question_id"], "phase": m["phase"], "path": path,
+                    "hazard_code": hz, "kind": "shared_timeline",
+                    "detail": (
+                        f"timeline shared with {', '.join(i for i in isos if i != m['iso3'])}; "
+                        "the database gives these countries different months"
+                    ),
+                    "lines": text.splitlines(),
+                })
+    return {"groups": out_groups, "violations": violations}
+
+
+def three_checks(report: dict[str, Any]) -> dict[str, Any]:
+    """The three checks the forecast review reports every run, per path."""
+
+    kinds = {
+        "repeated_month": ("repeated_month", "recent_alerts_repeated_month"),
+        "shared_timeline": ("shared_timeline",),
+        "count_mismatch": ("event_months_mismatch", "base_rate_mismatch"),
+    }
+    out: dict[str, Any] = {}
+    for name, ks in kinds.items():
+        by_path: dict[str, int] = {}
+        for v in report.get("violations") or []:
+            if v.get("kind") in ks:
+                key = v.get("path") or "?"
+                by_path[key] = by_path.get(key, 0) + 1
+        out[name] = {"violations": sum(by_path.values()), "by_path": by_path}
+    out["shared_timeline"]["groups_total"] = len(report.get("shared_timelines") or [])
+    out["shared_timeline"]["groups_all_quiet"] = sum(
+        1 for g in report.get("shared_timelines") or [] if g.get("all_quiet"))
+    out["status"] = "ok" if not any(out[k]["violations"] for k in kinds) else "violations"
+    return out
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -368,6 +586,20 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"| {hz} | {row['prompts']} | {row['with_block']} | {row['unavailable_line']} | "
             f"{row['violating_prompts']} | {row['added_after_forecast']} | {kinds} |"
         )
+    if report.get("by_path"):
+        lines += ["", "| Path | Prompts | With block | Violating | Violations by kind |", "|---|---|---|---|---|"]
+        for pth, row in sorted(report["by_path"].items()):
+            kinds = ", ".join(f"{k} {n}" for k, n in sorted(row["by_kind"].items())) or "none"
+            lines.append(f"| {pth} | {row['prompts']} | {row['with_block']} | {row['violating_prompts']} | {kinds} |")
+    tc = report.get("three_checks") or {}
+    if tc:
+        lines += ["", (
+            f"Three checks: repeated months {tc['repeated_month']['violations']}, "
+            f"shared timelines that the data does not support {tc['shared_timeline']['violations']} "
+            f"(timelines shared by two or more countries: {tc['shared_timeline']['groups_total']}, "
+            f"{tc['shared_timeline']['groups_all_quiet']} of them twelve quiet months), "
+            f"count mismatches {tc['count_mismatch']['violations']}."
+        )]
     lines.append("")
     lines.append(
         "\"Added after forecast\" counts prompts whose country gained GDACS event "
