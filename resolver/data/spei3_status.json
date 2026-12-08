@@ -1,29 +1,29 @@
 {
   "countries": 237,
   "coverage": {
-    "cells": 24636,
-    "nearest_cell": 5937
+    "cells": 24827,
+    "nearest_cell": 5983
   },
   "feed": "spei3_country_means",
-  "generated_at": "2026-11-08T12:13:46+00:00",
+  "generated_at": "2026-12-08T17:10:09+00:00",
   "last_failure": null,
-  "last_success_run_id": "42478933373",
-  "months": 129,
+  "last_success_run_id": "48114381131",
+  "months": 130,
   "months_owed": [],
-  "newest_month": "2026-09",
+  "newest_month": "2026-10",
   "newest_month_dataset_type": "intermediate_dataset",
   "oldest_month": "2016-01",
   "restale": {
     "hazard": "DR",
     "months": [
-      "2026-09"
+      "2026-10"
     ],
-    "requested_at": "2026-11-08T12:13:46+00:00",
-    "token": "1m-ddefe13687d3f29f"
+    "requested_at": "2026-12-08T17:10:09+00:00",
+    "token": "1m-0de6c753ee8efd5f"
   },
-  "rows": 30573,
+  "rows": 30810,
   "rows_by_dataset_type": {
-    "consolidated_dataset": 30099,
+    "consolidated_dataset": 30336,
     "intermediate_dataset": 474
   },
   "status": "ok"
