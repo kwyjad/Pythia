@@ -35,6 +35,7 @@ on:
       # comparison and every skill figure (test_scored_only_exclusions.py).
       - "pythia/tests/test_scored_only_exclusions.py"
       - "pythia/tests/test_scoring_class.py"
+      - "pythia/tests/test_prompt10b.py"
       - "sibyl/advice.py"
       - "sibyl/score_variants.py"
       - "sibyl/shadow.py"
@@ -489,6 +490,7 @@ jobs:
             pythia/tests/test_conflict_breaks.py \
             pythia/tests/test_conflict_scorecard.py \
             pythia/tests/test_prompt10_history_nowcast.py \
+            pythia/tests/test_prompt10b.py \
             pythia/tests/test_early_signals.py \
             pythia/tests/test_primary_aggregate.py
 

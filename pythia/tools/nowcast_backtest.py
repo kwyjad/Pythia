@@ -354,10 +354,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     logging.basicConfig(level=logging.INFO)
     import duckdb
 
+    # Register into THIS module. Run as ``python -m``, this module is
+    # ``__main__``, and early_signals' import-time registration lands in a
+    # second copy imported as pythia.tools.nowcast_backtest, so the backtest
+    # never saw a predictor (Dec 2026: "Early signals in v2: none present").
     try:
-        from pythia.tools import early_signals  # noqa: F401  registers Part B predictors
-    except Exception:  # noqa: BLE001
-        pass
+        from pythia.tools import early_signals
+
+        for name, loader in early_signals.nowcast_predictors():
+            register_predictor(name, loader)
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("nowcast_backtest: early-signal predictors not registered (%r)", exc)
     con = duckdb.connect(args.db, read_only=not args.write_fit)
     try:
         rep = backtest(con)

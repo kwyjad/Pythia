@@ -284,6 +284,16 @@ jobs:
           python -m pythia.tools.escalation_followup outcomes --db "${RESOLVER_DB_URL#duckdb:///}" \
             --out diagnostics/escalation_outcomes.json || true
 
+      # prompt 10b Part D, shadow: the departure-dependent member weight,
+      # live forecasts only, against ref_pool_v2 and the fixed blend. Reads,
+      # never writes; the report lands in the chain diagnostics.
+      - name: Departure-weight shadow
+        if: always()
+        continue-on-error: true
+        run: |
+          python -m pythia.tools.departure_weight --db "${RESOLVER_DB_URL#duckdb:///}" \
+            --out-dir diagnostics/compute_calibration/departure_weight --variants none || true
+
       # stage_health windows its cost rollup on this — llm_calls accumulates
       # in the travelling DB, so without a start marker the interpreter step
       # below could only be costed as "the DB's cumulative spend".

@@ -610,6 +610,64 @@ experiments:
           AND fr.run_id IN (SELECT run_id FROM prompt_lane_selection WHERE gate_json IS NOT NULL)
       stamped_sql: "SELECT COUNT(*) FROM prompt_lane_selection WHERE gate_json IS NOT NULL"
 
+  - id: departure_weight_shadow
+    title: A member weight that rises with the member's departure from ref_pool_v2 (shadow)
+    status: running
+    hypothesis: "The model's value lies in the months it moves away from the pool: on the 7 Dec 2026 hindcast the Track 2 control beat ref_pool on break months (-0.0351 [-0.0675, -0.0009], 17 pairs) while losing on stays, which a fixed blend weight cannot use. A weight logistic in the departure (TV distance from ref_pool_v2) should beat the fixed blend on break months without losing on stays."
+    origin: "prompt 10b Part D (8 Dec 2026)"
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {column: "computed in shadow by pythia.tools.departure_weight; no forecast is written"}
+    flag: null
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: "rule minus the fixed blend and minus ref_pool_v2, leave one target month out, all months, breaks and stays, per track (departure_weight.md in the calibration chain diagnostics)"
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-06-15"
+      proposed: false
+      note: "Live only: judged on 60 live break pairs per track, never on the hindcast. On stored rows (8 Dec 2026) the rule did not beat the fixed blend on any population that reached 30 break pairs except the ace_dated lane on Track 1 (breaks -0.0033 [-0.0078, -0.0003], all months -0.0008 [-0.0019, +0.0000]), one of eighteen comparisons over three target months; the backed variant could be tested only on that lane and gained nothing. Nothing changes in production."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "diagnostics/compute_calibration/departure_weight/departure_weight.md (chain-diagnostics-compute_calibration)"
+      sql: |
+        SELECT 'live_track2_pairs' AS arm, COUNT(*)
+        FROM resolutions r JOIN questions q ON q.question_id = r.question_id
+        WHERE upper(q.hazard_code) = 'ACE' AND upper(q.metric) = 'FATALITIES' AND q.track = 2
+          AND NOT COALESCE(q.is_test, FALSE)
+          AND q.window_start_date >= DATE '2026-12-01'
+      stamped_sql: "SELECT COUNT(*) FROM questions WHERE upper(hazard_code) = 'ACE' AND upper(metric) = 'FATALITIES' AND window_start_date >= DATE '2027-01-01'"
+
+  - id: early_signal_onset_watch
+    title: ReliefWeb early signals as onset alerts, retested on a country set fixed as of each forecast date
+    status: planned
+    hypothesis: "On the long split with the extended pool (8 Dec 2026, after the span-coverage fix), OCHA flash updates and IOM emergency tracking reports caught 97% of 20 onset episodes at 15 alerts a month against the pool's 61% on the same rows (+36% [+19%, +54%]). The country set was chosen with hindsight (25+ ACLED deaths in some year of the record), so every onset country is in it by construction; the result may be that selection."
+    origin: "prompt 10b Part E (8 Dec 2026)"
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: country-month
+    arms: {column: "escalation_signals rows early:rw_* against the pool, kind onset"}
+    flag: null
+    first_run: {date: "2026-12-08", run_id: null}
+    metric: recall_at_15
+    comparison: "signal recall minus pool recall at 15 alerts a month, 90% country-resampling interval, on a country set built only from deaths known before each forecast date"
+    stopping_rule:
+      min_n_per_arm: 20
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: "A watch item, not a use: nothing reads these signals in production. Retest with the country set fixed from data known at each forecast date and a calibrated Brier comparison fitted on 2016 onward; if the recall gain survives with its interval clear of zero, propose a use. Below 20 onset episodes the retest is reported and not called."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backtest
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signals.md from escalation_signals.yml (history extended, split long, targets moves)"
+      sql: |
+        SELECT 'rw_country_days' AS arm, COUNT(*) FROM early_signal_daily
+      stamped_sql: "SELECT COUNT(*) FROM early_signal_fetch_log WHERE ok"
+
   # --- Conflict forecasting batch 3 (Dec 2026): prompt variants, each built on ace_v2b ---
 
   - id: ace_movecall_flash
