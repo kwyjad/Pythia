@@ -1965,8 +1965,8 @@ experiments:
       early: {n: 40, rule: interval_below_zero}
       review_by: "2027-04-15"
       proposed: false
-      note: "Backfill: -0.0457 [-0.0760, -0.0173] on 94 pairs, but the Part F rule also needs the reference to beat climatology on its test period, which it did not (skill +0.009 [-0.054, +0.065]); no switch."
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+      note: "Backfill: -0.0457 [-0.0760, -0.0173] on 94 pairs. Prompt 11's rule also needed the reference to beat climatology, which it did not (skill +0.009 [-0.054, +0.065]). Prompt 12 Part D changed that half to not worse than climatology (interval includes zero or lies below it); confirmed on the canonical DB of 8 Dec 2026, so the published Track 1 cyclone event forecast switches from windows opening 2027-02 (tc_anchored_primary_live_t1 watches it)."
+    decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "switch from the 13 January 2027 run under the prompt 12 rule", commit: null}
     evidence: live
     measure: {kind: paired_models, a: ensemble_anchored_bin_v1, b: ensemble_bayesmc_v2, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE, track: 1}
 
@@ -2037,9 +2037,73 @@ experiments:
         A watch: the published figure switches by the dated override in
         pythia/config.yaml (from windows opening 2027-02). After 40 live pairs,
         an interval entirely above zero reads decide_now with the revert proposal.
+        Prompt 12 Part E re-read the backfill with each projection known only
+        from its own publication date (IPC analysis date, else the day Fred
+        stored it after the July 2026 bulk load): unchanged, -0.0071
+        [-0.0131, -0.0004], because every resolved pair is at horizons 1-3,
+        where the three-month assumption admits the same projections. Kept.
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: paired_models, a: ensemble_anchored_p3_v1, b: ensemble_bayesmc_v2, score_type: crps, hazard: DR, metric: PHASE3PLUS_IN_NEED, track: 1, window_from: "2027-02"}
+
+  - id: tc_anchored_primary_live_t1
+    title: The published cyclone event figure against BayesMC, live, Track 1 (watch)
+    status: running
+    hypothesis: The anchored cyclone event aggregate (ensemble_anchored_bin_v1), published from the 13 January 2027 run, is not worse than ensemble_bayesmc_v2 on live TC/EVENT_OCCURRENCE questions.
+    origin: "Prompt 12 Part D rule (Dec 2026): backfill as of each forecast date -0.0457 [-0.0760, -0.0173] on 94 pairs; the reference is not worse than climatology on its test period (+0.009 [-0.054, +0.065] skill)"
+    scope: {hazard: TC, metric: EVENT_OCCURRENCE, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_bin_v1, ensemble_bayesmc_v2]}
+    flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: brier
+    comparison: ensemble_anchored_bin_v1 minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_above_zero}
+      watch: true
+      on_trigger: "propose reverting the published TC/EVENT_OCCURRENCE Track 1 figure to ensemble_bayesmc_v2"
+      review_by: "2027-09-15"
+      proposed: false
+      note: >-
+        A watch: the published figure switches by the dated override in
+        pythia/config.yaml (from windows opening 2027-02). The member weight
+        is 0 in every horizon group, so the published figure is the
+        reference. After 40 live pairs, an interval entirely above zero reads
+        decide_now with the revert proposal.
+    decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "switch by dated override, prompt 12 rule", commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_bin_v1, b: ensemble_bayesmc_v2, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE, track: 1, window_from: "2027-02"}
+
+  - id: dr_event_ref_v3
+    title: The drought event reference on features known on the 13th (version 3)
+    status: running
+    hypothesis: A drought event reference built only on alert months visible on the forecast date (the last complete month's state, alerts already published for the provisional months, months since a visible alert) beats climatology read as of each forecast date, where version 1 did not.
+    origin: "Prompt 12 Part C (pythia/tools/drought_known.py): GDACS places drought alerts backward, 57% of July and August 2026 alert months stored by the 13th of the next month"
+    scope: {hazard: DR, metric: EVENT_OCCURRENCE, track: none}
+    unit: country-month
+    arms: {model_name: [__ext_dr_event_ref, __ext_climatology]}
+    flag: {name: PYTHIA_EVENT_REF_VERSION, production: null}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: brier
+    comparison: __ext_dr_event_ref minus __ext_climatology on resolved production questions
+    stopping_rule:
+      min_n_per_arm: 60
+      review_by: "2027-06-15"
+      proposed: false
+      note: >-
+        Canonical DB of 8 Dec 2026. History test from 2025 with arrivals
+        approximated by the measured delays: version 3 (24-month half-life)
+        Brier 0.1962 against climatology 0.2099, -0.0137 [-0.0275, -0.0006];
+        training from 2023 only -0.0055 [-0.0225, +0.0114]; no half-life
+        +0.0014. Live, as of each forecast date (forecast months Aug-Oct 2026,
+        1,008 forecasts): 0.1666 against climatology 0.3388 and the last
+        complete month 0.2212. The default since prompt 12
+        (event_reference.DEFAULT_VERSION); PYTHIA_EVENT_REF_VERSION=1 restores
+        version 1. Drought outcomes are incomplete for months under 120 days old.
+    decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "version 3 is the drought reference", commit: null}
+    evidence: backtest
+    measure: {kind: paired_models, a: __ext_dr_event_ref, b: __ext_climatology, score_type: brier, hazard: DR, metric: EVENT_OCCURRENCE, track: null}
 
   - id: unasked_drought_statistical_only
     title: Statistical-only drought event forecasts for countries the scanner did not ask about (proposal)
@@ -2064,6 +2128,10 @@ experiments:
         quiet ones; read on today's database, 257 of 320 and 2 false alarms over
         twelve months. Readers that would show it: the risk index and map, the
         country page, the questions index and the Interpreter's watchlist.
+        Prompt 12 Part H reran it with the version 3 reference read as of each
+        forecast date (canonical DB, 8 Dec 2026): 30 of 93 unasked alert months
+        given 30% or more (32%), 2 false alarms among 218 quiet ones. Not most
+        of them, so the statistical-only forecast is not built.
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backtest
     measure:

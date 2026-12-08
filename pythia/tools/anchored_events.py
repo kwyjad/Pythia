@@ -636,8 +636,10 @@ def rule(con, pairs: Sequence[Pair], reference_passes: Mapping[str, bool]) -> Di
     """Part F rule per (hazard, metric, track) on each question's forecast of
     record: anchored minus the current primary (Brier for events, RPS for
     Phase 3+), and anchored minus the reference alone; 90% interval
-    resampling questions. ``switch`` when the reference passed its own test
-    and the anchored interval is entirely below zero."""
+    resampling questions. ``switch`` when the reference is not worse than
+    climatology on its own test period (prompt 12: the interval of reference
+    minus climatology includes zero or lies below it) and the anchored
+    interval against the published primary is entirely below zero."""
     from pythia.tools.forecast_of_record import record_runs
     from scripts.ai_bundle.error_attribution import _cluster_mean_ci
 
@@ -673,7 +675,7 @@ def rule(con, pairs: Sequence[Pair], reference_passes: Mapping[str, bool]) -> Di
             switch = bool(ref_ok and n >= MIN_PAIRS and hi is not None and hi < 0)
             why = []
             if not ref_ok:
-                why.append("the reference does not beat climatology on its test period with the interval clear of zero")
+                why.append("the reference is worse than climatology on its test period (interval entirely above zero)")
             if n < MIN_PAIRS:
                 why.append(f"only {n} paired forecasts")
             elif hi is None or hi >= 0:
@@ -742,13 +744,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             bt = {hz: er.backtest(con, hz, versions=(1,)) for hz in ("DR", "TC")}
             p3r = p3.backtest(con)
-            ref_pass = {"DR/EVENT_OCCURRENCE": er.passes(bt["DR"], rolling=True),
-                        "TC/EVENT_OCCURRENCE": er.passes(bt["TC"], rolling=True),
-                        "DR/PHASE3PLUS_IN_NEED": p3.passes(p3r)}
+            # Since prompt 12 (Dec 2026) the reference has to be NOT WORSE
+            # than climatology; ``beats`` is reported beside it.
+            # Drought reference version 3 (prompt 12 Part C) is judged on its
+            # own as-of backtest (drought_known), not on today's data.
+            from pythia.tools import drought_known as dk
+
+            dkr = dk.backtest(con) if er.DEFAULT_VERSION.get("DR") == 3 else None
+            dr_not_worse = (dk.not_worse(dkr) if dkr is not None else er.not_worse(bt["DR"], rolling=True))
+            ref_pass = {"DR/EVENT_OCCURRENCE": dr_not_worse,
+                        "TC/EVENT_OCCURRENCE": er.not_worse(bt["TC"], rolling=True),
+                        "DR/PHASE3PLUS_IN_NEED": p3.not_worse(p3r)}
+            ref_beats = {"DR/EVENT_OCCURRENCE": (dk.beats(dkr) if dkr is not None
+                                                 else er.passes(bt["DR"], rolling=True)),
+                         "TC/EVENT_OCCURRENCE": er.passes(bt["TC"], rolling=True),
+                         "DR/PHASE3PLUS_IN_NEED": p3.passes(p3r)}
             pairs, bf = backfill(con, write=not args.dry_run)
             scored = score_backfill(con, pairs) if not args.dry_run else {}
             rr = rule(con, pairs, ref_pass)
-            rep = {"reference_passes": ref_pass, "rule": rr, "backfill": bf, "scores_written": scored}
+            rep = {"reference_not_worse": ref_pass, "reference_beats": ref_beats, "rule": rr, "backfill": bf, "scores_written": scored}
             out = Path(args.out_dir)
             out.mkdir(parents=True, exist_ok=True)
             (out / "anchored_events.json").write_text(json.dumps(rep, indent=2, default=str))

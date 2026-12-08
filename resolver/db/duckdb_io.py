@@ -1581,6 +1581,7 @@ def init_schema(
                     series TEXT,
                     alertlevel TEXT,
                     value_high DOUBLE,
+                    published_at TEXT,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """,
@@ -1729,6 +1730,17 @@ def init_schema(
             conn,
             ["ALTER TABLE facts_resolved ADD COLUMN IF NOT EXISTS value_high DOUBLE"],
             label="schema:add_value_high",
+        )
+    except _SCHEMA_EXC_TUPLE:
+        pass
+
+    # --- Migration: published_at (when the SOURCE published a projection:
+    # FEWS NET reporting_date, IPC analysis_date; NULL elsewhere). Prompt 12.
+    try:
+        _run_ddl_batch(
+            conn,
+            ["ALTER TABLE facts_resolved ADD COLUMN IF NOT EXISTS published_at TEXT"],
+            label="schema:add_published_at",
         )
     except _SCHEMA_EXC_TUPLE:
         pass

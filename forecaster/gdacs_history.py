@@ -51,6 +51,51 @@ MIN_HISTORY_MONTHS = 24
 
 _ALERT_RANK = {"RED": 3, "ORANGE": 2, "GREEN": 1}
 
+#: Prompt 12 Part A (Dec 2026, ``pythia/tools/gdacs_arrival.py``): days after
+#: a month ends by which 95% of its GDACS alert months had reached Fred. GDACS
+#: places drought alerts backward, inside episodes published weeks or months
+#: later: of the July and August 2026 drought alert months, 57% were stored by
+#: the 13th of the next month, 90% by day 76 and 95% by day 107. Flood and
+#: cyclone alert months were all stored by the 13th. A month that ended fewer
+#: days than this before the forecast date is PROVISIONAL: the prompt marks
+#: it, never shows it as a quiet month, and leaves it out of every rate.
+PROVISIONAL_DAYS: dict[str, int] = {"DR": 107}
+PROVISIONAL_NOTE = (
+    "Months marked (provisional): GDACS publishes {hazard} alerts for a month up to about "
+    "{days} days after it ends, so alerts for these months may still be published. A provisional "
+    "month with no alert is not a quiet month; the rates above leave these months out."
+)
+
+
+def _month_last_day(ym: str) -> date:
+    nxt = _month_add(ym, 1)
+    return date.fromordinal(date(int(nxt[:4]), int(nxt[5:7]), 1).toordinal() - 1)
+
+
+def provisional_months(hazard_code: str, today: Optional[date] = None,
+                       months: Optional[list[str]] = None) -> list[str]:
+    """Months, oldest first, whose GDACS alerts may still be published on
+    ``today``: ended fewer than ``PROVISIONAL_DAYS[hazard]`` days before it.
+    Only complete months are considered (the month in progress is never in a
+    history)."""
+    days = PROVISIONAL_DAYS.get((hazard_code or "").upper().strip())
+    if not days:
+        return []
+    today = today or datetime.now(timezone.utc).date()
+    end = last_complete_month(today)
+    out = []
+    cur = end
+    for _ in range(12):
+        if (today - _month_last_day(cur)).days >= days:
+            break
+        out.append(cur)
+        cur = _month_add(cur, -1)
+    out = sorted(out)
+    if months is not None:
+        keep = set(months)
+        out = [m for m in out if m in keep]
+    return out
+
 
 def _ym(value: Any) -> str:
     return str(value or "")[:7]
@@ -163,21 +208,29 @@ def gdacs_calendar_series(
         occurred = float(v or 0) >= 1.0
         by_month[_ym(ym)] = (occurred, best.title() if best else None)
 
+    prov = set(provisional_months(hz_up, today))
     months = [
         {
             "ym": ym,
             "occurred": by_month.get(ym, (False, None))[0],
             "alertlevel": by_month.get(ym, (False, None))[1],
+            "provisional": ym in prov,
         }
         for ym in _months_between(start, end)
     ]
     total = len(months)
+    complete = [m for m in months if not m["provisional"]]
     out = {
         "months": months,
         "window_start": start,
         "window_end": end,
         "total_months": total,
         "event_months": sum(1 for m in months if m["occurred"]),
+        # Prompt 12: the rates a prompt states are over COMPLETE months only;
+        # the provisional months are listed apart.
+        "complete_total_months": len(complete),
+        "complete_event_months": sum(1 for m in complete if m["occurred"]),
+        "provisional_months": [m["ym"] for m in months if m["provisional"]],
         "country_rows": country_rows,
         "history_available": total >= min_months,
         "unavailable_reason": "",
@@ -244,7 +297,8 @@ def seasonal_frequency(months: list[dict[str, Any]]) -> dict[int, dict[str, Any]
 
     out: dict[int, dict[str, Any]] = {}
     for cal in range(1, 13):
-        obs = [m for m in months if int(m["ym"][5:7]) == cal]
+        # A provisional month is not yet an observation (prompt 12).
+        obs = [m for m in months if int(m["ym"][5:7]) == cal and not m.get("provisional")]
         evt = sum(1 for m in obs if m["occurred"])
         out[cal] = {
             "years_observed": len(obs),
@@ -291,7 +345,7 @@ _RATE_RE = re.compile(
 _SEASON_RE = re.compile(
     r"^\s+([A-Z][a-z]{2}):\s*(?:(\d+)/(\d+)\s+years had events|no historical data)"
 )
-_TIMELINE_CELL_RE = re.compile(r"(\d{4}-\d{2}):\s*(--|[A-Za-z?]+)")
+_TIMELINE_CELL_RE = re.compile(r"(\d{4}-\d{2}):\s*(--|[A-Za-z?]+)(\s*\(provisional\))?")
 _STOP_PREFIXES = ("INTERPRETATION", "END OF QUESTION DATA")
 
 
@@ -347,6 +401,9 @@ def parse_gdacs_prompt_block(prompt_text: Optional[str]) -> Optional[dict[str, A
         "timeline": [],
         "repeated_months": [],
         "timeline_gaps": [],
+        "provisional_months": [],
+        "has_provisional_note": False,
+        "rate_total_months": None,
     }
     section = None
     for raw in lines[start + 1:]:
@@ -369,9 +426,13 @@ def parse_gdacs_prompt_block(prompt_text: Optional[str]) -> Optional[dict[str, A
         m = _RATE_RE.match(stripped)
         if m:
             out["event_months"] = int(m.group(1))
+            out["rate_total_months"] = int(m.group(2))
             if out["total_months"] is None:
                 out["total_months"] = int(m.group(2))
             out["event_rate_pct"] = float(m.group(3))
+            continue
+        if stripped.startswith("Months marked (provisional)"):
+            out["has_provisional_note"] = True
             continue
         if stripped.startswith("Seasonal event frequency"):
             section = "seasonal"
@@ -393,8 +454,10 @@ def parse_gdacs_prompt_block(prompt_text: Optional[str]) -> Optional[dict[str, A
         if section == "timeline" and raw.startswith(" "):
             cells = _TIMELINE_CELL_RE.findall(line)
             if cells:
-                for ym, lvl in cells:
+                for ym, lvl, prov in cells:
                     out["timeline"].append((ym, None if lvl == "--" else lvl))
+                    if prov:
+                        out["provisional_months"].append(ym)
                 continue
         if section in ("timeline", "seasonal") and not raw.startswith(" "):
             # Unindented text that is none of the above ends the block.

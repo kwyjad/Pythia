@@ -266,14 +266,18 @@ def _build_gdacs_event_history(
     # were the wrong denominator and window.
     events_sorted = series["months"]
     total_months = series["total_months"]
-    event_months = series["event_months"]
-    event_rate = event_months / total_months if total_months > 0 else 0.0
+    # Prompt 12: the rate is over complete months; provisional months (GDACS
+    # may still publish alerts for them) are listed apart, never as quiet.
+    provisional = list(series.get("provisional_months") or [])
+    complete_total = series.get("complete_total_months", total_months)
+    event_months = series.get("complete_event_months", series["event_months"])
+    event_rate = event_months / complete_total if complete_total > 0 else 0.0
     first_ym = series["window_start"]
     last_ym = series["window_end"]
 
     alert_counts: Dict[str, int] = {}
     for e in events_sorted:
-        if e["occurred"] and e["alertlevel"]:
+        if e["occurred"] and e["alertlevel"] and not e.get("provisional"):
             alert_counts[e["alertlevel"]] = alert_counts.get(e["alertlevel"], 0) + 1
 
     seasonal = seasonal_frequency(events_sorted)
@@ -286,6 +290,8 @@ def _build_gdacs_event_history(
         "data_range": f"{first_ym} to {last_ym}",
         "total_months": total_months,
         "event_months": event_months,
+        "complete_total_months": complete_total,
+        "provisional_months": provisional,
         "event_rate_pct": round(event_rate * 100, 1),
         "alert_distribution": alert_counts,
         "seasonal": seasonal,

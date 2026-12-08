@@ -40,7 +40,12 @@ from .validate import empty_canonical, validate_canonical
 LOG = logging.getLogger(__name__)
 
 #: Columns beyond the canonical 21 this connector writes (see protocol.py).
-SUPPLEMENTARY_COLUMNS: tuple[str, ...] = ("value_high",)
+#: ``published_at`` (Dec 2026, prompt 12 Part E): the date FEWS NET reported
+#: the figure (``reporting_date``), kept verbatim as a supplementary column so
+#: no enrichment or repair rule rewrites it. ``publication_date`` is filled
+#: from the period end when the feed is silent and repaired when it lies in
+#: the future, so it cannot say when a projection became known.
+SUPPLEMENTARY_COLUMNS: tuple[str, ...] = ("value_high", "published_at")
 
 
 def _range_high(row, has_high: bool) -> float | None:
@@ -357,6 +362,7 @@ class FewsnetIpcConnector:
                     "revision": "",
                     "ingested_at": now_utc,
                     "value_high": _range_high(r, has_high),
+                    "published_at": pub_date or None,
                 }
             )
 
