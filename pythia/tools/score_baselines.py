@@ -158,15 +158,30 @@ _LEVEL_REFERENCES = (
 
 
 def _forecast_time(conn, question_id: str):
-    """When the question's latest production forecast was made (None if unknown).
+    """When the question's forecast of record was made (None if unknown).
 
     The level-and-volatility reference must read the level the forecaster
     could have read, not the one the table holds at scoring time.
+
+    Prompt 12 Part G (Dec 2026): until then this was ``MAX(created_at)`` over
+    every ``forecasts_ensemble`` row of the question, and the anchored and
+    event backfills write rows under past run ids with today's
+    ``created_at``, so once a backfill had run every reference was built as of
+    TODAY. Now: the earliest row of the newest production run that holds a
+    forecast that is not a backfill (the forecast of record's own rows).
     """
     for test_clause in ("AND NOT COALESCE(is_test, FALSE)", ""):
         try:
             row = conn.execute(
-                f"SELECT MAX(created_at) FROM forecasts_ensemble WHERE question_id = ? {test_clause}",
+                f"""
+                WITH runs AS (
+                    SELECT run_id, MIN(created_at) AS t0 FROM forecasts_ensemble
+                    WHERE question_id = ? AND model_name NOT LIKE '%\\_backfill' ESCAPE '\\'
+                      AND created_at IS NOT NULL {test_clause}
+                    GROUP BY run_id
+                )
+                SELECT t0 FROM runs ORDER BY t0 DESC LIMIT 1
+                """,
                 [question_id],
             ).fetchone()
         except Exception:  # noqa: BLE001

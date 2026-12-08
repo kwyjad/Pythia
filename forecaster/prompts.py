@@ -1885,10 +1885,19 @@ def _format_gdacs_event_history_for_prompt(
         ))
         return "\n".join(lines)
     lines.append(f"Coverage: {data_range} ({total} calendar months; a month with no alert counts as no event)")
-    lines.append(
-        f"Overall event rate: {event_months} events in {total} months "
-        f"({event_rate:.0f}%)"
-    )
+    provisional = list(gdacs_history.get("provisional_months") or [])
+    complete_total = gdacs_history.get("complete_total_months", total)
+    if provisional:
+        lines.append(
+            f"Overall event rate: {event_months} events in {complete_total} months "
+            f"({event_rate:.0f}%), complete months only; {len(provisional)} recent month(s) "
+            f"provisional: {', '.join(provisional)}"
+        )
+    else:
+        lines.append(
+            f"Overall event rate: {event_months} events in {total} months "
+            f"({event_rate:.0f}%)"
+        )
 
     # Alert distribution
     if alert_dist:
@@ -1921,18 +1930,27 @@ def _format_gdacs_event_history_for_prompt(
             parts = []
             for entry in chunk:
                 ym = entry.get("ym", "")
+                mark = " (provisional)" if entry.get("provisional") else ""
                 if entry.get("occurred"):
                     level = entry.get("alertlevel") or "?"
-                    parts.append(f"{ym}: {level}")
+                    parts.append(f"{ym}: {level}{mark}")
                 else:
-                    parts.append(f"{ym}: --")
+                    parts.append(f"{ym}: --{mark}")
             lines.append("  " + " | ".join(parts))
+        if provisional:
+            from forecaster.gdacs_history import PROVISIONAL_DAYS, PROVISIONAL_NOTE
+
+            lines.append(PROVISIONAL_NOTE.format(
+                hazard=event_label.lower(),
+                days=PROVISIONAL_DAYS.get(str(gdacs_history.get("hazard_code") or "").upper(), 0)))
 
     lines.append("")
     lines.append(
         "INTERPRETATION: GDACS events indicate confirmed disaster activity "
         "(Orange = moderate, Red = severe). Months with no event (--) mean "
-        "GDACS detected no significant disaster of this type. Use event "
+        "GDACS detected no significant disaster of this type"
+        + (" (a provisional month with -- is not yet known)" if provisional else "")
+        + ". Use event "
         "frequency as a prior for whether impact will be zero vs non-zero "
         "in each forecast month. When an event occurs, use the IFRC/Resolver "
         "PA seasonal profile to estimate magnitude."

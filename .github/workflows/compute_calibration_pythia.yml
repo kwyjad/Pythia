@@ -261,6 +261,16 @@ jobs:
             --out-dir diagnostics/anchored_events
           python -m pythia.tools.event_reference unasked --db "${RESOLVER_DB_URL}" \
             --out-dir diagnostics/anchored_events
+      # Prompt 12 (Dec 2026): when GDACS alert months reach Fred (ingestion
+      # against source delay), and the drought reference rebuilt on what is
+      # known on the 13th. Read only.
+      - name: GDACS arrival and the drought reference on what is known
+        continue-on-error: true
+        run: |
+          python -m pythia.tools.gdacs_arrival --db "${RESOLVER_DB_URL}" \
+            --out-dir diagnostics/anchored_events
+          python -m pythia.tools.drought_known --db "${RESOLVER_DB_URL}" \
+            --out-dir diagnostics/anchored_events
 
       # Conflict batch 2 (Dec 2026): tables only, read by no prompt and no
       # published forecast. What the RC flag has been worth (rc_transition),

@@ -235,7 +235,7 @@ class TestIpcApiConnector:
             df = connector.fetch_and_normalize()
 
         # Should have correct columns
-        assert list(df.columns) == CANONICAL_COLUMNS
+        assert list(df.columns) == [*CANONICAL_COLUMNS, "published_at"]
 
         # Should only have Current Situation and First Projection metrics
         assert set(df["metric"].unique()) == {
@@ -261,7 +261,7 @@ class TestIpcApiConnector:
         assert (df["publisher"] == "IPC").all()
 
         # Validate canonical schema
-        validate_canonical(df, source="test_ipc_api")
+        validate_canonical(df, source="test_ipc_api", extra_columns=["published_at"])
 
         # Country list should have been written
         mock_write_countries.assert_called_once()

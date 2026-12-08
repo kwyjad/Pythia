@@ -281,17 +281,17 @@ def load_pairs(con, include_test: bool = False) -> Dict[Tuple[str, int], Dict[st
 
 
 def _forecast_times(con, qids: Iterable[str]) -> Dict[str, Any]:
+    """When each question's forecast of record was made. Prompt 12 Part G:
+    until Dec 2026 this was MAX(created_at), which a backfill row written
+    today made today; ``score_baselines._forecast_time`` is the one rule."""
     out: Dict[str, Any] = {}
     if not _table_exists(con, "forecasts_ensemble"):
         return out
-    rows = con.execute(
-        "SELECT question_id, MAX(created_at) FROM forecasts_ensemble "
-        "WHERE NOT COALESCE(is_test, FALSE) GROUP BY 1"
-    ).fetchall() if _has_col(con, "forecasts_ensemble", "is_test") else con.execute(
-        "SELECT question_id, MAX(created_at) FROM forecasts_ensemble GROUP BY 1").fetchall()
-    want = set(qids)
-    for q, t in rows:
-        if str(q) in want and t is not None:
+    from pythia.tools.score_baselines import _forecast_time
+
+    for q in set(qids):
+        t = _forecast_time(con, str(q))
+        if t is not None:
             out[str(q)] = t
     return out
 

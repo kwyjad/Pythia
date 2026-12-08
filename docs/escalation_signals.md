@@ -604,3 +604,40 @@ The judge: 24 calls a run, estimated USD 1.4 (Opus 5.5 about 0.08 a call, GPT-6.
 Sol about 0.04), capped at 5. Added cost per forecast run: about USD 1.5, plus
 about USD 0.7 in Resolver Update. D1, if switched on: up to 8 Track 2 calls,
 about USD 0.15.
+
+# The conflict switch read on counts as they stood (prompt 12 Part F, Dec 2026)
+
+The published ACE/FATALITIES forecast switched to the anchored pool (13 December 2026) on a backfill
+that rebuilt every past run's reference pool from today's `acled_monthly_fatalities`. That table keeps
+one row per country-month and overwrites it; `updated_at` is the last write, so it cannot say what a
+month read earlier. Two records of past values survive: the level-month count each stored SPD prompt
+showed (159 values, runs from 15 September 2026; the 1 August and 1 September runs read a month in
+progress and are left out), and the canonical DB snapshots in Drive (16 September, 1 October,
+13 October and 13 November 2026), which the sandbox this audit ran in could not read.
+`conflict_asof_audit.yml` reruns the audit with them.
+
+Of the 159 prompt values, 85 equal today's count, 67 are lower than today and 7 higher; 3 moved
+bucket. Canonical DB of 8 December 2026, RPS, anchored v2 minus the old primary, 90% interval
+resampling questions:
+
+| | Track 1 (117 pairs, 62 questions) | breaks (30) | Track 2 (97 pairs) | breaks (23) |
+|---|---|---|---|---|
+| today's counts | -0.0330 [-0.0400, -0.0265] | -0.0226 [-0.0397, -0.0048] | -0.0206 [-0.0284, -0.0129] | -0.0096 [-0.0297, +0.0097] |
+| counts as seen | -0.0327 [-0.0398, -0.0260] | -0.0215 [-0.0391, -0.0029] | -0.0205 [-0.0283, -0.0127] | -0.0096 [-0.0297, +0.0097] |
+
+The gain stays clear of zero read as of each date (`docs/experiments_register.yml`,
+`anchored_primary_live_t1`). The as-seen values cover the level month of the runs since September
+only; the earlier runs' pools still read today's counts, so the audit is complete only once the
+snapshots are read. From the next ingest `acled_monthly_history` keeps every value a month has held
+and when, so later audits are exact.
+
+## The reference scorer's forecast time (Part G)
+
+`score_baselines._forecast_time` took `MAX(created_at)` over a question's `forecasts_ensemble` rows,
+and backfills write rows under past run ids with today's date, so once a backfill had run every
+conflict reference would have been built as of the scoring day. The stored scores (written
+4 December, before the backfill rows) and every figure quoted from them are unaffected. Run with the
+faulty rule on the 8 December canonical DB, the next round would have read a level month one later
+than the forecasts could and made every pool look better (`__ext_ref_pool_v2` 0.0329 against 0.0357,
+primary minus `ref_pool_v2` +0.0303 against +0.0276). It now takes the earliest row of the newest
+production run that is not a backfill; `conflict_scorecard` uses the same rule.
