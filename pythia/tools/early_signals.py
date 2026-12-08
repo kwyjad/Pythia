@@ -446,7 +446,22 @@ def read_spans(con) -> Dict[Tuple[str, str], List[Tuple[date, date]]]:
 
 
 def _covered(spans: Sequence[Tuple[date, date]], a: date, b: date) -> bool:
-    return any(x <= a and y >= b for x, y in spans)
+    """True when the spans, joined where they touch or overlap, cover a..b.
+
+    The fetch log stores one span per calendar year, so a window that crosses
+    1 January is covered by two spans together and by neither alone. Testing
+    each span on its own left every window but those starting on 1 January
+    unread (Dec 2026: the early signals reached 11 months of a 12-year record).
+    """
+    reach = a
+    for x, y in sorted(spans):
+        if x > reach:
+            return False  # a gap: sorted by start, nothing later can fill it
+        if y >= reach:
+            reach = y + timedelta(days=1)
+        if reach > b:
+            return True
+    return reach > b
 
 
 def window_count(days: Mapping[date, int], a: date, b: date) -> int:
@@ -555,12 +570,20 @@ def nowcast_predictor(source: str) -> Callable[[Any], Dict[Tuple[str, str], floa
     return load
 
 
+NOWCAST_SOURCES = ("rw_ocha_conflict", "rw_iom_ett")
+
+
+def nowcast_predictors() -> List[Tuple[str, Callable[[Any], Dict[Tuple[str, str], float]]]]:
+    """The predictors this module offers the nowcast backtest, by name."""
+    return [(f"early:{s}_d1_12", nowcast_predictor(s)) for s in NOWCAST_SOURCES]
+
+
 def _register() -> None:
     try:
         from pythia.tools import nowcast_backtest as nb
 
-        for s in ("rw_ocha_conflict", "rw_iom_ett"):
-            nb.register_predictor(f"early:{s}_d1_12", nowcast_predictor(s))
+        for name, loader in nowcast_predictors():
+            nb.register_predictor(name, loader)
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[early-signals] nowcast predictors not registered: %r", exc)
 

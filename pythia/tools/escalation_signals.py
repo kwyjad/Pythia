@@ -880,6 +880,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
     set_targets(args.targets)
     ee.set_history(args.history == "extended")
+    # prompt 10b Part C: the reference pool reads the extended series too, so
+    # the long split's training years have a baseline.
+    from pythia.tools import base_rate_spd as _brs
+
+    _brs.set_extended_history(args.history == "extended")
     set_split(args.split)
     logging.basicConfig(level=logging.INFO)
     import duckdb

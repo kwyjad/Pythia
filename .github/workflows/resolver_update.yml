@@ -664,6 +664,22 @@ jobs:
             2>&1 | tee diagnostics/phase1_acled_features.log \
             || echo "::warning title=ACLED features::the event-feature step failed (non-fatal)"
 
+      # prompt 10b Part C: the ACLED death series rebuilt from the event
+      # features back to each region's first year, stored apart
+      # (acled_monthly_fatalities_extended) and read only by backtests that
+      # opt in. Never touches acled_monthly_fatalities. Non-fatal.
+      - name: "Phase 1: ACLED extended death series (backtests only)"
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'acled_features') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics/acled_extended
+          python -m pythia.tools.acled_extended --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" \
+            --build --check --out-dir diagnostics/acled_extended \
+            2>&1 | tee diagnostics/phase1_acled_extended.log \
+            || echo "::warning title=ACLED extended series::the step failed (non-fatal)"
+
       # Prompt 10 Part B: early signals for the trailing two months, after the
       # ACLED event features (the fire signal reads their conflict cells).
       # ReliefWeb counts need RELIEFWEB_APPNAME; FIRMS needs FIRMS_MAP_KEY and

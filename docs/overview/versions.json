@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-08-3",
+    "label": "Extended ACLED series for backtests, departure-weight shadow, results-note check (prompt 10b PR 2)"
+  },
+  {
     "date": "2026-12-08-2",
     "label": "Prompt lanes gated against ref_pool_v2 on break months (prompt 10b PR 1)"
   },
