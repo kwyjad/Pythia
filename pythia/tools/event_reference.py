@@ -816,6 +816,13 @@ def best_version(report: Mapping[str, Any]) -> str:
     return "1"
 
 
+def _diff_text(d: dict) -> str:
+    """A difference with its 90% interval, or n/a."""
+    if d.get("mean") is None:
+        return "n/a"
+    return f"{d['mean']:+.4f} [{d['lo90']:+.4f}, {d['hi90']:+.4f}]"
+
+
 def render_backtest(report: Mapping[str, Any]) -> str:
     hz = report.get("hazard")
     title = {"DR": "drought", "TC": "cyclone"}.get(str(hz), str(hz))
@@ -846,7 +853,7 @@ def render_backtest(report: Mapping[str, Any]) -> str:
             lines.append(
                 f"| {name} | {f4(d['brier'])} | "
                 f"{(f'{skill:+.3f} [{iv[0]:+.3f}, {iv[1]:+.3f}]' if skill is not None and iv[0] is not None else 'n/a')} | "
-                f"{(f'{bmc.get('mean'):+.4f} [{bmc.get('lo90'):+.4f}, {bmc.get('hi90'):+.4f}]' if bmc.get('mean') is not None else 'n/a')} | "
+                f"{_diff_text(bmc)} | "
                 f"{d['alert_months_under_10pct']:.2f} |")
         lines += ["", "Reliability (mean forecast / observed rate, n):", "",
                   "| bin | " + " | ".join(ev["forecasts"]) + " |", "|---|" + "---|" * len(ev["forecasts"])]
@@ -872,7 +879,7 @@ def render_backtest(report: Mapping[str, Any]) -> str:
             lines.append(
                 f"| {name} | {f4(d['brier'])} | "
                 f"{(f'{skill:+.3f} [{iv[0]:+.3f}, {iv[1]:+.3f}]' if skill is not None and iv[0] is not None else 'n/a')} | "
-                f"{(f'{bmc.get('mean'):+.4f} [{bmc.get('lo90'):+.4f}, {bmc.get('hi90'):+.4f}]' if bmc.get('mean') is not None else 'n/a')} | "
+                f"{_diff_text(bmc)} | "
                 f"{d['alert_months_under_10pct']:.2f} |")
         lines += ["", "| bin | " + " | ".join(ev["forecasts"]) + " |", "|---|" + "---|" * len(ev["forecasts"])]
         for i, (_lo, _hi) in enumerate(RELIABILITY_BINS):
