@@ -224,10 +224,14 @@ jobs:
             2>&1 | tee diagnostics/acled_features_backfill.log \
             || echo "::warning title=ACLED features::the backfill failed or stopped (resumable)"
 
-      # Prompt 10 Part B: ReliefWeb flash updates and sitreps, IOM emergency
-      # tracking, and FIRMS fires in the conflict cells, from `since`, a year
-      # at a time, skipping what the fetch log holds (resumable). Runs after
-      # the ACLED step, whose conflict cells the fire signal reads.
+      # Prompt 10 Part B, widened by prompt 13: ReliefWeb flash updates and
+      # sitreps and IOM emergency tracking for EVERY country ACLED can cover
+      # (the clean set, chosen without outcomes), a country never read before
+      # in one paged query over its whole span; at most 800 calls a run
+      # (ReliefWeb allows about 1,000 a day), resumable. Then FIRMS fires in
+      # the conflict cells, MODIS from 2000-11 and VIIRS from 2012-01, newest
+      # months first, resumable (needs FIRMS_MAP_KEY). Runs after the ACLED
+      # step, whose conflict cells the fire signal reads.
       - name: Early signals (ReliefWeb, FIRMS)
         if: ${{ contains(env.PARTS, 'early') }}
         continue-on-error: true
@@ -236,10 +240,26 @@ jobs:
           set -o pipefail
           mkdir -p diagnostics
           python -m pythia.tools.early_signals fetch \
-            --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
-            --since "${SINCE:-2015-01}" --max-minutes "${MAX_MINUTES:-200}" --out-dir diagnostics \
+            --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" --sources reliefweb --country-set covered \
+            --since "${SINCE:-2015-01}" --max-calls 800 --max-minutes 60 --out-dir diagnostics \
             2>&1 | tee diagnostics/early_signals_backfill.log \
-            || echo "::warning title=Early signals::the backfill failed or stopped (resumable)"
+            || echo "::warning title=Early signals::the ReliefWeb backfill failed or stopped (resumable)"
+          python -m pythia.tools.early_signals fetch \
+            --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" --sources firms --country-set covered \
+            --firms-sources MODIS,VIIRS_SNPP --since 2000-11 --max-minutes "${MAX_MINUTES:-120}" \
+            --out-dir diagnostics/firms 2>&1 | tee diagnostics/early_signals_firms_backfill.log \
+            || echo "::warning title=FIRMS::the FIRMS backfill failed or stopped (resumable)"
+
+      # Prompt 13 Part C: score the early sources on the clean set (read-only).
+      - name: Early signals on the clean country set
+        if: ${{ contains(env.PARTS, 'early') }}
+        continue-on-error: true
+        timeout-minutes: 120
+        run: |
+          set -o pipefail
+          python -m pythia.tools.early_signals_clean --db "${GITHUB_WORKSPACE}/data/resolver.duckdb" \
+            --out-dir diagnostics/early_signals_clean 2>&1 | tail -n 200 \
+            || echo "::warning title=Early signals clean::the clean scoring failed (non-fatal)"
 
       - name: Upload diagnostics
         if: always()
@@ -253,6 +273,9 @@ jobs:
             diagnostics/acled_features_backfill.log
             diagnostics/early_signals_fetch.json
             diagnostics/early_signals_backfill.log
+            diagnostics/early_signals_firms_backfill.log
+            diagnostics/firms/
+            diagnostics/early_signals_clean/
             diagnostics/cf_history_backfill.json
             diagnostics/cf_history_backfill.log
             diagnostics/conflict_triggers_backfill.json

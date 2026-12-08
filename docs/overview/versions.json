@@ -4,6 +4,10 @@
     "label": "Before the Sibyl critic loop (shadow only)"
   },
   {
+    "date": "2026-12-08-6",
+    "label": "Nowcast chosen on all months; early sources retested on every country; hindcast cap by whole sources"
+  },
+  {
     "date": "2026-12-08-5",
     "label": "Extended ACLED series for backtests, departure-weight shadow, results-note check (prompt 10b PR 2)"
   },
