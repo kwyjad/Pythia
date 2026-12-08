@@ -64,7 +64,7 @@ LANE_HAZARD = "ACE"
 LANE_METRIC = "FATALITIES"
 #: The lane batch family (non-blocking, like ``hs_rc_shadow``).
 LANE_BATCH_FAMILY = "spd_lane"
-DEFAULT_MAX_USD = 8.0
+DEFAULT_MAX_USD = 3.0
 #: The Opus lane: ``ace_v2b`` on the ensemble's Claude member, Track 1 only.
 STRONG_MEMBER_PROVIDER = "anthropic"
 STRONG_MEMBER_LANE = "ace_v2b"
@@ -137,11 +137,11 @@ def lane_allowed_on(variant: str, provider: str, track: Any) -> bool:
 
 def lanes_explore_usd() -> float:
     """``PYTHIA_PROMPT_LANES_EXPLORE_USD``: what lanes with no hindcast evidence
-    of their own may spend per run (default USD 1.5)."""
+    of their own may spend per run (default USD 0.5, prompt 13)."""
     try:
-        return max(0.0, float(os.getenv("PYTHIA_PROMPT_LANES_EXPLORE_USD", "1.5")))
+        return max(0.0, float(os.getenv("PYTHIA_PROMPT_LANES_EXPLORE_USD", "0.5")))
     except ValueError:
-        return 1.5
+        return 0.5
 
 
 def lanes_max_usd() -> float:

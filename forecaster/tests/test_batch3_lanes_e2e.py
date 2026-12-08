@@ -116,8 +116,13 @@ def test_auto_lanes_on_track1(tmp_path, monkeypatch):
     seen = {"calls": [], "dating": 0}
     _patch(monkeypatch, seen)
     # With no hindcast there is no gate evidence (prompt 10b): every lane is
-    # an explore slot, cheapest model first; one Track 1 question costs little
-    # enough that every lane fits the explore budget on both models.
+    # an explore slot. Since prompt 13 production explores only the flash
+    # model on Track 2; this test is about the lane machinery, so it lets
+    # every model and track explore, with a budget every lane fits.
+    from forecaster import lane_selection as ls
+
+    monkeypatch.setattr(ls, "EXPLORE_ON", ((ls.FLASH, "1"), (ls.FLASH, "2"), (ls.OPUS, "1")))
+    monkeypatch.setenv("PYTHIA_PROMPT_LANES_EXPLORE_USD", "100")
     cli._init_prompt_lane_selection("fc_b3", [{"question_id": QID, "hazard_code": "ACE",
                                               "metric": "FATALITIES", "track": 1}])
     assert pl.current_selection()["mode"] == "no_gate_evidence"
