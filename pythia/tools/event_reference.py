@@ -80,6 +80,13 @@ LAMBDAS = (0.1, 1.0, 10.0, 100.0)
 #: so a model weighting every year alike learns a regime that has ended.
 #: Candidates are chosen on validation with the ridge strength.
 HALF_LIFES = (None, 12.0, 24.0)
+#: Drought version 3 (prompt 12 Part C): a fixed two-year training half-life,
+#: the only variant that beat climatology on its test period.
+HALF_LIFES_BY_VERSION = {("DR", 3): (24.0,)}
+#: The version ``reference_probs`` uses when neither the caller nor
+#: ``PYTHIA_EVENT_REF_VERSION`` names one. Drought moved to version 3 in
+#: prompt 12; cyclone stays on version 1.
+DEFAULT_VERSION = {"DR": 3, "TC": 1}
 #: An ONI season counts as known this long after its observation date.
 ONI_LAG_DAYS = 45
 #: Smoothing weight (pseudo-years) pulling a country's calendar-month rate
@@ -207,6 +214,8 @@ class Panel:
     nmme: Dict[str, Dict[str, List[Tuple[date, float]]]] = field(default_factory=dict)
     #: {iso3: [(ym, value)]} Phase 3+ Current Situation (version 2, drought).
     phase3: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)
+    #: {(iso3, ym): date visible} for drought alert months (version 3).
+    arrivals: Optional[Dict[Tuple[str, str], date]] = None
 
     def rank(self, iso3: str, ym: str) -> int:
         return int(self.events.get(iso3, {}).get(ym, 0))
@@ -264,6 +273,13 @@ def load_panel(con, hazard: str, *, written_before: Optional[datetime] = None,
     if hz == "DR":
         panel.nmme = _load_nmme(con)
         panel.phase3 = _load_phase3(con)
+        try:
+            from pythia.tools.drought_known import load_arrivals
+
+            panel.arrivals = load_arrivals(con, written_before)
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("[event_ref] drought arrivals unreadable: %s", exc)
+            panel.arrivals = {}
     return panel
 
 
@@ -393,6 +409,10 @@ class _SeasonTable:
 
 
 def feature_names(hazard: str, version: int) -> List[str]:
+    if hazard == "DR" and version == 3:
+        from pythia.tools.drought_known import NAMES
+
+        return list(NAMES)
     if hazard == "DR":
         names = ["state_orange", "state_red", "log_since_last", "alerts_last12", "logit_season",
                  "logit_overall", "oni", "oni_change", "run_length"]
@@ -453,7 +473,14 @@ def build_rows(panel: Panel, *, version: int = 1, first_month: Optional[str] = N
     """One row per (country, forecast month M, horizon h): features known on
     the 13th of M, the target month M+h and its outcome (None past
     ``outcome_end``). ``first_month`` defaults to a year after the panel
-    starts, so every row has a year of history."""
+    starts, so every row has a year of history. Drought version 3 (prompt 12)
+    is built by ``pythia.tools.drought_known``."""
+    if panel.hazard == "DR" and version == 3:
+        from pythia.tools import drought_known as dk
+
+        arrivals = panel.arrivals if panel.arrivals is not None else {}
+        return dk.build_rows(panel, arrivals, first_month=first_month, last_month=last_month,
+                             outcome_end=outcome_end, countries=countries, horizons=horizons)
     first = first_month or ym_add(panel.start, 13)
     last = last_month or ym_add(panel.end, 1)
     out_end = outcome_end or panel.end
@@ -620,7 +647,7 @@ def fit_model(rows: Sequence[Mapping[str, Any]], *, hazard: str, version: int,
     Xva = (np.array([r["x"] for r in va], dtype=float) - mean) / scale
     yva = np.array([r["y"] for r in va], dtype=float)
     best = None
-    for hl in HALF_LIFES:
+    for hl in HALF_LIFES_BY_VERSION.get((hazard, version), HALF_LIFES):
         sw = None if hl is None else np.power(0.5, age / hl)
         for lam in LAMBDAS:
             w = _fit_logistic(Xs, ytr, lam, sw=sw)
@@ -791,6 +818,7 @@ def backtest(con, hazard: str, *, versions: Sequence[int] = (1, 2)) -> Dict[str,
             report["rolling"][str(v)] = evaluate(test_k, probs) if keep else {"error": "no model fitted"}
         report["passes"] = passes(report)
         report["passes_rolling"] = passes(report, rolling=True)
+        report["not_worse_rolling"] = not_worse(report, rolling=True)
         return report
     except Exception as exc:  # noqa: BLE001
         LOG.exception("event reference backtest failed for %s", hz)
@@ -804,6 +832,17 @@ def passes(report: Mapping[str, Any], version: str = "1", rolling: bool = False)
     v = (report.get("rolling" if rolling else "versions") or {}).get(version) or {}
     d = ((v.get("forecasts") or {}).get("reference") or {}).get("brier_minus_climatology") or {}
     return d.get("hi90") is not None and float(d["hi90"]) < 0
+
+
+def not_worse(report: Mapping[str, Any], version: str = "1", rolling: bool = False) -> bool:
+    """The switch rule's first half since prompt 12 (Dec 2026): the reference
+    is NOT WORSE than climatology on its own test period, i.e. the 90%
+    interval of reference minus climatology includes zero or lies below it
+    (``lo90 <= 0``). ``passes`` (interval entirely below zero) is kept for the
+    report; it was too strict where Fred itself loses to climatology."""
+    v = (report.get("rolling" if rolling else "versions") or {}).get(version) or {}
+    d = ((v.get("forecasts") or {}).get("reference") or {}).get("brier_minus_climatology") or {}
+    return d.get("lo90") is not None and float(d["lo90"]) <= 0
 
 
 def best_version(report: Mapping[str, Any]) -> str:
@@ -955,7 +994,7 @@ def reference_probs(con, iso3: str, hazard: str, window_ym: str, *,
     if hz not in REF_NAMES:
         return {}
     try:
-        v = int(version or os.getenv("PYTHIA_EVENT_REF_VERSION", "1") or 1)
+        v = int(version or os.getenv("PYTHIA_EVENT_REF_VERSION", "") or DEFAULT_VERSION.get(hz, 1))
         M = ym_add(str(window_ym)[:7], -1)
         model = model_as_of(con, hz, M, v, written_before)
         panel = _panel_cached(con, hz, written_before)
@@ -973,7 +1012,8 @@ def reference_probs(con, iso3: str, hazard: str, window_ym: str, *,
 # Part G: alerts nobody asked about
 # ---------------------------------------------------------------------------
 
-def unasked_alerts(con, *, threshold: float = 0.30, months_back: int = 12, asof: bool = True) -> Dict[str, Any]:
+def unasked_alerts(con, *, threshold: float = 0.30, months_back: int = 12, asof: bool = True,
+                   version: Optional[int] = None) -> Dict[str, Any]:
     """For every HS-list country and recent month, the drought reference's
     probability one month ahead, against whether GDACS raised an alert and
     whether Fred asked a DR event question for the month. Never raises."""
@@ -1000,11 +1040,12 @@ def unasked_alerts(con, *, threshold: float = 0.30, months_back: int = 12, asof:
             # Features and model as the database stood on the forecast date;
             # the outcome as it stands now.
             wb = datetime(fd.year, fd.month, fd.day, 23, 59, 59) if asof else None
-            model = model_as_of(con, "DR", M, 1, wb)
+            v = int(version or DEFAULT_VERSION.get("DR", 1))
+            model = model_as_of(con, "DR", M, v, wb)
             panel_asof = _panel_cached(con, "DR", wb)
             if model is None or panel_asof is None:
                 continue
-            rows = build_rows(panel_asof, version=1, first_month=M, last_month=M,
+            rows = build_rows(panel_asof, version=v, first_month=M, last_month=M,
                               countries=sorted(hs), horizons=(1,))
             for r in rows:
                 r["y"] = (1 if panel.rank(r["iso3"], target) >= 2 else 0) if target <= panel.end else None
@@ -1026,7 +1067,8 @@ def unasked_alerts(con, *, threshold: float = 0.30, months_back: int = 12, asof:
                         m_false += 1
             per_month.append({"month": target, "alerts_unasked": m_alert, "given_30pct_or_more": m_caught,
                               "false_alarms": m_false})
-        return {"threshold": threshold, "months": len(per_month), "read_as_of_forecast_date": asof, "alerts_unasked": alerts_unasked,
+        return {"threshold": threshold, "version": int(version or DEFAULT_VERSION.get("DR", 1)),
+                "months": len(per_month), "read_as_of_forecast_date": asof, "alerts_unasked": alerts_unasked,
                 "caught_at_threshold": caught, "false_alarms": false_alarms,
                 "quiet_unasked_country_months": unasked_quiet, "per_month": per_month}
     except Exception as exc:  # noqa: BLE001

@@ -341,12 +341,19 @@ def check_prompt(
                 f"block says history unavailable; the database held "
                 f"{asof['total_months']} months ({asof['event_months']} with events) on the forecast date",
             )
-    elif block.get("event_months") is not None and block["event_months"] != asof["event_months"]:
-        violate(
-            "event_months_mismatch",
-            f"block shows {block['event_months']} event months in {block.get('total_months')}; "
-            f"the database held {asof['event_months']} in {asof['total_months']} on the forecast date",
-        )
+    else:
+        # Prompt 12: a block that marks provisional months states its rate over
+        # COMPLETE months only; older blocks counted every month.
+        prov = bool(block.get("has_provisional_note") or block.get("provisional_months"))
+        want_ev = asof.get("complete_event_months", asof["event_months"]) if prov else asof["event_months"]
+        want_tot = asof.get("complete_total_months", asof["total_months"]) if prov else asof["total_months"]
+        if block.get("event_months") is not None and block["event_months"] != want_ev:
+            violate(
+                "event_months_mismatch",
+                f"block shows {block['event_months']} event months in "
+                f"{block.get('rate_total_months') or block.get('total_months')}; "
+                f"the database held {want_ev} in {want_tot} on the forecast date",
+            )
 
     # 7: the timeline month by month.
     db_months = {
@@ -376,7 +383,7 @@ def check_prompt(
                         base["coverage_start"] == block["coverage_start"]
                         and base["coverage_end"] == block["coverage_end"]
                         and base["event_months"] == block["event_months"]
-                        and base["total_months"] == block["total_months"]
+                        and base["total_months"] == (block.get("rate_total_months") or block["total_months"])
                     )
                 )
             )

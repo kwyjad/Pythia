@@ -196,6 +196,25 @@ def horizon_to_calendar_month(window_start_date: date, horizon_m: int) -> str:
     return f"{shifted.year:04d}-{shifted.month:02d}"
 
 
+#: Prompt 12 Part A/B (Dec 2026, ``pythia/tools/gdacs_arrival.py``): days
+#: after a month ends before its GDACS event outcome is final. Drought: 95% of
+#: the July and August 2026 alert months had reached Fred by day 107 and July
+#: was still gaining alerts at day 130, so 120. Flood and cyclone: every alert
+#: month was stored by the 13th of the next month (cyclone 95% by day 9), so
+#: the first run after the month ends (the 11th) is final.
+EVENT_FINAL_DAYS: dict[str, int] = {"DR": 120, "FL": 0, "TC": 0}
+
+
+def event_outcome_final(hazard: str, cal_month: str, today: date) -> bool:
+    """Whether a GDACS event month ``cal_month`` (YYYY-MM) is final on ``today``."""
+    days = EVENT_FINAL_DAYS.get(str(hazard or "").upper(), 0)
+    if days <= 0:
+        return True
+    y, m = int(cal_month[:4]), int(cal_month[5:7])
+    nxt = date(y + (m == 12), (m % 12) + 1, 1)
+    return (today - nxt).days + 1 >= days
+
+
 def _calendar_cutoff(today: date) -> str:
     """Return the latest calendar month that is fully complete.
 
@@ -1186,6 +1205,8 @@ def compute_resolutions(
         skipped_unresolvable_hazard = 0
         skipped_outside_source_universe = 0
         skipped_partial_month = 0
+        skipped_event_not_final = 0
+        event_withdrawn: list = []
         skipped_conflict_displacement_gate = 0
         # The IDMC conflict displacement series (reported and held-out
         # months per country), read once per run on the first ACE/PA horizon.
@@ -1425,6 +1446,29 @@ def compute_resolutions(
                                     res_cd.source_desc or CONFLICT_DISPLACEMENT_SERIES)
                     scoring_counts[scoring[0]] += 1
 
+                # Prompt 12 Part B: a GDACS event month is not an outcome
+                # until GDACS has stopped adding alerts to it. Drought alerts
+                # are placed backward weeks or months later, so a drought
+                # month resolves only EVENT_FINAL_DAYS after it ends; an
+                # earlier resolution (and, through compute_scores' orphan
+                # purge, its scores) is withdrawn until then.
+                elif metric_norm == "EVENT_OCCURRENCE" and not event_outcome_final(
+                    hazard_norm, cal_month, today
+                ):
+                    skipped_event_not_final += 1
+                    outcome_counts[group]["unresolved_not_final"] += 1
+                    n_del = conn.execute(
+                        "SELECT COUNT(*) FROM resolutions WHERE question_id = ? AND horizon_m = ?",
+                        [question_id, horizon_m],
+                    ).fetchone()[0]
+                    if n_del:
+                        conn.execute(
+                            "DELETE FROM resolutions WHERE question_id = ? AND horizon_m = ?",
+                            [question_id, horizon_m],
+                        )
+                        event_withdrawn.append((question_id, horizon_m, cal_month))
+                    continue
+
                 # A FATALITIES cell whose only row was written before its
                 # month ended stays unresolved and is counted as such, not
                 # filed under "no data coverage yet" — the reader should see
@@ -1612,6 +1656,12 @@ def compute_resolutions(
                 "Sibyl comparison and headline skill)",
                 dict(scoring_counts), INDICATIVE_REASON_SHORT,
             )
+        if skipped_event_not_final:
+            LOGGER.info(
+                "GDACS event horizon-months held back as not yet final (%s days after "
+                "month end): %d; %d earlier resolution(s) withdrawn until final.",
+                EVENT_FINAL_DAYS, skipped_event_not_final, len(event_withdrawn),
+            )
         if conflict_status_counts:
             LOGGER.info("ACE/PA horizon-months by conflict displacement status: %s",
                         dict(conflict_status_counts))
@@ -1633,6 +1683,11 @@ def compute_resolutions(
             "skipped_no_data_coverage": skipped_no_data_coverage,
             "skipped_outside_source_universe": skipped_outside_source_universe,
             "skipped_partial_month": skipped_partial_month,
+            "skipped_event_not_final": skipped_event_not_final,
+            "event_outcomes_withdrawn_not_final": [
+                {"question_id": q, "horizon_m": h, "month": m} for q, h, m in event_withdrawn
+            ],
+            "event_final_days": dict(EVENT_FINAL_DAYS),
             "skipped_conflict_displacement_gate": skipped_conflict_displacement_gate,
             "skipped_unresolvable_hazard": skipped_unresolvable_hazard,
             "vintages_written": vintages_written,

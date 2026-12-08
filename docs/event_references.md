@@ -111,3 +111,152 @@ reference on one table per (hazard, metric): `scorecard_all.csv` / `.md` in the 
 `scorecard` in `monthly_report_inputs.json`, with fields `hazard_code, metric, score, candidate, kind,
 class, n_pairs, n_questions, mean_score, diff_vs_reference, ref_lo90, ref_hi90, ref_verdict,
 diff_vs_primary, prim_lo90, prim_hi90, prim_verdict, mdd_vs_primary, pairs_needed_vs_primary, reference`.
+
+# Late data, drought on what is known, and the switch rule (prompt 12, Dec 2026)
+
+Canonical DB of 8 December 2026 unless stated. Code: `pythia/tools/gdacs_arrival.py` (Part A, B),
+`drought_known.py` (C), `anchored_events.py` (D), `phase3_reference.py` (E). The calibration chain
+writes `gdacs_arrival.md` and `drought_known.md` beside the anchored-events report every round.
+
+## Part A: where the drought delay comes from
+
+The GDACS connector writes a row per (country, month) an episode overlaps, keyed on the episode's end
+date, and keeps each row's `created_at`. So for each alert month three dates exist: when Fred first
+stored it, the episode end it first arrived in, and the previous GDACS fetch (36 fetches since the bulk
+load, median gap 4.9 days, largest 8.0). GDACS published the alert between the previous fetch and the
+first store.
+
+| hazard | alert months (Jul-Dec 2026) | stored after the 13th of the next month | late ones: ingestion delay at most | late ones: source delay at least (median) | late ones placed backward |
+|---|---|---|---|---|---|
+| drought | 355 | 84 | 6.0 days median, 7.1 p90 | 42 days | 67% |
+| flood | 8 | 0 | | | |
+| cyclone | 19 | 0 | | | |
+
+By month, drought alert months stored after the 13th: July 36 of 72, August 26 of 72, September 14 of
+70, October 8 of 69 (the later months are not yet fully observed). Over July and August, 57% were
+stored by the 13th of the next month, 90% by day 76 and 95% by day 107; July was still gaining alerts
+at day 130 (64 of 72 by day 105). "Placed backward": first seen in an episode that ended more than a
+month after the alert month, i.e. GDACS added the episode or the country later (in mid-November it
+added a South American episode reaching back to July: ABW, BRA, COL, GUF, GUY, PAN, SUR, VEN).
+
+- Drought: the delay is GDACS's own. Every late alert month reached Fred within one fetch of GDACS
+  publishing it; an alert month is complete in practice about 107 days after it ends, so on the 13th
+  the level month and the three before it are still filling.
+- Flood: every alert month was stored by the 13th of the next month (8 alert months; the machine's raw
+  cache shows GDACS last modifying a flood event a median 2 days after it ended).
+- Cyclone: likewise (19 alert months, 95% by day 9).
+
+Documentation (search snippets only; gdacs.org, the GDO and data.jrc hosts were unreachable from the
+sandbox): GDACS drought events are extracted from the GDO's Risk of Drought Impact for Agriculture
+(RDrI-Agri) "at each ten days update", then reviewed (gdacs.org/Knowledge/models_dr.aspx); events carry
+`fromdate`, `todate` and `datemodified` and are published as numbered episodes. No document found says
+whether an episode's start or country list can change backward; the data above show it does. No
+documented method change around 2022-2023 was found (the drought alert method was "finalized in
+October 2018", GDACS Advisory Board document id 166).
+
+## Part B: what changed
+
+1. A fetch on the 12th: not added. Ingestion delay is at most one weekly fetch, and the Resolver
+   Update on the 11th already fetches GDACS, so a forecast on the 13th sees what GDACS published by
+   the 11th.
+2. `gdacs_alert_history` records, after every GDACS write, each alert state a (country, hazard, month)
+   has held and when Fred first stored it (seeded from `facts_resolved.created_at`: 21,730 states).
+3. Every GDACS history block (SPD and binary, both tracks, Sibyl's pack) marks the drought months that
+   ended fewer than 107 days before the forecast date "(provisional)", states that alerts for them may
+   still be published and that a provisional month with no alert is not quiet, and leaves them out of
+   every rate. Flood and cyclone blocks are unchanged. The prompt-block check reads the new form.
+4. A drought event month resolves only 120 days after it ends (95% complete by day 107; July still
+   filling at 130); flood and cyclone stay final on the first run after the month (11 days). Earlier
+   drought resolutions are withdrawn until then, and their scores with them. No resolved event outcome
+   (drought 320, flood 244, cyclone 120 horizon-months) changed between the November scoring round
+   (23 November) and 8 December; none of the drought months is final yet (August becomes final on
+   29 December), so the next run withdraws all 320 until each reaches 120 days.
+5. The November drought miss, rescored: the outcomes are the same as when it was scored, so the
+   figures stand (all tracks: 279 pairs, primary Brier 0.3185 against climatology 0.2545, skill -0.25;
+   89 forecasts under 5%, 56% of which alerted; Track 1 skill -0.37, 46 under 5% alerting 70%).
+   What changes is the reading: of the 48 forecasts under 5% that alerted, 45 had the level month
+   already in alert in today's data, stored after the forecast date. The forecasters could not see
+   those alerts. Completion can only add alerts, which would make the miss larger, not smaller.
+
+## Part C: the drought reference on what is known on the 13th (version 3)
+
+Features: the alert state of the last complete month (ended 107+ days before), alerts already
+published for the level month and the provisional months, months since a visible alert, visible
+alert months in the 12 months to the last complete month, the season and overall rate to the last
+complete month, the ONI. For alert months stored after the July 2026 bulk load, visibility is the
+month's own first `created_at`; before it, the arrival is approximated by drawing the delay from the
+July-August 2026 distribution (fixed per country-month by a hash), which assumes GDACS's 2026 backward
+placement also held earlier.
+
+History, test from 2025 (validation 2024; 18,648 forecasts, 4,550 alert months):
+
+| forecast | Brier | minus climatology [90%] | alert months under 10% |
+|---|---|---|---|
+| climatology | 0.2099 | | 0.69 |
+| same as the last complete month | 0.2390 | +0.0291 [+0.0131, +0.0466] | 0.97 |
+| version 3, all history | 0.2113 | +0.0014 [-0.0091, +0.0116] | 0.76 |
+| version 3, two-year half-life | 0.1962 | -0.0137 [-0.0275, -0.0006] | 0.65 |
+| version 3, trained from 2023 | 0.2044 | -0.0055 [-0.0225, +0.0114] | 0.67 |
+
+Live, as of each forecast date (forecast months August-October 2026, 1,008 forecasts, 397 alert
+months; outcomes for months under 120 days old are not final):
+
+| forecast | Brier | minus climatology [90%] | alert months under 10% |
+|---|---|---|---|
+| climatology | 0.3388 | | 0.73 |
+| same as the last complete month | 0.2212 | -0.1176 [-0.1717, -0.0646] | 0.47 |
+| version 3, two-year half-life | 0.1666 | -0.1722 [-0.2305, -0.1180] | 0.18 |
+| version 3, all history | 0.1385 | -0.2004 [-0.2521, -0.1513] | 0.16 |
+
+Reliability of the production variant (two-year half-life), live: 0-5% 0.01 forecast / 0.15 observed
+(457), 5-20% 0.09/0.19 (42), 20-50% 0.38/0.24 (68), 50-80% 0.70/0.41 (163), 80-100% 0.92/0.86 (278).
+Alerts rarely end since 2022: an alert month was followed by another 72% of the time in 2021 and 98 to
+100% from 2022. The two-year half-life is the only variant that beats climatology on the history test,
+so it is production (`event_reference.DEFAULT_VERSION["DR"] = 3`, `PYTHIA_EVENT_REF_VERSION=1` restores
+version 1). The GDO's own indicator could not be fetched (host unreachable); its data are free under the
+Copernicus Emergency Management Service terms with attribution, and it is not added.
+
+Drought anchored aggregates on version 3, as of each forecast date: Track 1 207 pairs, anchored 0.2825,
+published 0.3074, reference 0.2659, anchored minus published -0.0249 [-0.0658, +0.0143]; Track 2 113
+pairs, +0.0043 [-0.0153, +0.0240]. Neither switches. On Track 1 the reference alone scores better than
+the blend (anchored minus reference +0.0166 [+0.0010, +0.0320]).
+
+## Part D: the switch rule
+
+From prompt 12, for every hazard and metric: the reference is not worse than climatology on its own
+test period (the interval of reference minus climatology includes zero or lies below it), and the
+anchored aggregate beats the published primary on resolved questions read as of each forecast date,
+with the interval clear of zero.
+
+| group | reference vs climatology | anchored minus published | switch |
+|---|---|---|---|
+| drought events, Track 1 | not worse (version 3) | -0.0249 [-0.0658, +0.0143] | no |
+| drought events, Track 2 | not worse | +0.0043 [-0.0153, +0.0240] | no |
+| cyclone events, Track 1 | not worse (+0.009 skill [-0.054, +0.065]) | -0.0457 [-0.0760, -0.0173] (94 pairs) | **yes, from the 13 January 2027 run** |
+| cyclone events, Track 2 | not worse | +0.0061 [-0.0007, +0.0140] | no |
+| Phase 3+, Track 1 | not worse (beats) | -0.0071 [-0.0131, -0.0004] | yes (unchanged) |
+| Phase 3+, Track 2 | not worse | -0.0017 [-0.0048, +0.0013] | no |
+
+The cyclone switch is `TC/EVENT_OCCURRENCE/1: {model: ensemble_anchored_bin_v1, from: "2027-02"}`; its
+member weight is 0, so the published figure is the reference. `tc_anchored_primary_live_t1` watches it.
+
+## Part E: when food-crisis projections were known
+
+The database holds no FEWS NET publication date: `publication_date` on a projection is the period end
+(clamped to the ingest day), and the July 2026 bulk load stamped every earlier row's `created_at`. IPC
+rows carry the analysis date. Neither API could be reached from the sandbox. From the next ingest both
+connectors store the source's own date verbatim as `published_at` (FEWS NET `reporting_date`, IPC
+`analysis_date`). The reference now takes a projection as known from that date, else from the day Fred
+stored it after the bulk load, else (history only) the old three-month assumption, and counts which
+rule decided each use.
+
+Re-read this way, the Track 1 backfill is unchanged: -0.0071 [-0.0131, -0.0004] on 41 pairs. Every
+resolved pair is at horizons 1-3, where the assumption admits the same projections as their real dates.
+The switch is kept. The backtest is unchanged as well (phase3_proj minus climatology -0.0073
+[-0.0130, -0.0017], 4,054 forecasts), but it still rests on the assumption for history.
+
+## Part H: drought alerts nobody asked about, again
+
+With version 3 read as of each forecast date (August-November 2026): 93 unasked alert months, 30
+given 30% or more (32%), 2 false alarms among 218 quiet ones. Not most of them, so the statistical-only
+forecast is not built; `unasked_drought_statistical_only` stays a proposal.

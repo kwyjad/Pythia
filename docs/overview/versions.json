@@ -8,6 +8,10 @@
     "label": "Prompt lanes gated on all months; Track 1 lanes cut to two"
   },
   {
+    "date": "2026-12-08-3",
+    "label": "Before prompt 12: late GDACS data, drought reference version 3, the switch rule"
+  },
+  {
     "date": "2026-12-08-2",
     "label": "Prompt lanes gated against ref_pool_v2 on break months (prompt 10b PR 1); also the state before prompt 11 PR 2's drought and cyclone event references"
   },

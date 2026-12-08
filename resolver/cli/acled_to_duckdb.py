@@ -739,6 +739,10 @@ def run(argv: Sequence[str] | None = None) -> int:
             frame,
             keys=ACLED_MONTHLY_FATALITIES_KEY_COLUMNS,
         )
+        # Prompt 12 Part F: every value a month has held, with its date.
+        from resolver.ingestion.acled_monthly_history import record as _record_history
+
+        _record_history(conn)
     finally:
         duckdb_io.close_db(conn)
 

@@ -1,0 +1,113 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+---
+# Read-only (prompt 12 Part F, Dec 2026): rebuild the conflict anchored
+# backfill on ACLED counts as they stood on each forecast date, from the
+# stored prompts and the canonical DB snapshots the Drive archive keeps
+# (Fred_archive/db_snapshots), and report the gain against the old primary.
+# Writes nothing back: not in the pythia-resolver-db concurrency group, and
+# it changes no production setting.
+name: Conflict as-of audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      snapshots:
+        description: "Space-separated snapshot file names in Fred_archive/db_snapshots/<year>/ (blank = every snapshot listed)"
+        required: false
+        default: ""
+        type: string
+      db_run_id:
+        description: "Optional: force the canonical DB from a specific Actions run ID"
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    paths:
+      - "pythia/tools/conflict_asof_audit.py"
+      - ".github/workflows/conflict_asof_audit.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      DRIVE_ROOT: Fred_archive
+      RCLONE_REMOTE: pythia_drive
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          pip install -r python_library_requirements.txt
+          sudo apt-get update -qq && sudo apt-get install -y -qq rclone zstd >/dev/null
+
+      - name: Download canonical resolver DB
+        id: db
+        uses: ./.github/actions/download-canonical-db
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          force-run-id: ${{ inputs.db_run_id }}
+
+      # A pull request only plans: no Drive credential, no snapshot.
+      - name: Fetch the DB snapshots from Drive
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          IN_SNAPSHOTS: ${{ inputs.snapshots }}
+        run: |
+          set -euo pipefail
+          mkdir -p snapshots "${RUNNER_TEMP}/rclone"
+          if [ -z "${RCLONE_CONF_B64:-}" ]; then
+            echo "::warning title=Conflict as-of audit::RCLONE_CONF_B64 is missing; the audit reads the stored prompts only."
+            exit 0
+          fi
+          printf '%s' "${RCLONE_CONF_B64}" | base64 -d > "${RUNNER_TEMP}/rclone/rclone.conf"
+          export RCLONE_CONFIG="${RUNNER_TEMP}/rclone/rclone.conf"
+          if [ -z "${IN_SNAPSHOTS}" ]; then
+            IN_SNAPSHOTS="$(rclone lsf -R "${RCLONE_REMOTE}:${DRIVE_ROOT}/db_snapshots" --include '*.duckdb.zst' | grep -v '__TEST' | xargs -n1 basename || true)"
+          fi
+          for f in ${IN_SNAPSHOTS}; do
+            yr="${f#pythia_resolver_db_}"; yr="${yr:0:4}"
+            rclone copy "${RCLONE_REMOTE}:${DRIVE_ROOT}/db_snapshots/${yr}/${f}" snapshots/ || continue
+            zstd -d -q --rm "snapshots/${f}" -o "snapshots/${f%.zst}" || true
+            df -h . | tail -1
+          done
+          rm -rf "${RUNNER_TEMP}/rclone"
+
+      - name: Run the audit
+        run: |
+          set -euo pipefail
+          rm -f data/resolver.duckdb.wal
+          args=()
+          for p in snapshots/*.duckdb; do
+            [ -f "${p}" ] || continue
+            d="$(basename "${p}" | sed -E 's/^pythia_resolver_db_([0-9]{4}-[0-9]{2}-[0-9]{2}).*/\1/')"
+            args+=(--snapshot "${p}=${d}")
+          done
+          python -m pythia.tools.conflict_asof_audit --db data/resolver.duckdb \
+            --out-dir diagnostics/conflict_asof_audit "${args[@]}"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conflict-asof-audit-${{ github.run_id }}
+          path: diagnostics/conflict_asof_audit/
+          retention-days: 14
+          if-no-files-found: warn

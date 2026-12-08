@@ -310,6 +310,12 @@ def _write_to_db(
             upsert_result.rows_before,
             upsert_result.rows_after,
         )
+    # Prompt 12 Part B: when each GDACS alert month first reached Fred.
+    if resolved is not None and "publisher" in resolved.columns and resolved["publisher"].astype(str).str.contains(
+            "GDACS", case=False).any():
+        from resolver.ingestion.gdacs_alert_history import record as _record_gdacs
+
+        _record_gdacs(conn)
 
 
 # ---------------------------------------------------------------------------

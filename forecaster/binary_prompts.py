@@ -269,6 +269,18 @@ def _section_base_rate(country: str, hazard_name: str, base_rate: dict) -> str:
     else:
         coverage_label = "coverage window unknown"
 
+    provisional = list(base_rate.get("provisional_months") or [])
+    provisional_text = ""
+    if provisional:
+        from forecaster.gdacs_history import PROVISIONAL_DAYS
+
+        days = PROVISIONAL_DAYS.get(str(base_rate.get("hazard_code") or "DR").upper(), PROVISIONAL_DAYS.get("DR"))
+        provisional_text = (
+            f"\nProvisional months (not counted above): {', '.join(provisional)}. GDACS publishes "
+            f"{hazard_name} alerts for a month up to about {days} days after it ends, so alerts for "
+            f"these months may still be published; a provisional month with no alert is not a quiet month."
+        )
+
     return f"""\
 HISTORICAL BASE RATE (GDACS, {coverage_label}):
 {country} has had significant (Orange/Red) {hazard_name} alerts in {event_months} of \
@@ -280,7 +292,7 @@ Seasonal pattern (% of months with events by calendar month):
 {seasonal_row2}
 
 Recent 12 months: {recent_12m_events} events ({recent_12m_rate:.1f}%)
-Trend: {trend}"""
+Trend: {trend}{provisional_text}"""
 
 
 def _section_current_situation(
@@ -619,13 +631,16 @@ def _query_base_rate(conn, iso3: str, hazard_code: str, today: date | None = Non
         return {}
     series = gdacs_calendar_series(conn, iso3, hazard_code, today=today)
     months = series["months"]
-    total_months = series["total_months"]
-    event_months = series["event_months"]
+    # Prompt 12: rates over complete months only; GDACS may still publish
+    # alerts for the provisional months, so they are listed, never counted.
+    provisional = list(series.get("provisional_months") or [])
+    total_months = series.get("complete_total_months", series["total_months"])
+    event_months = series.get("complete_event_months", series["event_months"])
     base_rate_pct = (event_months / total_months * 100) if total_months else 0.0
     seasonal = seasonal_frequency(months)
     seasonal_pattern = {str(m): float(seasonal[m]["frequency_pct"]) for m in range(1, 13)}
 
-    recent = months[-12:]
+    recent = [m for m in months if not m.get("provisional")][-12:]
     recent_12m_events = sum(1 for m in recent if m["occurred"])
     recent_12m_rate = (recent_12m_events / len(recent) * 100) if recent else 0.0
     if total_months < 24:
@@ -647,6 +662,8 @@ def _query_base_rate(conn, iso3: str, hazard_code: str, today: date | None = Non
         "trend": trend,
         # The source's calendar window — the header renders this, and the
         # denominator is exactly the months in it.
+        "provisional_months": provisional,
+        "hazard_code": (hazard_code or "").upper(),
         "coverage_start": series["window_start"],
         "coverage_end": series["window_end"],
         "history_available": series["history_available"],

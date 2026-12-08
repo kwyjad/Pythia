@@ -55,6 +55,15 @@ LOG = logging.getLogger(__name__)
 REF_NAME = "__ext_phase3_proj"
 METRIC = "PHASE3PLUS_IN_NEED"
 PROJECTION_LEAD_MONTHS = 3
+#: Prompt 12 Part E: which rule decides when a projection counts as known.
+#: ``published`` (default): the source's own date (``published_at``: FEWS NET
+#: ``reporting_date``, IPC ``analysis_date``; for IPC rows written before the
+#: column existed, ``publication_date`` holds the analysis date), else the day
+#: Fred first stored it where that is after the July 2026 bulk load; only a
+#: projection with neither falls back to the lead assumption, and every such
+#: use is counted. ``lead``: prompt 11's assumption alone.
+KNOWN_RULE_ENV = "PYTHIA_PHASE3_KNOWN_RULE"
+BULK_LOAD_END = "2026-07-10"
 GAP_BANDS = ((1, 3), (4, 6), (7, 99))
 FLOOR = 0.005
 PERSISTENCE_SMOOTHING = 0.1
@@ -142,6 +151,76 @@ def load_series(con, written_before: Optional[Any] = None
     return strip(cur), strip(proj)
 
 
+def known_rule() -> str:
+    import os
+
+    v = os.getenv(KNOWN_RULE_ENV, "published").strip().lower()
+    return v if v in ("published", "lead") else "published"
+
+
+def load_known_from(con, written_before: Optional[Any] = None) -> Dict[str, Dict[str, Optional[str]]]:
+    """``{iso3: {target ym: YYYY-MM-DD or None}}``: the earliest date a
+    projection for the month is known to have existed, by the publisher the
+    reference reads (FEWS NET first). None where the database cannot say
+    (FEWS NET rows of the July 2026 bulk load). Never raises."""
+    out: Dict[str, Dict[str, Tuple[int, Optional[str]]]] = {}
+    has_pub = False
+    try:
+        has_pub = bool(con.execute(
+            "SELECT 1 FROM information_schema.columns WHERE table_name = 'facts_resolved' "
+            "AND column_name = 'published_at'").fetchone())
+    except Exception:  # noqa: BLE001
+        pass
+    w_sql, w_args = "", []
+    if written_before is not None:
+        w_sql, w_args = " AND (created_at IS NULL OR created_at < ?)", [written_before]
+    pub_col = "TRY_CAST(published_at AS DATE)" if has_pub else "CAST(NULL AS DATE)"
+    try:
+        rows = con.execute(
+            f"""SELECT upper(iso3), substr(CAST(ym AS VARCHAR), 1, 7), upper(publisher),
+                       MIN({pub_col}),
+                       MIN(CASE WHEN upper(publisher) = 'IPC' THEN TRY_CAST(publication_date AS DATE) END),
+                       MIN(created_at)
+                FROM facts_resolved WHERE lower(metric) = 'phase3plus_projection' AND value IS NOT NULL{w_sql}
+                GROUP BY 1, 2, 3""", w_args).fetchall()
+    except Exception:  # noqa: BLE001
+        return {}
+    for iso3, ym, pub, p_at, ipc_analysis, first in rows:
+        rank = 0 if "FEWS" in str(pub) else 1
+        known: Optional[str] = None
+        if p_at is not None:
+            known = str(p_at)[:10]
+        elif ipc_analysis is not None:
+            known = str(ipc_analysis)[:10]
+        elif first is not None and str(first)[:10] >= BULK_LOAD_END:
+            known = str(first)[:10]
+        prev = out.setdefault(iso3, {}).get(ym)
+        if prev is None or rank < prev[0]:
+            out[iso3][ym] = (rank, known)
+    return {c: {ym: v for ym, (_r, v) in m.items()} for c, m in out.items()}
+
+
+#: Counts of how each projection use was decided, reset by ``backtest``.
+KNOWN_USES: Dict[str, int] = {}
+
+
+def _known(target: str, forecast_month: str, known_from: Optional[Mapping[str, Optional[str]]],
+           in_db_on_date: bool) -> bool:
+    if known_rule() == "lead" or known_from is None:
+        KNOWN_USES["lead"] = KNOWN_USES.get("lead", 0) + 1
+        return projection_known(target, forecast_month)
+    k = known_from.get(target)
+    if k:
+        KNOWN_USES["dated"] = KNOWN_USES.get("dated", 0) + 1
+        return k <= f"{forecast_month}-{FORECAST_DAY:02d}"
+    if in_db_on_date:
+        # Undated, but the row was in the database on the forecast date: known.
+        KNOWN_USES["stored"] = KNOWN_USES.get("stored", 0) + 1
+        return True
+    KNOWN_USES["lead"] = KNOWN_USES.get("lead", 0) + 1
+    return projection_known(target, forecast_month)
+
+
 def _latest_current(cur: Mapping[str, float], level: str) -> Optional[Tuple[str, float]]:
     best = None
     for ym, v in cur.items():
@@ -158,13 +237,14 @@ def projection_known(target: str, forecast_month: str) -> bool:
 
 
 def point_forecasts(cur: Mapping[str, float], proj: Mapping[str, float], forecast_month: str,
-                    targets: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+                    targets: Sequence[str], known_from: Optional[Mapping[str, Optional[str]]] = None,
+                    in_db_on_date: bool = False) -> Dict[str, Dict[str, Any]]:
     """Per target: the bucket forecast and its kind (projection | persistence)."""
     level = ym_add(forecast_month, -1)
     last = _latest_current(cur, level)
     out: Dict[str, Dict[str, Any]] = {}
     for t in targets:
-        if t in proj and projection_known(t, forecast_month):
+        if t in proj and _known(t, forecast_month, known_from, in_db_on_date):
             j = bucket(proj[t])
             if j is not None:
                 out[t] = {"kind": "projection", "bucket": j, "value": proj[t], "gap": ym_diff(t, forecast_month)}
@@ -244,13 +324,14 @@ def reference_spds(con, iso3: str, window_ym: str, written_before: Optional[Any]
     try:
         key = (id(con), written_before.isoformat() if written_before is not None else None)
         if key not in _CACHE:
-            _CACHE[key] = load_series(con, written_before)
-        cur, proj = _CACHE[key]
+            _CACHE[key] = (load_series(con, written_before), load_known_from(con, written_before))
+        (cur, proj), known = _CACHE[key]
         M = ym_add(str(window_ym)[:7], -1)
         errors = fit_errors(cur, proj, target_until=ym_add(M, -1))
         k = _k()
         targets = [ym_add(M, h) for h in range(1, 7)]
-        pts = point_forecasts(cur.get(iso3.upper(), {}), proj.get(iso3.upper(), {}), M, targets)
+        pts = point_forecasts(cur.get(iso3.upper(), {}), proj.get(iso3.upper(), {}), M, targets,
+                              known_from=known.get(iso3.upper(), {}), in_db_on_date=written_before is not None)
         return {h: spread(int(pts[t]["bucket"]), pts[t]["kind"], int(pts[t]["gap"]), errors, k)
                 for h, t in enumerate(targets, start=1) if t in pts}
     except Exception as exc:  # noqa: BLE001
@@ -286,6 +367,8 @@ def backtest(con) -> Dict[str, Any]:
     timing. Never raises."""
     try:
         cur, proj = load_series(con)
+        known = load_known_from(con)
+        KNOWN_USES.clear()
         k = _k()
         cells: List[Dict[str, Any]] = []
         for iso3, series in cur.items():
@@ -319,7 +402,8 @@ def backtest(con) -> Dict[str, Any]:
         kinds = {"projection": 0, "persistence": 0}
         for c in test:
             series = cur[c["iso3"]]
-            pts = point_forecasts(series, proj.get(c["iso3"], {}), c["M"], [c["target"]])
+            pts = point_forecasts(series, proj.get(c["iso3"], {}), c["M"], [c["target"]],
+                                  known_from=known.get(c["iso3"], {}))
             pt = pts.get(c["target"])
             if pt is None:
                 continue
@@ -335,6 +419,7 @@ def backtest(con) -> Dict[str, Any]:
 
         out: Dict[str, Any] = {"test_from": test_from, "error_tables_fitted_to": fit_until,
                                "projection_lead_months_assumed": PROJECTION_LEAD_MONTHS,
+                               "known_rule": known_rule(),
                                "n_test": len(scores["phase3_proj"]), "point_kinds": kinds,
                                "n_breaks": sum(1 for _c, _v, b in scores["phase3_proj"] if b),
                                "mean_rps": {}, "diff_vs_phase3_proj": {}}
@@ -353,6 +438,7 @@ def backtest(con) -> Dict[str, Any]:
                 m, lo, hi = _country_ci(byc)
                 out["diff_vs_phase3_proj"].setdefault(name, {})[cls] = {
                     "mean": m, "lo90": lo, "hi90": hi, "n": sum(len(x) for x in byc.values())}
+        out["known_uses"] = dict(KNOWN_USES)
         return out
     except Exception as exc:  # noqa: BLE001
         LOG.exception("phase3 reference backtest failed")
@@ -364,6 +450,13 @@ def passes(report: Mapping[str, Any]) -> bool:
     interval clear of zero (phase3_proj minus climatology < 0)."""
     d = ((report.get("diff_vs_phase3_proj") or {}).get("climatology") or {}).get("all") or {}
     return d.get("hi90") is not None and float(d["hi90"]) < 0
+
+
+def not_worse(report: Mapping[str, Any]) -> bool:
+    """Switch rule, first half, since prompt 12: phase3_proj minus climatology
+    has a 90% interval that includes zero or lies below it (``lo90 <= 0``)."""
+    d = ((report.get("diff_vs_phase3_proj") or {}).get("climatology") or {}).get("all") or {}
+    return d.get("lo90") is not None and float(d["lo90"]) <= 0
 
 
 def render(report: Mapping[str, Any]) -> str:
