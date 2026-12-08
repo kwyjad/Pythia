@@ -115,22 +115,20 @@ def test_auto_lanes_on_track1(tmp_path, monkeypatch):
     row = _seed(db, 1)
     seen = {"calls": [], "dating": 0}
     _patch(monkeypatch, seen)
-    # With no hindcast the selection falls back: every variant on flash,
-    # move-call and the short method (both sub-arms) on Opus.
+    # With no hindcast there is no gate evidence (prompt 10b): every lane is
+    # an explore slot, cheapest model first; one Track 1 question costs little
+    # enough that every lane fits the explore budget on both models.
     cli._init_prompt_lane_selection("fc_b3", [{"question_id": QID, "hazard_code": "ACE",
                                               "metric": "FATALITIES", "track": 1}])
-    assert pl.current_selection()["mode"] == "fallback"
+    assert pl.current_selection()["mode"] == "no_gate_evidence"
     asyncio.run(cli._run_spd_for_question("fc_b3", row))
     con = duckdb.connect(str(db))
     try:
         lanes = dict(con.execute(
             "SELECT model_name, MAX(prompt_variant) FROM forecasts_raw "
             "WHERE run_id = 'fc_b3' AND model_name LIKE '%\\_\\_lane\\_%' ESCAPE '\\' GROUP BY 1").fetchall())
-        expected = {f"gemini-3.8-flash__lane_{v}" for v in pl.LANE_IDS} | {
-            "claude-opus-5-5__lane_ace_v2b", "claude-opus-5-5__lane_ace_movecall",
-            "claude-opus-5-5__lane_ace_short", "claude-opus-5-5__lane_ace_short_low",
-            # prompt 10: the two lanes a hindcast can test also fall back to Claude
-            "claude-opus-5-5__lane_ace_count_history", "claude-opus-5-5__lane_ace_v3"}
+        expected = ({f"gemini-3.8-flash__lane_{v}" for v in pl.LANE_IDS}
+                    | {f"claude-opus-5-5__lane_{v}" for v in pl.LANE_IDS})
         assert set(lanes) == expected
         # The move call was composed by the machine onto the anchor.
         mc = con.execute(
@@ -166,8 +164,9 @@ def test_auto_lanes_on_track1(tmp_path, monkeypatch):
     assert "EVIDENCE, SORTED BY WHEN IT HAPPENED" in prompts["gemini-3.8-flash__lane_ace_dated"]
     diag = cli.lane_diagnostics()
     assert diag["dated_lane"]["share_updates_citing_group_a"] == 1.0
-    # ace_movecall on both models, ace_v3 on both, ace_v3_plus on the flash model (prompt 10)
-    assert diag["movecall"]["composed"] == 5
+    # ace_movecall, ace_v3 and ace_v3_plus on both models (every lane fits the
+    # explore budget at one question; prompt 10b)
+    assert diag["movecall"]["composed"] == 6
     v3 = prompts["gemini-3.8-flash__lane_ace_v3"]
     assert "NEW EVIDENCE (dated after the last counted month" in v3
     assert "A. Already inside the ACLED count" not in v3

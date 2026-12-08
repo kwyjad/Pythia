@@ -125,9 +125,13 @@ def test_live_only_lanes_are_never_hindcast_and_gather_live_evidence():
     rows = [{"variant": "ace_v3", "model": "gemini-3.8-flash", "track": "all", "comparison": "ace_v2b",
              "n_pairs": 40, "rps_diff": -0.001, "lo90": -0.003, "hi90": 0.001}]
     sel = ls.decide(candidates=["ace_v3", "ace_track_record"], hindcast_rows=rows, live={},
-                    call_usd={}, n_questions={}, cap_usd=10.0, opus_fallback=[],
-                    live_only=["ace_track_record"])
-    assert sel["decisions"]["ace_track_record"]["verdict"] == "gathering"
+                    call_usd={"google": 0.01, "anthropic": 0.05}, n_questions={}, cap_usd=10.0,
+                    opus_fallback=[], live_only=["ace_track_record"], explore_cap_usd=1.0,
+                    n_by_track={"google": {"1": 10, "2": 10}})
+    # prompt 10b: a live-only lane has no hindcast evidence, so it runs inside
+    # the explore budget only, and says why.
+    d = sel["decisions"]["ace_track_record"]
+    assert d["verdict"] == "explore" and "live only" in d["reason"]
     assert "ace_track_record" in sel["lanes"]
 
 

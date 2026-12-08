@@ -414,15 +414,9 @@ def test_batch3_lane_rows_are_never_members():
 
 FB = ["ace_movecall", "ace_short", "ace_short_low"]
 N_Q = {"google": 60, "anthropic": 30}
+NBT = {"google": {"1": 30, "2": 30}, "anthropic": {"1": 30}}
 COST = {"google": 0.01, "anthropic": 0.05}
-
-
-def test_an_unrankable_hindcast_runs_everything_on_flash_and_two_on_opus():
-    sel = ls.decide(candidates=list(pl.BATCH3_LANES), hindcast_rows=[], live={}, call_usd=COST,
-                    n_questions=N_Q, cap_usd=100, opus_fallback=FB)
-    assert sel["mode"] == "fallback"
-    assert sel["lanes"] == list(pl.BATCH1_LANES) + list(pl.BATCH3_LANES)
-    assert sel["opus_lanes"] == ["ace_v2b"] + FB
+OPUS_ID = "claude-opus-5-5"
 
 
 def _hrow(v, model, mean, lo, hi, n=40):
@@ -430,40 +424,114 @@ def _hrow(v, model, mean, lo, hi, n=40):
             "rps_diff": mean, "lo90": lo, "hi90": hi}
 
 
-def test_ranked_selection_keeps_what_is_not_entirely_worse_best_first():
-    rows = [
-        _hrow("ace_movecall", "claude-opus-5-5", -0.01, -0.02, 0.0),
-        _hrow("ace_short", "claude-opus-5-5", 0.002, -0.001, 0.005),
-        _hrow("ace_dated", "claude-opus-5-5", 0.02, 0.01, 0.03),  # entirely worse
-        _hrow("ace_hitrates", "claude-opus-5-5", -0.001, -0.004, 0.002, n=10),  # too few pairs
-    ]
-    sel = ls.decide(candidates=list(pl.BATCH3_LANES), hindcast_rows=rows, live={}, call_usd=COST,
-                    n_questions=N_Q, cap_usd=100, opus_fallback=FB)
-    assert sel["mode"] == "ranked"
-    assert sel["lanes"] == ["ace_v2a", "ace_v2b", "ace_movecall", "ace_short"]
-    assert sel["opus_lanes"] == ["ace_v2b", "ace_movecall", "ace_short"]
+def _grow(v, track, mean, lo, hi, n=20, model=OPUS_ID):
+    """The gate's evidence: lane minus ref_pool_v2 on break months, one track."""
+    return {"variant": v, "model": model, "track": str(track), "comparison": ls.GATE_COMPARISON,
+            "n_pairs": n, "rps_diff": mean, "lo90": lo, "hi90": hi}
+
+
+def _decide(rows, live=None, cap=100, explore=1.5):
+    return ls.decide(candidates=list(pl.BATCH3_LANES), hindcast_rows=rows, live=live or {}, call_usd=COST,
+                     n_questions=N_Q, cap_usd=cap, opus_fallback=FB, explore_cap_usd=explore,
+                     n_by_track=NBT, live_only=["ace_track_record", "ace_v3_plus"])
+
+
+def test_a_lane_worse_than_ref_pool_v2_on_breaks_is_excluded_whatever_its_rank():
+    # ace_movecall is the best lane against ace_v2b by far, and worse than
+    # what Fred publishes on break months on Track 1 with the interval clear
+    # of zero: it does not run on Track 1 on any model.
+    rows = [_hrow("ace_movecall", OPUS_ID, -0.05, -0.06, -0.04),
+            _hrow("ace_short", OPUS_ID, 0.002, -0.001, 0.005),
+            _grow("ace_movecall", 1, 0.006, 0.002, 0.011),
+            _grow("ace_short", 1, 0.002, -0.004, 0.008),
+            _grow("ace_v2b", 1, 0.003, -0.002, 0.008)]
+    sel = _decide(rows, explore=100)
     d = sel["decisions"]
-    assert d["ace_dated"]["verdict"] == "excluded" and "entirely worse" in d["ace_dated"]["reason"]
-    assert d["ace_hitrates"]["verdict"] == "excluded"
+    assert sel["mode"] == "gated"
+    assert d["ace_movecall"]["gate"]["1"]["status"] == "fails"
+    assert sel["live_on_track"]["ace_movecall"]["1"] == []
+    for s in d["ace_movecall"]["slots"]:
+        if s["track"] == "1":
+            assert s["pool"] == "excluded" and not s["admitted"]
+    # The lanes that pass run on Opus out of the main budget.
+    assert "anthropic" in sel["live_on_track"]["ace_short"]["1"]
+    assert "anthropic" in sel["live_on_track"]["ace_v2b"]["1"]
+    assert "ace_movecall" not in sel["opus_lanes"]
+
+
+def test_the_fixed_lanes_are_gated_too():
+    rows = [_grow("ace_v2a", 1, 0.009, 0.003, 0.015), _grow("ace_v2b", 1, 0.009, 0.003, 0.015),
+            _grow("ace_v2a", 2, 0.009, 0.003, 0.015), _grow("ace_v2b", 2, 0.009, 0.003, 0.015)]
+    sel = _decide(rows, explore=100)
+    for v in ("ace_v2a", "ace_v2b"):
+        assert sel["decisions"][v]["verdict"] == "excluded"
+        assert v not in sel["lanes"]
+    assert "ace_v2b" not in sel["opus_lanes"]
+
+
+def test_a_lane_with_no_evidence_runs_only_inside_the_explore_budget_cheapest_first():
+    # No gate row at all: every slot is explore. 30 flash questions at 0.01
+    # = 0.30 a (lane, track); a 1.5 budget buys five flash slots and no Opus
+    # slot (30 x 0.05 = 1.50 alone would fit only first).
+    sel = _decide([], explore=1.5)
+    assert sel["mode"] == "no_gate_evidence"
+    admitted = [(v, s["provider"], s["track"]) for v, d in sel["decisions"].items()
+                for s in d["slots"] if s.get("admitted")]
+    assert len(admitted) == 5 and all(p == "google" for _v, p, _t in admitted)
+    assert sel["explore_usd"] <= 1.5 and sel["main_usd"] == 0
+    assert all(s["pool"] == "explore" for d in sel["decisions"].values() for s in d["slots"])
+    assert "explore budget is spent" in sel["decisions"]["ace_v3_plus"]["reason"]
+
+
+def test_lanes_that_passed_elsewhere_are_explored_before_lanes_with_no_evidence():
+    rows = [_grow("ace_short", 1, -0.001, -0.004, 0.002), _hrow("ace_short", OPUS_ID, -0.002, -0.004, 0.0)]
+    sel = _decide(rows, cap=0, explore=0.3)
+    # The main budget is zero, so ace_short's Opus slot is dropped by the cap;
+    # the explore budget's one flash slot goes to ace_short on Track 1.
+    s = [x for x in sel["decisions"]["ace_short"]["slots"] if x["provider"] == "google" and x["track"] == "1"][0]
+    assert s["pool"] == "explore" and s["admitted"]
+    assert sel["decisions"]["ace_short"]["live_on_track"]["1"] == ["google"]
+
+
+def test_the_main_cap_admits_gated_lanes_best_first_against_ace_v2b():
+    rows = [_hrow("ace_short", OPUS_ID, -0.02, -0.03, -0.01), _hrow("ace_dated", OPUS_ID, -0.01, -0.02, 0.0)]
+    rows += [_grow(v, 1, 0.0, -0.003, 0.003) for v in ("ace_short", "ace_dated", "ace_v2b")]
+    # Each Opus Track 1 slot costs 30 x 0.05 = 1.5. A 3.2 cap admits ace_short
+    # (-0.02) then ace_dated (-0.01); ace_v2b (0.0) is dropped by the cap.
+    sel = _decide(rows, cap=3.2, explore=0)
+    d = sel["decisions"]
+    assert d["ace_short"]["rank"] == 1 and d["ace_dated"]["rank"] == 2 and d["ace_v2b"]["rank"] == 3
+    assert sel["opus_lanes"] == ["ace_dated", "ace_short"]
+    assert "cap" in [s for s in d["ace_v2b"]["slots"] if s["provider"] == "anthropic"][0]["reason"]
+    assert sel["main_usd"] == pytest.approx(3.0)
+
+
+def test_live_evidence_against_ace_v2b_overrides_the_hindcast_in_the_ranking():
+    rows = [_hrow("ace_movecall", OPUS_ID, -0.01, -0.02, 0.0), _hrow("ace_short", OPUS_ID, -0.02, -0.03, -0.01)]
+    rows += [_grow(v, 1, 0.0, -0.003, 0.003) for v in ("ace_movecall", "ace_short")]
+    live = {("ace_movecall", "anthropic"): {"mean": -0.05, "lo90": -0.06, "hi90": -0.04, "n_pairs": 50}}
+    sel = _decide(rows, live=live, explore=0)
+    d = sel["decisions"]
+    assert d["ace_movecall"]["evidence"]["anthropic"]["source"] == "live"
     assert d["ace_movecall"]["rank"] == 1 and d["ace_short"]["rank"] == 2
 
 
-def test_live_evidence_overrides_the_hindcast_and_the_cap_binds_best_first():
-    rows = [_hrow("ace_movecall", "claude-opus-5-5", -0.01, -0.02, 0.0),
-            _hrow("ace_short", "claude-opus-5-5", -0.02, -0.03, -0.01)]
-    live = {("ace_movecall", "google"): {"mean": 0.02, "lo90": 0.01, "hi90": 0.03, "n_pairs": 50},
-            ("ace_movecall", "anthropic"): {"mean": 0.02, "lo90": 0.01, "hi90": 0.03, "n_pairs": 50}}
-    sel = ls.decide(candidates=list(pl.BATCH3_LANES), hindcast_rows=rows, live=live, call_usd=COST,
-                    n_questions=N_Q, cap_usd=100, opus_fallback=FB)
-    assert "ace_movecall" not in sel["lanes"]
-    assert sel["decisions"]["ace_movecall"]["evidence"]["google"]["source"] == "live"
-    # Fixed lanes: 60 x 0.01 x 2 + 30 x 0.05 = 2.7; ace_short then costs 0.6 + 1.5.
-    tight = ls.decide(candidates=list(pl.BATCH3_LANES), hindcast_rows=rows, live={}, call_usd=COST,
-                      n_questions=N_Q, cap_usd=3.5, opus_fallback=FB)
-    assert tight["lanes"] == ["ace_v2a", "ace_v2b", "ace_short"]
-    assert tight["opus_lanes"] == ["ace_v2b"]
-    assert tight["decisions"]["ace_short"]["dropped_by_cap"] == ["anthropic"]
-    assert tight["decisions"]["ace_movecall"]["verdict"] == "dropped_by_cap"
+def test_lane_specs_follow_the_per_track_decision(monkeypatch):
+    from forecaster.providers import ModelSpec
+
+    monkeypatch.setenv("PYTHIA_PROMPT_LANES", "auto")
+    flash = ModelSpec(name="f", provider="google", model_id="gemini-3.8-flash")
+    opus = ModelSpec(name="o", provider="anthropic", model_id="claude-opus-5-5")
+    pl.set_selection({"lanes": ["ace_v2b", "ace_short"], "opus_lanes": ["ace_short"],
+                      "live_on_track": {"ace_v2b": {"1": [], "2": ["google"]},
+                                        "ace_short": {"1": ["anthropic"], "2": []}}})
+    try:
+        t1 = [(m.provider, v) for m, v in pl.lane_specs([flash, opus], 1, pl.configured_lanes())]
+        t2 = [(m.provider, v) for m, v in pl.lane_specs([flash, opus], 2, pl.configured_lanes())]
+    finally:
+        pl.set_selection(None)
+    assert t1 == [("anthropic", "ace_short")]
+    assert t2 == [("google", "ace_v2b")]
 
 
 def test_select_for_run_stores_and_reuses_the_decision(tmp_path):
@@ -472,20 +540,28 @@ def test_select_for_run_stores_and_reuses_the_decision(tmp_path):
     csv_path = tmp_path / "hindcast_summary.csv"
     csv_path.write_text(
         "variant,model,track,n_eligible_pairs,n_questions,rps_diff_vs_control,lo90,hi90,rps_diff_vs_v2b,"
-        "v2b_lo90,v2b_hi90,n_pairs_vs_v2b\n"
-        "ace_short,claude-opus-5-5,all,60,30,-0.01,-0.02,0.0,-0.004,-0.008,0.001,60\n",
+        "v2b_lo90,v2b_hi90,n_pairs_vs_v2b,vs_ref_pool_v2_breaks,vs_ref_pool_v2_breaks_lo90,"
+        "vs_ref_pool_v2_breaks_hi90,vs_ref_pool_v2_breaks_n\n"
+        "ace_short,claude-opus-5-5,all,60,30,-0.01,-0.02,0.0,-0.004,-0.008,0.001,60,,,,\n"
+        "ace_short,claude-opus-5-5,1,30,15,-0.01,-0.02,0.0,,,,,-0.001,-0.004,0.003,12\n"
+        "ace_v3,claude-opus-5-5,1,30,15,-0.01,-0.02,0.0,,,,,0.006,0.002,0.011,12\n",
         encoding="utf-8")
     (tmp_path / "source.json").write_text(json.dumps({"gh_run_id": "123"}), encoding="utf-8")
     sel = ls.select_for_run(con, run_id="fc_1", n_questions=N_Q, cap_usd=50,
-                            candidates=list(pl.BATCH3_LANES), opus_fallback=FB, hindcast_path=str(csv_path))
-    assert sel["mode"] == "ranked" and "ace_short" in sel["lanes"]
+                            candidates=list(pl.BATCH3_LANES), opus_fallback=FB, hindcast_path=str(csv_path),
+                            explore_cap_usd=0.5, n_by_track=NBT)
+    assert sel["mode"] == "gated" and "ace_short" in sel["opus_lanes"]
+    assert sel["decisions"]["ace_v3"]["gate"]["1"]["status"] == "fails"
     assert sel["hindcast_run_id"] == "gh123"
     again = ls.select_for_run(con, run_id="fc_1", n_questions=N_Q, cap_usd=50,
                               candidates=list(pl.BATCH3_LANES), opus_fallback=FB, hindcast_path=None)
     assert again["reused"] and again["lanes"] == sel["lanes"]
+    assert again["live_on_track"] == sel["live_on_track"]
+    assert again["gate"]["ace_v3"]["1"]["status"] == "fails"
     # The hindcast summary stays in the DB for later runs.
     later = ls.select_for_run(con, run_id="fc_2", n_questions=N_Q, cap_usd=50,
-                              candidates=list(pl.BATCH3_LANES), opus_fallback=FB, hindcast_path=None)
+                              candidates=list(pl.BATCH3_LANES), opus_fallback=FB, hindcast_path=None,
+                              explore_cap_usd=0.5, n_by_track=NBT)
     assert later["lanes"] == sel["lanes"]
     con.close()
 
@@ -518,9 +594,9 @@ def test_fetch_hindcast_summary_trusts_only_our_own_main_runs():
 
 
 def test_fetch_hindcast_summary_falls_back_to_the_pinned_copy(tmp_path, monkeypatch):
-    """Run 46430691859's artifact expires on 14 Dec 2026, a day after the first
-    live selection: with no artifact the committed copy is used, and the
-    selection records that it read it."""
+    """With no artifact the committed copy is used, and the selection records
+    that it read it. Since 8 Dec 2026 the copy is the rescored merge of runs
+    47839033146 (7 Dec) and 46430691859 (30 Nov)."""
     from scripts.ci import fetch_hindcast_summary as fh
     from forecaster.lane_selection import _hindcast_source
 
@@ -529,7 +605,7 @@ def test_fetch_hindcast_summary_falls_back_to_the_pinned_copy(tmp_path, monkeypa
     assert fh.main(["--repo", "kwyjad/pythia", "--out-dir", str(out)]) == 0
     assert fh.summary_has_rows(out / "hindcast_summary.csv")
     src = _hindcast_source(str(out / "hindcast_summary.csv"))
-    assert src == {"source": "pinned", "gh_run_id": "46430691859"}
+    assert src == {"source": "pinned", "gh_run_id": "47839033146"}
     assert _hindcast_source(None) == {"source": "db_only"}
 
 
@@ -540,7 +616,13 @@ def test_the_pinned_summary_carries_the_columns_the_selection_reads():
 
     rows = list(csv.DictReader((PINNED_DIR / "hindcast_summary.csv").open(encoding="utf-8")))
     assert rows and {"variant", "model", "track", "rps_diff_vs_v2b", "v2b_lo90", "v2b_hi90",
-                     "n_pairs_vs_v2b", "n_questions"} <= set(rows[0])
+                     "n_pairs_vs_v2b", "n_questions", "vs_ref_pool_v2_breaks", "vs_ref_pool_v2_breaks_lo90",
+                     "vs_ref_pool_v2_breaks_hi90", "vs_ref_pool_v2_breaks_n"} <= set(rows[0])
+    # Every lane the hindcast can judge has gate evidence on both tracks.
+    have = {(r["variant"], r["track"]) for r in rows if r.get("vs_ref_pool_v2_breaks_n")}
+    for v in ("ace_v2a", "ace_v2b", "ace_movecall", "ace_dated", "ace_hitrates", "ace_short",
+              "ace_short_low", "ace_count_history", "ace_v3"):
+        assert (v, "1") in have and (v, "2") in have, v
 
 
 def test_blind_report_pairs_against_the_full_prompt():
@@ -590,3 +672,30 @@ def test_a_partial_newest_hindcast_keeps_older_evidence_for_other_lanes(tmp_path
     rows = list(_csv.DictReader((new / "hindcast_summary.csv").open()))
     assert {r["variant"] for r in rows} == {"ace_v3", "ace_v2b", "ace_movecall"}
     assert [r for r in rows if r["variant"] == "ace_v2b"][0]["rps_diff_vs_v2b"] == ""   # newest wins
+
+
+def test_older_gate_evidence_on_more_break_pairs_wins_the_merge(tmp_path):
+    import csv as _csv
+
+    from scripts.ci import fetch_hindcast_summary as fh
+
+    def write(d, rows):
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / "hindcast_summary.csv").open("w", newline="") as f:
+            w = _csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+
+    cols = {"vs_ref_pool_v2_breaks": "", "vs_ref_pool_v2_breaks_n": ""}
+    new, old = tmp_path / "new", tmp_path / "old"
+    write(new, [{"variant": "ace_v2b", "model": "m", "track": "1", **cols, "tag": "new"},
+                {"variant": "ace_v3", "model": "m", "track": "1", "vs_ref_pool_v2_breaks": "0.01",
+                 "vs_ref_pool_v2_breaks_n": "20", "tag": "new"}])
+    write(old, [{"variant": "ace_v2b", "model": "m", "track": "1", "vs_ref_pool_v2_breaks": "0.002",
+                 "vs_ref_pool_v2_breaks_n": "30", "tag": "old"},
+                {"variant": "ace_v3", "model": "m", "track": "1", "vs_ref_pool_v2_breaks": "0.0",
+                 "vs_ref_pool_v2_breaks_n": "12", "tag": "old"}])
+    assert fh.merge_older(new, old) == 1
+    rows = {r["variant"]: r for r in _csv.DictReader((new / "hindcast_summary.csv").open())}
+    assert rows["ace_v2b"]["tag"] == "old"   # the newest run was never rescored
+    assert rows["ace_v3"]["tag"] == "new"    # the newest carries evidence on more pairs

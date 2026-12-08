@@ -888,7 +888,7 @@ LANE_COLUMNS = ["variant", "base_model", "track", "n_questions", "n_pairs", "rps
                 "lane_mass_on_anchor_modal", "base_mass_on_anchor_modal",
                 "lane_entropy", "base_entropy", "lane_share_no_update", "base_share_no_update",
                 "share_updates_citing_group_a", "n_calls", "mean_cost_usd", "mean_latency_ms",
-                "live_status"]
+                "live_status", "gate", "gate_reason"]
 
 #: Every lane the code knows, so a variant with no rows still gets a line
 #: saying why (kept in step with forecaster.prompt_lanes.LANE_IDS by a test).
@@ -913,17 +913,44 @@ def _latest_selection(con) -> Optional[Dict[str, Any]]:
             "opus_lanes": json.loads(row[3] or "[]"), "decisions": json.loads(row[4] or "{}")}
 
 
-def lane_live_status(con, variant: str, provider: str = "") -> str:
-    """Whether ``variant`` ran live in the newest production forecaster run
-    that chose lanes, and on which model; else why not."""
+def lane_gate(con, variant: str, track: Any) -> Tuple[Optional[str], Optional[str]]:
+    """The lane gate's verdict for ``variant`` on ``track`` in the newest
+    production selection (prompt 10b): ``passes`` / ``fails`` /
+    ``no_evidence`` against ``ref_pool_v2`` on break months, and its reason.
+    ``(None, reason)`` where no selection carries a gate yet."""
     sel = _latest_selection(con)
-    if variant in ("ace_v2a", "ace_v2b"):
+    if not sel:
+        return None, "no forecaster run has chosen lanes yet"
+    g = ((sel.get("decisions") or {}).get(variant) or {}).get("gate")
+    if not isinstance(g, dict):
+        return None, f"run {sel.get('run_id')} chose lanes before the gate existed"
+    t = str(track)
+    if t not in g:
+        return None, "the gate is per track (1 or 2); see the track rows"
+    return g[t].get("status"), g[t].get("reason")
+
+
+def lane_live_status(con, variant: str, provider: str = "", track: Any = None) -> str:
+    """Whether ``variant`` ran live in the newest production forecaster run
+    that chose lanes, and on which model (and track); else why not."""
+    sel = _latest_selection(con)
+    where = {"google": "flash", "anthropic": "Opus"}
+    d = ((sel or {}).get("decisions") or {}).get(variant) or {}
+    gated = isinstance(d.get("live_on_track"), dict)
+    if variant in ("ace_v2a", "ace_v2b") and not gated:
         return "live (fixed lane)" if (not provider or provider == "google" or variant == "ace_v2b") else ""
     if not sel:
         return "not live: no forecaster run has chosen lanes yet (PYTHIA_PROMPT_LANES=auto)"
-    d = (sel.get("decisions") or {}).get(variant) or {}
+    if gated and track is not None and str(track) in d["live_on_track"]:
+        on = d["live_on_track"][str(track)]
+        if (provider and provider in on) or (not provider and on):
+            return ("live on " + ", ".join(where.get(p, p) for p in (on if not provider else [provider]))
+                    + f" on track {track} ({sel.get('mode')}, run {sel.get('run_id')})")
+        slots = [s for s in d.get("slots") or [] if str(s.get("track")) == str(track)
+                 and (not provider or s.get("provider") == provider)]
+        why = "; ".join(s.get("reason") or "" for s in slots) or "not chosen"
+        return f"not live on track {track}: {why} (run {sel.get('run_id')})"
     on = d.get("live_on") or []
-    where = {"google": "flash", "anthropic": "Opus"}
     if provider and provider in on:
         return f"live on {where.get(provider, provider)} ({sel.get('mode')}, run {sel.get('run_id')})"
     if not provider and on:
@@ -1038,7 +1065,8 @@ def lane_rows(con) -> List[Dict[str, Any]]:
             "rps_diff_vs_v2b": vd, "v2b_lo90": vlo, "v2b_hi90": vhi,
             "share_updates_citing_group_a": (cite[0] / cite[1]) if cite[1] else None,
             "n_calls": cst.get("n"), "mean_cost_usd": cst.get("cost"), "mean_latency_ms": cst.get("ms"),
-            "live_status": lane_live_status(con, variant, _provider_of(base)),
+            "live_status": lane_live_status(con, variant, _provider_of(base), track),
+            "gate": lane_gate(con, variant, track)[0], "gate_reason": lane_gate(con, variant, track)[1],
             "lane_mass_on_anchor_modal": mean(stats["lane"]["modal"]),
             "base_mass_on_anchor_modal": mean(stats["base"]["modal"]),
             "lane_entropy": mean(stats["lane"]["ent"]), "base_entropy": mean(stats["base"]["ent"]),
@@ -1061,6 +1089,10 @@ def _placeholder_lane_rows(con, have: set) -> List[Dict[str, Any]]:
         row.update({"variant": v, "n_questions": 0, "n_pairs": 0,
                     "n_calls": sum(c.get("n") or 0 for c in base_calls.values()) or None,
                     "live_status": lane_live_status(con, v)})
+        g = ((_latest_selection(con) or {}).get("decisions") or {}).get(v, {}).get("gate")
+        if isinstance(g, dict):
+            row["gate"] = "; ".join(f"track {t}: {x.get('status')}" for t, x in sorted(g.items()))
+            row["gate_reason"] = "; ".join(f"track {t}: {x.get('reason')}" for t, x in sorted(g.items()))
         out.append(row)
     return out
 
