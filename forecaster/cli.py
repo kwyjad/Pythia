@@ -4922,6 +4922,25 @@ def _write_spd_outputs(
         con.close()
 
 
+def _maybe_write_event_anchored(run_id: str, rec: Dict[str, Any], *, track: int) -> None:
+    """Drought and cyclone events and drought Phase 3+: write the anchored
+    aggregate (``PYTHIA_EVENT_ANCHORED``, prompt 11 Part F) beside the pooled
+    rows, read back from the database once they are all written. Never raises."""
+    try:
+        from pythia.tools.anchored_events import GROUPS, enabled, write_live
+
+        key = (str(rec.get("hazard_code") or "").upper(), str(rec.get("metric") or "").upper())
+        if key not in GROUPS or not enabled():
+            return
+        con = connect(read_only=False)
+        try:
+            write_live(con, run_id, rec, track, bool(_IS_TEST))
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        LOG.warning("event anchored write failed for %s", rec.get("question_id"), exc_info=True)
+
+
 def _maybe_write_anchored(
     run_id: str,
     question_row: Any,
@@ -5888,6 +5907,9 @@ async def _run_binary_forecast_for_question(
                 )
         # Track 1 with only 1 model: BayesMC not applicable, no row needed
 
+        _maybe_write_event_anchored(
+            run_id, _normalize_question_row_for_spd(question_row), track=1 if track == 1 else 2)
+
     except Exception:
         LOG.exception("Binary forecast failed for %s", qid)
         _record_no_forecast(
@@ -6072,6 +6094,7 @@ async def _run_track2_spd_for_question(run_id: str, question_row: Any) -> None:
                 run_id, question_row, rec, spd_mean,
                 track=2, resolution_source=resolution_source, usage=usage or {},
             )
+            _maybe_write_event_anchored(run_id, rec, track=2)
         else:
             _record_no_forecast(
                 run_id, qid, iso3, hz, metric,
@@ -6718,6 +6741,7 @@ async def _run_spd_for_question(run_id: str, question_row: Any) -> None:
                     raw_debug_written=debug_written,
                 )
 
+            _maybe_write_event_anchored(run_id, rec, track=1)
             return
 
         if use_bayesmc:

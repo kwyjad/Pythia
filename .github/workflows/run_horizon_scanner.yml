@@ -131,6 +131,9 @@ jobs:
       # v2 pair on ref_pool_v2, which is published (below). "0" writes nothing,
       # and the published conflict forecast falls back to BayesMC. Keep in lockstep.
       PYTHIA_ANCHORED_POOL: "1"
+      # Anchored aggregates for DR/TC events and DR Phase 3+ (prompt 11 Part F);
+      # equal to pythia/config.yaml forecaster.event_anchored, held by a test.
+      PYTHIA_EVENT_ANCHORED: "1"
       # Which pooled forecast stands as "Fred's forecast" for ACE/FATALITIES on
       # each track (pythia/primary_aggregate.py). Since the 13 December 2026 run
       # (owner decision 4 December 2026) the anchored pool on ref_pool_v2 is

@@ -1827,3 +1827,248 @@ experiments:
       judged_in: "escalation_screen_backtest.md"
       sql: |
         SELECT CAST(passes AS VARCHAR) AS arm, COUNT(*) FROM escalation_screen_models GROUP BY 1
+
+  # ------------------------------------------------------------------
+  # Prompt 11 (Dec 2026): drought and cyclone events and drought Phase 3+
+  # on a statistical base. Backfill results (read as of each forecast date)
+  # and the Part F rule: docs/event_references.md.
+  # ------------------------------------------------------------------
+  - id: dr_event_reference
+    title: Drought event reference against climatology
+    status: running
+    hypothesis: A logistic reference on the level month's alert state, months since the last alert, the season and the ONI (__ext_dr_event_ref) scores a lower Brier than the calendar-month climatology on drought event questions.
+    origin: Prompt 11 Part C (pythia/tools/event_reference.py)
+    scope: {hazard: DR, metric: EVENT_OCCURRENCE, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_dr_event_ref, __ext_climatology]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: brier
+    comparison: __ext_dr_event_ref minus __ext_climatology
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: >-
+        Backtest (fixed split, today's database): Brier 0.0594 against climatology
+        0.138, interval clear of zero, but persistence 0.0525 beats it. Read as of
+        each forecast date on the live runs it does not beat climatology (0.256),
+        because GDACS drought alerts for the level month often reach the database
+        weeks later. Judged on live pairs from here.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: __ext_dr_event_ref, b: __ext_climatology, score_type: brier, hazard: DR, metric: EVENT_OCCURRENCE}
+
+  - id: tc_event_reference
+    title: Cyclone event reference against climatology
+    status: running
+    hypothesis: The basin-smoothed seasonal frequency with an ENSO adjustment by basin (__ext_tc_event_ref) scores a lower Brier than the calendar-month climatology on cyclone event questions.
+    origin: Prompt 11 Part D (pythia/tools/event_reference.py)
+    scope: {hazard: TC, metric: EVENT_OCCURRENCE, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_tc_event_ref, __ext_climatology]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: brier
+    comparison: __ext_tc_event_ref minus __ext_climatology
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: "Backtest from 2023: Brier 0.0165 against climatology 0.0166, interval spanning zero (skill +0.009 [-0.054, +0.065]); better calibrated than Fred above 50%."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: __ext_tc_event_ref, b: __ext_climatology, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE}
+
+  - id: phase3_proj_reference
+    title: Phase 3+ projection reference against climatology
+    status: running
+    hypothesis: The latest FEWS NET / IPC projection (else the latest figure), spread by its historical error (__ext_phase3_proj), scores a lower RPS than the 36-month history vector.
+    origin: Prompt 11 Part E (pythia/tools/phase3_reference.py)
+    scope: {hazard: DR, metric: PHASE3PLUS_IN_NEED, track: both}
+    unit: paired question
+    arms: {model_name: [__ext_phase3_proj, __ext_climatology]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-12-11", run_id: null}
+    metric: rps
+    comparison: __ext_phase3_proj minus __ext_climatology
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: "Backtest from 2024: RPS 0.0248 against climatology 0.0321 (-0.0073 [-0.0131, -0.0018]) and persistence 0.0276; worse than climatology on months that changed bucket. Projections assumed known three months ahead."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: __ext_phase3_proj, b: __ext_climatology, score_type: crps, hazard: DR, metric: PHASE3PLUS_IN_NEED}
+
+  - id: event_anchored_dr_t1
+    title: Anchored drought event forecast against the published one, Track 1 (shadow)
+    status: running
+    hypothesis: Blending the Track 1 drought event forecast with __ext_dr_event_ref (weight shrunk toward 0) lowers Brier.
+    origin: Prompt 11 Part F (pythia/tools/anchored_events.py)
+    scope: {hazard: DR, metric: EVENT_OCCURRENCE, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_bin_v1, ensemble_bayesmc_v2]}
+    flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: brier
+    comparison: ensemble_anchored_bin_v1 minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-04-15"
+      proposed: false
+      note: "Did not pass the Part F rule (backfill as of each forecast date: -0.0133 [-0.0552, +0.0272] on 207 pairs; the reference did not beat climatology read that way). If the live interval falls below zero, propose switching the published DR event Track 1 figure."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_bin_v1, b: ensemble_bayesmc_v2, score_type: brier, hazard: DR, metric: EVENT_OCCURRENCE, track: 1}
+
+  - id: event_anchored_dr_t2
+    title: Anchored drought event forecast against track2_flash, Track 2 (shadow)
+    status: running
+    hypothesis: Blending the Track 2 drought event forecast with __ext_dr_event_ref lowers Brier.
+    origin: Prompt 11 Part F (pythia/tools/anchored_events.py)
+    scope: {hazard: DR, metric: EVENT_OCCURRENCE, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_bin_v1, track2_flash]}
+    flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: brier
+    comparison: track2_anchored_bin_v1 minus track2_flash
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-04-15"
+      proposed: false
+      note: "Did not pass the Part F rule (backfill as of each forecast date: +0.0271 [-0.0065, +0.0659] on 113 pairs)."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: track2_anchored_bin_v1, b: track2_flash, score_type: brier, hazard: DR, metric: EVENT_OCCURRENCE, track: 2}
+
+  - id: event_anchored_tc_t1
+    title: Anchored cyclone event forecast against the published one, Track 1 (shadow)
+    status: running
+    hypothesis: Blending the Track 1 cyclone event forecast with __ext_tc_event_ref lowers Brier.
+    origin: Prompt 11 Part F (pythia/tools/anchored_events.py)
+    scope: {hazard: TC, metric: EVENT_OCCURRENCE, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_bin_v1, ensemble_bayesmc_v2]}
+    flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: brier
+    comparison: ensemble_anchored_bin_v1 minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-04-15"
+      proposed: false
+      note: "Backfill: -0.0457 [-0.0760, -0.0173] on 94 pairs, but the Part F rule also needs the reference to beat climatology on its test period, which it did not (skill +0.009 [-0.054, +0.065]); no switch."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_bin_v1, b: ensemble_bayesmc_v2, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE, track: 1}
+
+  - id: event_anchored_tc_t2
+    title: Anchored cyclone event forecast against track2_flash, Track 2 (shadow)
+    status: running
+    hypothesis: Blending the Track 2 cyclone event forecast with __ext_tc_event_ref lowers Brier.
+    origin: Prompt 11 Part F (pythia/tools/anchored_events.py)
+    scope: {hazard: TC, metric: EVENT_OCCURRENCE, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_bin_v1, track2_flash]}
+    flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: brier
+    comparison: track2_anchored_bin_v1 minus track2_flash
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-06-15"
+      proposed: false
+      note: "Backfill: +0.0061 [-0.0007, +0.0140] on 26 pairs; the reference failed its own test."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: track2_anchored_bin_v1, b: track2_flash, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE, track: 2}
+
+  - id: phase3_anchored_t2
+    title: Anchored Phase 3+ forecast against track2_flash, Track 2 (shadow)
+    status: running
+    hypothesis: Blending the Track 2 Phase 3+ forecast with __ext_phase3_proj lowers RPS.
+    origin: Prompt 11 Part F (pythia/tools/anchored_events.py)
+    scope: {hazard: DR, metric: PHASE3PLUS_IN_NEED, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_p3_v1, track2_flash]}
+    flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: track2_anchored_p3_v1 minus track2_flash
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_below_zero}
+      review_by: "2027-04-15"
+      proposed: false
+      note: "Did not pass the Part F rule (backfill as of each forecast date: -0.0017 [-0.0048, +0.0013] on 53 pairs). If the live interval falls below zero, propose switching the Track 2 figure."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: track2_anchored_p3_v1, b: track2_flash, score_type: crps, hazard: DR, metric: PHASE3PLUS_IN_NEED, track: 2}
+
+  - id: phase3_anchored_primary_live_t1
+    title: The published Phase 3+ figure against BayesMC, live, Track 1 (watch)
+    status: running
+    hypothesis: The anchored Phase 3+ aggregate (ensemble_anchored_p3_v1), published from the 13 January 2027 run, is not worse than ensemble_bayesmc_v2 on live DR/PHASE3PLUS_IN_NEED questions.
+    origin: "Prompt 11 Part F rule (Dec 2026), backfill as of each forecast date, -0.0071 [-0.0131, -0.0004] on 41 pairs; reference beat climatology on its test period"
+    scope: {hazard: DR, metric: PHASE3PLUS_IN_NEED, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_p3_v1, ensemble_bayesmc_v2]}
+    flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_p3_v1 minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 40, rule: interval_above_zero}
+      watch: true
+      on_trigger: "propose reverting the published DR/PHASE3PLUS_IN_NEED Track 1 figure to ensemble_bayesmc_v2"
+      review_by: "2027-09-15"
+      proposed: false
+      note: >-
+        A watch: the published figure switches by the dated override in
+        pythia/config.yaml (from windows opening 2027-02). After 40 live pairs,
+        an interval entirely above zero reads decide_now with the revert proposal.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_p3_v1, b: ensemble_bayesmc_v2, score_type: crps, hazard: DR, metric: PHASE3PLUS_IN_NEED, track: 1, window_from: "2027-02"}
+
+  - id: unasked_drought_statistical_only
+    title: Statistical-only drought event forecasts for countries the scanner did not ask about (proposal)
+    status: planned
+    hypothesis: Publishing __ext_dr_event_ref alone, labelled statistical only, for HS-list countries where it gives 30% or more and no drought event question was asked, would flag most unasked GDACS drought alerts with few false alarms.
+    origin: Prompt 11 Part G (pythia/tools/event_reference.py unasked_alerts)
+    scope: {hazard: DR, metric: EVENT_OCCURRENCE, track: none}
+    unit: country-month
+    arms: {column: null}
+    flag: {name: null, production: null}
+    first_run: {date: null, run_id: null}
+    metric: alerts flagged and false alarms at 30%
+    comparison: unasked alert months given 30% or more, against quiet unasked months given 30% or more
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: >-
+        A proposal, not a change. Read as of each forecast date (Aug-Nov 2026):
+        93 unasked alert months, 32 given 30% or more, 5 false alarms among 218
+        quiet ones; read on today's database, 257 of 320 and 2 false alarms over
+        twelve months. Readers that would show it: the risk index and map, the
+        country page, the questions index and the Interpreter's watchlist.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backtest
+    measure:
+      kind: count_sql
+      judged_in: "diagnostics/anchored_events/unasked_alerts.json (calibration chain)"
+      sql: |
+        SELECT 'reference_scored' AS arm, COUNT(DISTINCT question_id) FROM scores WHERE model_name = '__ext_dr_event_ref'
+      stamped_sql: "SELECT COUNT(*) FROM scores WHERE model_name = '__ext_dr_event_ref'"

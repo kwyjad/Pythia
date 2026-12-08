@@ -762,7 +762,8 @@ def _question_bundle_impl(
             primary_model = _pa.primary_for(
                 _pa.load_stamps(con), resolved_forecaster_run_id, question_id,
                 (question or {}).get("hazard_code"), (question or {}).get("metric"),
-                (question or {}).get("track"), names)
+                (question or {}).get("track"), names,
+                window=str((question or {}).get("window_start_date") or "")[:7] or None)
     except Exception:  # noqa: BLE001
         primary_model = None
 
