@@ -5009,7 +5009,9 @@ def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, An
 
         ace = [q for q in questions
                if _pl.lane_applies(q.get("hazard_code"), q.get("metric"))]
-        n_q = {"google": len(ace), "anthropic": sum(1 for q in ace if int(q.get("track") or 0) == 1)}
+        n_t1 = sum(1 for q in ace if int(q.get("track") or 0) == 1)
+        n_q = {"google": len(ace), "anthropic": n_t1}
+        n_by_track = {"google": {"1": n_t1, "2": len(ace) - n_t1}, "anthropic": {"1": n_t1}}
         con = connect(read_only=False)
         try:
             sel = select_for_run(
@@ -5017,7 +5019,7 @@ def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, An
                 candidates=list(_pl.BATCH3_LANES),
                 opus_fallback=[v for v, d in VARIANTS.items() if d.get("opus_fallback")],
                 hindcast_path=os.getenv("PYTHIA_HINDCAST_SUMMARY_PATH") or None,
-                is_test=_IS_TEST,
+                is_test=_IS_TEST, explore_cap_usd=_pl.lanes_explore_usd(), n_by_track=n_by_track,
             )
         finally:
             con.close()
@@ -5072,11 +5074,13 @@ async def _run_prompt_lanes(
     try:
         from forecaster.prompt_lanes import (
             LANE_BATCH_FAMILY,
+            auto_configured,
             build_variant_prompt,
             configured_lanes,
             lane_applies,
             lane_prompt_cache_key,
             lane_specs,
+            lanes_explore_usd,
             lanes_max_usd,
             order_for_cap,
             variant_data,
@@ -5132,7 +5136,9 @@ async def _run_prompt_lanes(
                     data_by_variant[v]["track_records"] = recs
         finally:
             con.close()
-        cap = lanes_max_usd()
+        # The gate's two budgets: gated lanes (PYTHIA_PROMPT_LANES_MAX_USD) and
+        # lanes with no evidence of their own (PYTHIA_PROMPT_LANES_EXPLORE_USD).
+        cap = lanes_max_usd() + (lanes_explore_usd() if auto_configured() else 0.0)
         _skipped: List[Dict[str, Any]] = []
         _pairs = order_for_cap(lane_specs(specs, track, lanes, skipped=_skipped))
         for _sk in _skipped:

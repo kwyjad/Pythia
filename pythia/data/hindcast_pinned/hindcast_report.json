@@ -7,31 +7,16 @@
       "eligible_questions": 111,
       "sources": 111,
       "variant_unbuildable": 0
-    },
-    "gemini-3.8-flash": {
-      "cutoff": null,
-      "source": null,
-      "eligible_question_horizons": 0,
-      "eligible_questions": 0,
-      "sources": 0,
-      "variant_unbuildable": 0,
-      "reason": "no documented knowledge cutoff: not eligible"
     }
   },
   "variants": [
-    "ace_v2a",
     "ace_v2b",
-    "ace_movecall",
-    "ace_dated",
-    "ace_hitrates",
-    "ace_blind_numbers",
-    "ace_blind_text",
-    "ace_short",
-    "ace_short_low"
+    "ace_count_history",
+    "ace_v3"
   ],
   "dating": {
     "sources": 111,
-    "cost_usd": 0.0,
+    "cost_usd": 1.6235479999999998,
     "failed": 0,
     "items": 4861,
     "check": {
@@ -41,46 +26,46 @@
       "method": "deterministic: quote found in the item, and a date the quote states agrees with the date assigned; a proxy for a human check, not a second model"
     }
   },
-  "hindcast_run_id": "hc_20261130T141510",
-  "jobs": 1110,
-  "estimated_usd": 57.56,
+  "hindcast_run_id": "hc_20261207T135623+hc_20261130T141510",
+  "jobs": 444,
+  "estimated_usd": 23.35,
   "run": {
-    "queued": 1110,
+    "queued": 255,
     "batches": 1,
-    "ok": 1109,
-    "failed": 1,
-    "estimated_usd": 57.5626
+    "ok": 255,
+    "failed": 0,
+    "estimated_usd": 13.3368
   },
   "blind_lanes": {
     "claude-opus-5-5": {
       "numbers_minus_full": {
-        "mean": 0.0013419521009716577,
-        "lo90": -0.0001479721650027058,
-        "hi90": 0.003193477306705237,
-        "n_pairs": 214,
-        "n_questions": 111
+        "mean": null,
+        "lo90": null,
+        "hi90": null,
+        "n_pairs": 0,
+        "n_questions": 0
       },
       "text_minus_full": {
-        "mean": 0.008400016916136115,
-        "lo90": 0.00453966892299702,
-        "hi90": 0.012432640361851518,
-        "n_pairs": 214,
-        "n_questions": 111
+        "mean": null,
+        "lo90": null,
+        "hi90": null,
+        "n_pairs": 0,
+        "n_questions": 0
       },
       "pool_minus_full": {
-        "mean": 0.0028043429108662223,
-        "lo90": 0.0007239849499660357,
-        "hi90": 0.005043033637048636,
-        "n_pairs": 214,
-        "n_questions": 111
+        "mean": null,
+        "lo90": null,
+        "hi90": null,
+        "n_pairs": 0,
+        "n_questions": 0
       },
       "error_corr_blind_lanes": {
-        "corr": 0.9038762200651558,
-        "n": 214
+        "corr": null,
+        "n": 0
       },
       "error_corr_full_prompt_pair": {
-        "corr": 0.8887788393077918,
-        "n": 214
+        "corr": 0.8569745239782404,
+        "n": 160
       }
     }
   }

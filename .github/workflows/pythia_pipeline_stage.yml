@@ -249,6 +249,10 @@ env:
   # scores and the newest hindcast, best first, within the cap.
   PYTHIA_PROMPT_LANES: "auto"
   PYTHIA_PROMPT_LANES_MAX_USD: "8"
+  # prompt 10b: every lane must not be worse than ref_pool_v2 on break months
+  # in its hindcast on that track; a lane with no evidence of its own (every
+  # flash lane, every live-only lane) runs only inside this explore budget.
+  PYTHIA_PROMPT_LANES_EXPLORE_USD: "1.5"
   PYTHIA_HINDCAST_SUMMARY_PATH: "diagnostics/hindcast_latest/hindcast_summary.csv"
   # Relative recalibration (Dec 2026, conflict batch 2 Part D,
   # pythia/tools/relative_recalibration.py): ACE/FATALITIES members corrected

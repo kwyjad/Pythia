@@ -123,3 +123,23 @@ def test_blind_rows_live(tmp_path):
     assert rows["numbers_minus_full"]["mean"] == pytest.approx(0.0)
     assert rows["text_minus_full"]["mean"] > 0 and rows["text_minus_full"]["n_pairs"] == 4
     assert any(k.startswith("error_corr_members:") for k in rows)
+
+
+def test_prompt_lanes_reports_the_gate_per_track(tmp_path):
+    con = _db(tmp_path)
+    from forecaster import lane_selection as ls
+
+    ls.ensure_tables(con)
+    dec = {"ace_v2b": {"live_on": ["anthropic"], "live_on_track": {"1": ["anthropic"], "2": []},
+                       "gate": {"1": {"status": "passes", "reason": "not worse"},
+                                "2": {"status": "fails", "reason": "worse than ref_pool_v2 on break months"}},
+                       "slots": [{"provider": "google", "track": "2", "reason": "worse than ref_pool_v2"}]}}
+    con.execute("INSERT INTO prompt_lane_selection (run_id, mode, lanes_json, opus_lanes_json, decisions_json, "
+                "cap_usd, projected_usd, created_at, is_test) VALUES ('fc_9', 'gated', '[]', '[]', ?, 8, 6, now(), FALSE)",
+                [json.dumps(dec)])
+    assert ef.lane_gate(con, "ace_v2b", 2) == ("fails", "worse than ref_pool_v2 on break months")
+    # A fixed lane is no longer live unconditionally once the gate exists.
+    assert ef.lane_live_status(con, "ace_v2b", "google", 2).startswith("not live on track 2")
+    assert ef.lane_live_status(con, "ace_v2b", "anthropic", 1).startswith("live on Opus on track 1")
+    rows = {r["variant"]: r for r in ef.lane_rows(con)}
+    assert "track 2: fails" in rows["ace_v2b"]["gate"]

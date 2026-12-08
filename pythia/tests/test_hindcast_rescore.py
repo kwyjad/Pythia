@@ -114,3 +114,41 @@ def test_summary_columns_carry_the_rescore_columns():
     for c in ("rps_ref_pool", "minus_ref_pool_v2", "anchored_v1_minus_ref_pool", "vs_control_breaks",
               "leak_verdict"):
         assert c in SUMMARY_COLUMNS
+    for c in ("vs_ref_pool_v2_breaks", "vs_ref_pool_v2_breaks_lo90", "vs_ref_pool_v2_stays_n",
+              "anchored_v2_vs_ref_pool_v2_breaks", "anchored_v2_vs_ref_pool_v2_stays"):
+        assert c in SUMMARY_COLUMNS
+
+
+class _FakeRefs:
+    """Level bucket 0 everywhere: an outcome in bucket 0 is a stay, in bucket
+    3 a break. ref_pool puts its mass on the outcome; ref_pool_v2 too."""
+
+    def pools(self, iso3, window, fdate):
+        return {"ref_pool": {1: [0.25, 0.25, 0.25, 0.25]}, "ref_pool_v2": {1: [0.25, 0.25, 0.25, 0.25]}}
+
+    def level_bucket(self, iso3, window, fdate):
+        return 0
+
+    def live(self, *a):
+        return None
+
+
+def test_breaks_are_measured_against_ref_pool_v2_too():
+    from datetime import date
+
+    cells = {}
+    for i in range(24):
+        j = 3 if i % 2 else 0  # half breaks, half stays
+        # The lane puts everything on bucket 0: right on stays, badly wrong on breaks.
+        cells[(f"q{i}", 1, "m", "r", 1, "sm")] = {
+            "qid": f"q{i}", "h": 1, "model": "m", "run": "r", "track": 1, "src_model": "sm", "j": j,
+            "fdate": date(2026, 7, 15), "cutoff": "2026-06", "iso3": "AAA", "window": f"2026-{(i % 4) + 8:02d}",
+            "p": {"control": [0.25, 0.25, 0.25, 0.25], "ace_v2b": [1.0, 0.0, 0.0, 0.0]}}
+    out = hr.rescore_groups(None, cells, refs=_FakeRefs())
+    g = out[("ace_v2b", "m", 1)]
+    assert g["vs_ref_pool_v2_breaks_n"] == 12 and g["vs_ref_pool_v2_stays_n"] == 12
+    assert g["vs_ref_pool_v2_breaks"] > 0 and g["vs_ref_pool_v2_breaks_lo90"] > 0
+    assert g["vs_ref_pool_v2_stays"] < 0
+    assert g["anchored_v2_vs_ref_pool_v2_breaks_n"] == 12
+    md = hr.render_md([{"variant": "ace_v2b", "model": "m", "track": 1, **g}], {})
+    assert "lane - ref pool v2, breaks" in md

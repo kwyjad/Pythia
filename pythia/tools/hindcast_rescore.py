@@ -38,8 +38,10 @@ the anchor was right. The old one-line flag is replaced by a verdict:
 or ``cannot tell (...)``, the reason in brackets (``n too small`` below
 :data:`MIN_N` pairs in a class). Under ten pairs a cell is never called.
 
-Part D: the variant minus the control and the variant minus the reference
-pool, all months / breaks only / stays only (``conflict_breaks``).
+Part D: the variant minus the control and the variant minus each reference
+pool (``ref_pool`` and, since prompt 10b, ``ref_pool_v2``, the pool Fred
+publishes), and the anchored v2 lane minus ``ref_pool_v2``, all months /
+breaks only / stays only (``conflict_breaks``).
 """
 
 from __future__ import annotations
@@ -78,6 +80,16 @@ RESCORE_COLUMNS = [
     "vs_control_stays", "vs_control_stays_lo90", "vs_control_stays_hi90", "vs_control_stays_n",
     "vs_ref_pool_breaks", "vs_ref_pool_breaks_lo90", "vs_ref_pool_breaks_hi90", "vs_ref_pool_breaks_n",
     "vs_ref_pool_stays", "vs_ref_pool_stays_lo90", "vs_ref_pool_stays_hi90", "vs_ref_pool_stays_n",
+    # prompt 10b Part B: the lane, and the anchored v2 lane, against the pool
+    # Fred publishes (ref_pool_v2) on breaks and stays. The live lane gate
+    # (forecaster/lane_selection.py) reads vs_ref_pool_v2_breaks.
+    "vs_ref_pool_v2_breaks", "vs_ref_pool_v2_breaks_lo90", "vs_ref_pool_v2_breaks_hi90",
+    "vs_ref_pool_v2_breaks_n",
+    "vs_ref_pool_v2_stays", "vs_ref_pool_v2_stays_lo90", "vs_ref_pool_v2_stays_hi90", "vs_ref_pool_v2_stays_n",
+    "anchored_v2_vs_ref_pool_v2_breaks", "anchored_v2_vs_ref_pool_v2_breaks_lo90",
+    "anchored_v2_vs_ref_pool_v2_breaks_hi90", "anchored_v2_vs_ref_pool_v2_breaks_n",
+    "anchored_v2_vs_ref_pool_v2_stays", "anchored_v2_vs_ref_pool_v2_stays_lo90",
+    "anchored_v2_vs_ref_pool_v2_stays_hi90", "anchored_v2_vs_ref_pool_v2_stays_n",
     "leak_verdict",
 ]
 
@@ -370,18 +382,22 @@ def rescore_groups(con, cells: Mapping[Tuple, Dict[str, Any]], refs: Optional[_R
         d2: Dict[str, list] = defaultdict(list)
         vc: Dict[str, list] = defaultdict(list)
         vr: Dict[str, list] = defaultdict(list)
+        vr2: Dict[str, list] = defaultdict(list)
         for p, a, c0, b1, b2 in zip(pairs, rv, rc, r1, r2):
             d1[p["qid"]].append(a - b1)
             d2[p["qid"]].append(a - b2)
             vc[p["qid"]].append((a - c0, p["cls"]))
             vr[p["qid"]].append((a - b1, p["cls"]))
+            vr2[p["qid"]].append((a - b2, p["cls"]))
         a1, w1 = anchored_loo(pairs, "ref_pool")
         a2, w2 = anchored_loo(pairs, "ref_pool_v2")
         ad1: Dict[str, list] = defaultdict(list)
         ad2: Dict[str, list] = defaultdict(list)
+        av2: Dict[str, list] = defaultdict(list)
         for i, p in enumerate(pairs):
             ad1[p["qid"]].append(a1[i] - r1[i])
             ad2[p["qid"]].append(a2[i] - r2[i])
+            av2[p["qid"]].append((a2[i] - r2[i], p["cls"]))
         m1, l1, h1 = _ci(d1)
         m2, l2, h2 = _ci(d2)
         am1, al1, ah1 = _ci(ad1)
@@ -401,6 +417,8 @@ def rescore_groups(con, cells: Mapping[Tuple, Dict[str, Any]], refs: Optional[_R
         }
         row.update(cb.flatten("vs_control", cb.split_paired(vc, ci=_ci)))
         row.update(cb.flatten("vs_ref_pool", cb.split_paired(vr, ci=_ci)))
+        row.update(cb.flatten("vs_ref_pool_v2", cb.split_paired(vr2, ci=_ci)))
+        row.update(cb.flatten("anchored_v2_vs_ref_pool_v2", cb.split_paired(av2, ci=_ci)))
         out[key] = row
     return out
 
@@ -700,16 +718,27 @@ def render_md(rows: Sequence[Mapping[str, Any]], leaks: Mapping[Tuple, Dict[str,
                 f"{ci(r.get('minus_ref_pool_v2'), r.get('minus_ref_pool_v2_lo90'), r.get('minus_ref_pool_v2_hi90'))} | "
                 f"{ci(r.get('anchored_v1_minus_ref_pool'), r.get('anchored_v1_lo90'), r.get('anchored_v1_hi90'))} | "
                 f"{ci(r.get('anchored_v2_minus_ref_pool_v2'), r.get('anchored_v2_lo90'), r.get('anchored_v2_hi90'))} |")
+        def sp(r, pre, k):
+            return ci(r.get(f"{pre}_{k}"), r.get(f"{pre}_{k}_lo90"), r.get(f"{pre}_{k}_hi90"), r.get(f"{pre}_{k}_n"))
+
         lines += ["", "Breaks only (the month left the level month's bucket) and stays only:", "",
                   "| lane | model | lane - control, breaks | stays | lane - ref pool, breaks | stays |",
                   "|---|---|---|---|---|---|"]
         for r in sorted(sel, key=lambda r: (r["model"], r["variant"])):
             lines.append(
-                f"| {r['variant']} | {r['model']} | "
-                f"{ci(r.get('vs_control_breaks'), r.get('vs_control_breaks_lo90'), r.get('vs_control_breaks_hi90'), r.get('vs_control_breaks_n'))} | "
-                f"{ci(r.get('vs_control_stays'), r.get('vs_control_stays_lo90'), r.get('vs_control_stays_hi90'), r.get('vs_control_stays_n'))} | "
-                f"{ci(r.get('vs_ref_pool_breaks'), r.get('vs_ref_pool_breaks_lo90'), r.get('vs_ref_pool_breaks_hi90'), r.get('vs_ref_pool_breaks_n'))} | "
-                f"{ci(r.get('vs_ref_pool_stays'), r.get('vs_ref_pool_stays_lo90'), r.get('vs_ref_pool_stays_hi90'), r.get('vs_ref_pool_stays_n'))} |")
+                f"| {r['variant']} | {r['model']} | {sp(r, 'vs_control', 'breaks')} | "
+                f"{sp(r, 'vs_control', 'stays')} | {sp(r, 'vs_ref_pool', 'breaks')} | "
+                f"{sp(r, 'vs_ref_pool', 'stays')} |")
+        lines += ["", "Against the pool Fred publishes (`ref_pool_v2`), breaks and stays. The live lane gate "
+                  "reads the lane's breaks column: a lane whose interval lies entirely above zero does not "
+                  "run live on this track.", "",
+                  "| lane | model | lane - ref pool v2, breaks | stays | anchored v2 lane - ref pool v2, breaks "
+                  "| stays |", "|---|---|---|---|---|---|"]
+        for r in sorted(sel, key=lambda r: (r["model"], r["variant"])):
+            lines.append(
+                f"| {r['variant']} | {r['model']} | {sp(r, 'vs_ref_pool_v2', 'breaks')} | "
+                f"{sp(r, 'vs_ref_pool_v2', 'stays')} | {sp(r, 'anchored_v2_vs_ref_pool_v2', 'breaks')} | "
+                f"{sp(r, 'anchored_v2_vs_ref_pool_v2', 'stays')} |")
         lines.append("")
     lines += ["## Leak diagnostic (control minus live)", ""]
     for (model, track), lk in sorted(leaks.items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):

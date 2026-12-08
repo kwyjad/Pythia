@@ -3,29 +3,34 @@
 # Licensed under the Pythia Non-Commercial Public License v1.0.
 # See the LICENSE file in the project root for details.
 
-"""Which prompt lanes run live this month (Dec 2026, conflict batch 3).
+"""Which prompt lanes run live this month (Dec 2026, conflict batch 3; gate
+added by prompt 10b).
 
-``PYTHIA_PROMPT_LANES=auto`` keeps ``ace_v2a`` and ``ace_v2b`` and adds batch 3
-variants by one rule, recomputed every forecast run so nobody has to act:
+``PYTHIA_PROMPT_LANES=auto`` chooses, every forecast run, which lanes run on
+which model and track, so nobody has to act:
 
-1. Evidence for a variant is its paired RPS difference from ``ace_v2b`` on
-   the same model, question and horizon: LIVE lane scores where a model has 30
-   or more such pairs, else the newest HINDCAST (``hindcast_summary``, loaded
-   from the hindcast workflow's artifact by the forecast stage).
-2. If the hindcast has fewer than ``MIN_PAIRS`` (30) paired question-horizons
-   against ``ace_v2b`` on every model, it cannot rank: every variant runs on
-   the flash model and only the variants marked ``opus_fallback``
-   (``ace_movecall``, ``ace_short`` and its lower-effort sub-arm) on Opus.
-3. Otherwise a variant passes when its difference from ``ace_v2b`` is NOT
-   entirely worse than zero at 90% (the interval's low end is at or below 0).
-   Passing variants run on the flash model; on Opus only where its Opus
-   evidence passes. They are admitted best first (lowest mean difference)
-   until the projected spend reaches ``PYTHIA_PROMPT_LANES_MAX_USD``.
+1. The GATE (prompt 10b). Every lane, ``ace_v2a`` and ``ace_v2b`` included,
+   may run on a track only if its hindcast on that track is not worse than
+   ``ref_pool_v2``, the pool Fred publishes, on break months: the lane minus
+   ``ref_pool_v2`` 90% interval's low end at or below zero
+   (``hindcast_rescore``'s ``vs_ref_pool_v2_breaks``). A lane whose interval
+   lies entirely above zero is excluded on that track, whatever its rank.
+   Comparing lanes with ``ace_v2b`` alone let lanes run that all lose to what
+   Fred publishes (7 Dec 2026 hindcast, Track 1).
+2. A lane that passes runs on the model the hindcast was made on (Opus; the
+   Claude member carries lanes on Track 1 only), admitted best first by its
+   paired RPS difference from ``ace_v2b`` (live lane scores where a model has
+   30 pairs, else the hindcast) until the projected spend reaches
+   ``PYTHIA_PROMPT_LANES_MAX_USD``.
+3. A lane with no evidence of its own on a (model, track) — every flash lane,
+   since the flash model has no documented knowledge cutoff and is never
+   hindcast, and every live-only lane — may run only inside
+   ``PYTHIA_PROMPT_LANES_EXPLORE_USD`` (USD 1.5), cheapest model first, lanes
+   that passed the gate on another model before lanes with no evidence.
 
-A variant that fails live evidence therefore drops out on the next run
-without anyone acting. The decision and its reason per variant are stored in
-``prompt_lane_selection`` (one row per forecaster run: a collect stage reads
-the decision its submit stage made, so the two can never disagree) and
+The decision and its reason per lane, model and track are stored in
+``prompt_lane_selection`` (``decisions_json``, ``gate_json``; one row per
+forecaster run: a collect stage reads the decision its submit stage made) and
 written to ``diagnostics/prompt_lane_selection__<run>.json``.
 """
 
@@ -45,6 +50,19 @@ SELECTION_TABLE = "prompt_lane_selection"
 HINDCAST_TABLE = "hindcast_summary"
 MIN_PAIRS = 30
 FIXED_LANES = ("ace_v2a", "ace_v2b")
+#: The gate (prompt 10b): the hindcast's lane minus ref_pool_v2 on break months.
+GATE_COMPARISON = "ref_pool_v2_breaks"
+#: Below this many break pairs a hindcast is not evidence for the gate
+#: (``conflict_breaks.MIN_PAIRS``).
+GATE_MIN_PAIRS = 10
+TRACKS = ("1", "2")
+#: Which models carry lanes on which track (``prompt_lanes.lane_specs``): the
+#: flash model on both (Track 1 member, Track 2 model), the Claude member on
+#: Track 1 only.
+PROVIDERS_ON_TRACK = {"1": ("google", "anthropic"), "2": ("google",)}
+#: ``PYTHIA_PROMPT_LANES_EXPLORE_USD``: what lanes with no hindcast evidence of
+#: their own may spend per run.
+DEFAULT_EXPLORE_USD = 1.5
 FLASH = "google"
 OPUS = "anthropic"
 #: Per-call cost estimates when the database has no spd_v2 call to price from
@@ -97,6 +115,12 @@ def ensure_tables(con) -> None:
             hindcast_run_id TEXT, cap_usd DOUBLE, projected_usd DOUBLE,
             created_at TIMESTAMP, is_test BOOLEAN DEFAULT FALSE)"""
     )
+    # prompt 10b: the gate per lane and track, and the explore budget.
+    for col, typ in (("gate_json", "TEXT"), ("explore_cap_usd", "DOUBLE"), ("live_on_track_json", "TEXT")):
+        try:
+            con.execute(f"ALTER TABLE {SELECTION_TABLE} ADD COLUMN IF NOT EXISTS {col} {typ}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def load_hindcast_summary_file(con, path: str, gh_run_id: Optional[str] = None) -> int:
@@ -131,6 +155,10 @@ def load_hindcast_summary_file(con, path: str, gh_run_id: Optional[str] = None) 
         for comp, d, lo, hi, np_ in (
             ("control", "rps_diff_vs_control", "lo90", "hi90", "n_eligible_pairs"),
             ("ace_v2b", "rps_diff_vs_v2b", "v2b_lo90", "v2b_hi90", "n_pairs_vs_v2b"),
+            (GATE_COMPARISON, "vs_ref_pool_v2_breaks", "vs_ref_pool_v2_breaks_lo90",
+             "vs_ref_pool_v2_breaks_hi90", "vs_ref_pool_v2_breaks_n"),
+            ("ref_pool_v2_stays", "vs_ref_pool_v2_stays", "vs_ref_pool_v2_stays_lo90",
+             "vs_ref_pool_v2_stays_hi90", "vs_ref_pool_v2_stays_n"),
         ):
             if _f(r.get(d)) is None:
                 continue
@@ -221,104 +249,200 @@ def _hindcast_by(rows: Sequence[Mapping[str, Any]]) -> Dict[Tuple[str, str], Dic
     return out
 
 
+def _gate_by(rows: Sequence[Mapping[str, Any]]) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """``{(variant, track): row}``: the hindcast's lane minus ``ref_pool_v2`` on
+    break months, per track (1 or 2), the row with the most break pairs where
+    several models or runs carry one."""
+    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for r in rows:
+        if r.get("comparison") != GATE_COMPARISON or str(r.get("track")) not in TRACKS:
+            continue
+        key = (str(r.get("variant")), str(r.get("track")))
+        if key not in out or int(r.get("n_pairs") or 0) > int(out[key].get("n_pairs") or 0):
+            out[key] = dict(r)
+    return out
+
+
+def gate_verdict(row: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The gate for one (variant, track): ``passes`` when the hindcast's
+    lane-minus-``ref_pool_v2`` interval on break months reaches zero or below,
+    ``fails`` when it lies entirely above zero, ``no_evidence`` when there is
+    no such interval or it rests on fewer than :data:`GATE_MIN_PAIRS` pairs."""
+    if not row:
+        return {"status": "no_evidence", "reason": "no hindcast against ref_pool_v2 on break months"}
+    n = int(row.get("n_pairs") or 0)
+    lo, mean, hi = _f(row.get("lo90")), _f(row.get("rps_diff")), _f(row.get("hi90"))
+    base = {"model": row.get("model"), "provider": _provider_of(str(row.get("model"))), "n_breaks": n,
+            "mean": mean, "lo90": lo, "hi90": hi}
+    if n < GATE_MIN_PAIRS or lo is None:
+        return {**base, "status": "no_evidence",
+                "reason": f"hindcast against ref_pool_v2 rests on {n} break pairs (under {GATE_MIN_PAIRS})"}
+    if lo > 0:
+        return {**base, "status": "fails",
+                "reason": f"worse than ref_pool_v2 on break months at 90% ({mean:+.4f} [{lo:+.4f}, {hi:+.4f}], "
+                          f"n={n})"}
+    return {**base, "status": "passes",
+            "reason": f"not worse than ref_pool_v2 on break months at 90% ({mean:+.4f} [{lo:+.4f}, "
+                      f"{hi:+.4f}], n={n})"}
+
+
+def _n_by_track(n_questions: Mapping[str, int],
+                n_by_track: Optional[Mapping[str, Mapping[str, int]]]) -> Dict[str, Dict[str, int]]:
+    if n_by_track:
+        return {p: {str(t): int(v) for t, v in d.items()} for p, d in n_by_track.items()}
+    # The forecaster's old shape: flash = every ACE/FATALITIES question, Opus =
+    # the Track 1 ones.
+    t1 = int(n_questions.get(OPUS, 0))
+    return {FLASH: {"1": t1, "2": max(0, int(n_questions.get(FLASH, 0)) - t1)}, OPUS: {"1": t1}}
+
+
 def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, Any]],
            live: Mapping[Tuple[str, str], Mapping[str, Any]], call_usd: Mapping[str, float],
            n_questions: Mapping[str, int], cap_usd: float,
-           opus_fallback: Iterable[str], live_only: Iterable[str] = ()) -> Dict[str, Any]:
-    """The lanes to run and why, per variant (pure)."""
+           opus_fallback: Iterable[str] = (), live_only: Iterable[str] = (),
+           explore_cap_usd: Optional[float] = None,
+           n_by_track: Optional[Mapping[str, Mapping[str, int]]] = None) -> Dict[str, Any]:
+    """The lanes to run, per track and model, and why (pure).
+
+    Every lane, ``ace_v2a`` and ``ace_v2b`` included, passes a GATE per track:
+    its hindcast on that track must not be worse than ``ref_pool_v2`` (what Fred
+    publishes) on break months, the 90% interval the test (low end at or below
+    zero). A lane that fails is excluded on that track on every model. A lane
+    that passes runs on the model the hindcast was made on (Opus; Track 1 only,
+    since only the Claude member carries lanes there), admitted best first by
+    its paired difference from ``ace_v2b`` against ``cap_usd``. A lane with no
+    evidence of its own on a (model, track), which includes every flash lane
+    (the flash model has no documented knowledge cutoff, so it is never
+    hindcast) and every live-only lane, may run only inside ``explore_cap_usd``
+    (:data:`DEFAULT_EXPLORE_USD`), cheapest model first; lanes that passed the
+    gate on another model are explored before lanes with no evidence at all.
+    """
+    explore_cap = DEFAULT_EXPLORE_USD if explore_cap_usd is None else float(explore_cap_usd)
     live_only_set = set(live_only)
     hc = _hindcast_by(hindcast_rows)
-    can_rank = any(int(r.get("n_pairs") or 0) >= MIN_PAIRS for r in hc.values())
-    opus_fb = set(opus_fallback)
+    gate = _gate_by(hindcast_rows)
+    nbt = _n_by_track(n_questions, n_by_track)
+    all_variants = list(FIXED_LANES) + [v for v in candidates if v not in FIXED_LANES]
+    order = {v: i for i, v in enumerate(all_variants)}
     decisions: Dict[str, Dict[str, Any]] = {}
-    ranked: List[Tuple[float, str, List[str]]] = []
-    for i, v in enumerate(candidates):
-        d: Dict[str, Any] = {"variant": v}
-        models: List[str] = []
-        if not can_rank:
-            models = [FLASH] + ([OPUS] if v in opus_fb else [])
-            d.update({"evidence": "none", "verdict": "fallback",
-                      "reason": f"hindcast cannot rank (under {MIN_PAIRS} paired question-horizons "
-                                "against ace_v2b): runs on the flash model"
-                                + (" and Opus" if v in opus_fb else "")})
-            ranked.append((float(i), v, models))
-            decisions[v] = d
-            continue
-        best_mean = None
-        per_model = {}
+    main_slots: List[Tuple[float, int, str, str, str]] = []
+    explore_slots: List[Tuple[float, int, float, int, str, str, str]] = []
+    for v in all_variants:
+        d: Dict[str, Any] = {"variant": v, "gate": {}, "slots": []}
+        # Ranking among lanes that pass: the paired difference from ace_v2b
+        # (live where a model has MIN_PAIRS pairs, else the hindcast).
+        per_model: Dict[str, Dict[str, Any]] = {}
+        best_mean: Optional[float] = 0.0 if v == "ace_v2b" else None
         for prov in (FLASH, OPUS):
-            ev = live.get((v, prov))
-            src = "live"
+            ev, src = live.get((v, prov)), "live"
             if not ev or int(ev.get("n_pairs") or 0) < MIN_PAIRS:
-                ev = hc.get((v, prov))
-                src = "hindcast"
+                ev, src = hc.get((v, prov)), "hindcast"
             if not ev or int(ev.get("n_pairs") or 0) < MIN_PAIRS:
                 continue
             lo = ev.get("lo90") if ev.get("lo90") is not None else ev.get("lo")
             mean = ev.get("mean") if ev.get("mean") is not None else ev.get("rps_diff")
-            ok = lo is None or float(lo) <= 0.0
-            per_model[prov] = {"source": src, "mean": mean, "lo90": lo,
-                               "hi90": ev.get("hi90"), "n_pairs": int(ev.get("n_pairs") or 0),
-                               "passes": ok}
-            if ok and mean is not None:
+            per_model[prov] = {"source": src, "mean": mean, "lo90": lo, "hi90": ev.get("hi90"),
+                               "n_pairs": int(ev.get("n_pairs") or 0)}
+            if mean is not None:
                 best_mean = float(mean) if best_mean is None else min(best_mean, float(mean))
         d["evidence"] = per_model
-        passing = [p for p, e in per_model.items() if e["passes"]]
-        if not per_model and v in live_only_set:
-            # A live-only variant (no hindcast is possible) runs on the flash
-            # model, ranked last, until it has its own live pairs.
-            models = [FLASH]
-            d.update({"verdict": "gathering", "reason": "live only: no hindcast is possible; runs on the "
-                      f"flash model until it has {MIN_PAIRS} live paired question-horizons"})
-            ranked.append((float("inf"), v, models))
-            decisions[v] = d
-            continue
-        if not per_model:
-            d.update({"verdict": "excluded",
-                      "reason": f"no model has {MIN_PAIRS} paired question-horizons against ace_v2b"})
-        elif not passing:
-            d.update({"verdict": "excluded",
-                      "reason": "entirely worse than ace_v2b at 90% on every model with evidence"})
-        else:
-            # Passing variants run on the flash model; on Opus only where its
-            # own Opus evidence passes.
-            models = [FLASH] + ([OPUS] if per_model.get(OPUS, {}).get("passes") else [])
-            d.update({"verdict": "passes", "reason": "not entirely worse than ace_v2b at 90%"})
-            ranked.append((best_mean if best_mean is not None else 0.0, v, models))
+        d["rank_key"] = best_mean
+        rank_key = best_mean if best_mean is not None else float("inf")
+        for t in TRACKS:
+            g = gate_verdict(gate.get((v, t)))
+            d["gate"][t] = g
+            for prov in PROVIDERS_ON_TRACK[t]:
+                n = int(nbt.get(prov, {}).get(t, 0))
+                if n <= 0:
+                    continue
+                cost = n * float(call_usd.get(prov, DEFAULT_CALL_USD.get(prov, 0.0)))
+                slot = {"provider": prov, "track": t, "n_questions": n, "cost_usd": round(cost, 3)}
+                if g["status"] == "fails":
+                    slot.update({"pool": "excluded", "admitted": False, "reason": g["reason"]})
+                elif g["status"] == "passes" and g.get("provider") == prov:
+                    slot.update({"pool": "main", "reason": g["reason"]})
+                    main_slots.append((rank_key, order[v], v, prov, t))
+                else:
+                    if g["status"] == "passes":
+                        why = (f"no hindcast of its own on this model ({g['reason']} on {g.get('model')}): "
+                               "explore budget only")
+                        prio = 0
+                    elif v in live_only_set:
+                        why = "live only: no hindcast is possible; explore budget only"
+                        prio = 1
+                    else:
+                        why = g["reason"] + "; explore budget only"
+                        prio = 1
+                    slot.update({"pool": "explore", "reason": why})
+                    explore_slots.append((cost / max(n, 1), prio, rank_key, order[v], v, prov, t))
+                d["slots"].append(slot)
         decisions[v] = d
-    ranked.sort(key=lambda t: (t[0], candidates.index(t[1])))
-    # Admission, best first, against the cap. The fixed lanes are paid first.
-    spend = (n_questions.get(FLASH, 0) * call_usd.get(FLASH, 0.0) * len(FIXED_LANES)
-             + n_questions.get(OPUS, 0) * call_usd.get(OPUS, 0.0))
-    lanes: List[str] = list(FIXED_LANES)
-    opus_lanes: List[str] = ["ace_v2b"]
+
+    def _slot(v: str, prov: str, t: str) -> Dict[str, Any]:
+        return next(s for s in decisions[v]["slots"] if s["provider"] == prov and s["track"] == t)
+
+    # Main budget: gated lanes on their own model, best first.
+    main_slots.sort()
+    spend = 0.0
     rank = 0
-    for _score, v, models in ranked:
-        rank += 1
-        decisions[v]["rank"] = rank
-        admitted = []
-        for prov in (FLASH, OPUS):
-            if prov not in models:
-                continue
-            c = n_questions.get(prov, 0) * call_usd.get(prov, 0.0)
-            if spend + c > cap_usd:
-                decisions[v].setdefault("dropped_by_cap", []).append(prov)
-                continue
-            spend += c
-            admitted.append(prov)
-        if FLASH in admitted or OPUS in admitted:
+    ranked_seen: List[str] = []
+    for _k, _o, v, prov, t in main_slots:
+        if v not in ranked_seen:
+            rank += 1
+            ranked_seen.append(v)
+            decisions[v]["rank"] = rank
+        s = _slot(v, prov, t)
+        if spend + s["cost_usd"] > cap_usd:
+            s.update({"admitted": False, "reason": s["reason"] + f"; projected spend would pass the "
+                      f"${cap_usd:.2f} cap"})
+            continue
+        spend += s["cost_usd"]
+        s["admitted"] = True
+    # Explore budget: cheapest model first, lanes that passed elsewhere first.
+    explore_slots.sort()
+    xspend = 0.0
+    for _c, _p, _k, _o, v, prov, t in explore_slots:
+        s = _slot(v, prov, t)
+        if xspend + s["cost_usd"] > explore_cap:
+            s.update({"admitted": False, "reason": s["reason"] + f"; the ${explore_cap:.2f} explore budget "
+                      "is spent"})
+            continue
+        xspend += s["cost_usd"]
+        s["admitted"] = True
+
+    live_on_track: Dict[str, Dict[str, List[str]]] = {}
+    lanes: List[str] = []
+    opus_lanes: List[str] = []
+    for v in all_variants:
+        d = decisions[v]
+        on: Dict[str, List[str]] = {t: [] for t in TRACKS}
+        for s in d["slots"]:
+            if s.get("admitted"):
+                on[s["track"]].append(s["provider"])
+        live_on_track[v] = on
+        d["live_on_track"] = on
+        d["live_on"] = sorted({p for ps in on.values() for p in ps})
+        if d["live_on"]:
             lanes.append(v)
-        if OPUS in admitted:
+        if OPUS in on.get("1", []):
             opus_lanes.append(v)
-        decisions[v]["live_on"] = admitted
-        if not admitted:
-            decisions[v]["verdict"] = "dropped_by_cap"
-            decisions[v]["reason"] = (decisions[v].get("reason", "") +
-                                      f"; projected spend would pass the ${cap_usd:.2f} cap")
-    for v, d in decisions.items():
-        d.setdefault("live_on", [])
-    return {"mode": "ranked" if can_rank else "fallback", "lanes": lanes, "opus_lanes": opus_lanes,
-            "decisions": decisions, "projected_usd": round(spend, 2), "cap_usd": cap_usd}
+        pools = {s["pool"] for s in d["slots"] if s.get("admitted")}
+        if "main" in pools:
+            d["verdict"] = "passes"
+        elif "explore" in pools:
+            d["verdict"] = "explore"
+        elif d["slots"] and all(s["pool"] == "excluded" for s in d["slots"]):
+            d["verdict"] = "excluded"
+        else:
+            d["verdict"] = "dropped_by_cap"
+        d["reason"] = "; ".join(
+            f"track {s['track']} {('flash' if s['provider'] == FLASH else 'Opus')}: "
+            f"{'runs' if s.get('admitted') else 'does not run'} ({s['pool']}): {s['reason']}"
+            for s in d["slots"]) or "no question this lane could run on"
+    return {"mode": "gated" if gate else "no_gate_evidence", "lanes": lanes, "opus_lanes": opus_lanes,
+            "live_on_track": live_on_track, "decisions": decisions,
+            "projected_usd": round(spend + xspend, 2), "main_usd": round(spend, 2),
+            "explore_usd": round(xspend, 2), "cap_usd": cap_usd, "explore_cap_usd": explore_cap}
 
 
 # ---------------------------------------------------------------------------
@@ -353,16 +477,29 @@ def call_cost_estimates(con) -> Dict[str, float]:
 def load_selection(con, run_id: str) -> Optional[Dict[str, Any]]:
     if not _table_exists(con, SELECTION_TABLE):
         return None
+    cols = {r[0] for r in con.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = ?", [SELECTION_TABLE]
+    ).fetchall()}
+    extra = [c for c in ("gate_json", "explore_cap_usd", "live_on_track_json") if c in cols]
     row = con.execute(
-        f"SELECT mode, lanes_json, opus_lanes_json, decisions_json, hindcast_run_id, cap_usd, projected_usd "
+        f"SELECT mode, lanes_json, opus_lanes_json, decisions_json, hindcast_run_id, cap_usd, projected_usd"
+        f"{''.join(', ' + c for c in extra)} "
         f"FROM {SELECTION_TABLE} WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
         [run_id],
     ).fetchone()
     if not row:
         return None
-    return {"mode": row[0], "lanes": json.loads(row[1] or "[]"), "opus_lanes": json.loads(row[2] or "[]"),
-            "decisions": json.loads(row[3] or "{}"), "hindcast_run_id": row[4], "cap_usd": row[5],
-            "projected_usd": row[6], "run_id": run_id}
+    out = {"mode": row[0], "lanes": json.loads(row[1] or "[]"), "opus_lanes": json.loads(row[2] or "[]"),
+           "decisions": json.loads(row[3] or "{}"), "hindcast_run_id": row[4], "cap_usd": row[5],
+           "projected_usd": row[6], "run_id": run_id}
+    got = dict(zip(extra, row[7:]))
+    if got.get("gate_json"):
+        out["gate"] = json.loads(got["gate_json"])
+    if got.get("explore_cap_usd") is not None:
+        out["explore_cap_usd"] = got["explore_cap_usd"]
+    if got.get("live_on_track_json"):
+        out["live_on_track"] = json.loads(got["live_on_track_json"])
+    return out
 
 
 def latest_selection(con) -> Optional[Dict[str, Any]]:
@@ -392,8 +529,10 @@ def _hindcast_source(hindcast_path: Optional[str]) -> Dict[str, Any]:
 
 
 def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd: float,
-                   candidates: Sequence[str], opus_fallback: Iterable[str],
-                   hindcast_path: Optional[str] = None, is_test: bool = False) -> Dict[str, Any]:
+                   candidates: Sequence[str], opus_fallback: Iterable[str] = (),
+                   hindcast_path: Optional[str] = None, is_test: bool = False,
+                   explore_cap_usd: Optional[float] = None,
+                   n_by_track: Optional[Mapping[str, Mapping[str, int]]] = None) -> Dict[str, Any]:
     """The run's selection: the stored one when this run already chose (a
     collect stage), else decided now and stored."""
     ensure_tables(con)
@@ -414,14 +553,20 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
     sel = decide(candidates=candidates, hindcast_rows=hc_rows, live=live,
                  call_usd=call_cost_estimates(con), n_questions=n_questions, cap_usd=cap_usd,
                  opus_fallback=opus_fallback,
-                 live_only=[v for v in candidates if not hindcast_allowed(v)])
+                 live_only=[v for v in candidates if not hindcast_allowed(v)],
+                 explore_cap_usd=explore_cap_usd, n_by_track=n_by_track)
     sel["hindcast_run_id"] = hc_id
     sel["hindcast_source"] = _hindcast_source(hindcast_path)
     sel["run_id"] = run_id
+    gate = {v: d.get("gate") for v, d in sel["decisions"].items()}
     con.execute(
-        f"INSERT INTO {SELECTION_TABLE} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        f"INSERT INTO {SELECTION_TABLE} (run_id, mode, lanes_json, opus_lanes_json, decisions_json, "
+        "hindcast_run_id, cap_usd, projected_usd, created_at, is_test, gate_json, explore_cap_usd, "
+        "live_on_track_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [run_id, sel["mode"], json.dumps(sel["lanes"]), json.dumps(sel["opus_lanes"]),
          json.dumps(sel["decisions"], default=str), hc_id, cap_usd, sel["projected_usd"],
-         datetime.now(timezone.utc).replace(tzinfo=None), bool(is_test)],
+         datetime.now(timezone.utc).replace(tzinfo=None), bool(is_test), json.dumps(gate, default=str),
+         sel.get("explore_cap_usd"), json.dumps(sel.get("live_on_track") or {})],
     )
+    sel["gate"] = gate
     return sel

@@ -45,6 +45,7 @@ not_experiments:
   rc_guidance: "Prompt version of the RC guidance a member saw; the arm itself is rc_shift_arm."
   PYTHIA_RC_SHIFT_GUIDANCE: "Turns the shift guidance on for everyone; off in production while the split test runs."
   PYTHIA_PROMPT_LANES_MAX_USD: "Spend cap for the lanes, not an arm."
+  PYTHIA_PROMPT_LANES_EXPLORE_USD: "Spend cap for lanes with no hindcast evidence of their own (the lane gate's explore budget, prompt 10b), not an arm."
   PYTHIA_RC_SHADOW_MAX_USD: "Spend cap for the RC shadow arm, not an arm."
   PYTHIA_ADVICE_FAMILY_CARRYOVER: "How advice is rendered in the advice arm; part of calibration_advice_arm's treatment."
 
@@ -578,6 +579,36 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: lane_gate_ref_pool_v2
+    title: Live prompt lanes gated against ref_pool_v2 on break months
+    status: running
+    hypothesis: "Lanes are judged against what Fred publishes, not against ace_v2b: on the 7 Dec 2026 hindcast every Track 1 lane was 0.002 to 0.003 RPS worse than ref_pool_v2 and blending a lane with the pool gained nothing, so a lane that is clearly worse than the pool on the months that move should not be paid for."
+    origin: "prompt 10b Part A (8 Dec 2026)"
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: question
+    arms: {column: prompt_lane_selection.gate_json}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: null}
+    metric: rps
+    comparison: "each lane minus ref_pool_v2, live, on break months, per track (prompt_lanes.csv gate columns beside the lane's live difference)"
+    stopping_rule:
+      min_n_per_arm: 30
+      early: null
+      review_by: "2027-03-15"
+      proposed: true
+      note: "A rule, not an arm: it decides which lanes are paid for. Review once a gated lane has 30 live break pairs against ref_pool_v2 on a track; if the live and hindcast verdicts disagree, the gate's evidence source is wrong. On the 30 Nov and 7 Dec hindcasts it binds on four (lane, track) cells only (ace_blind_numbers T1; ace_short, ace_short_low, ace_v3 T2): break intervals at 17 to 30 pairs are wide. Lanes with no evidence of their own run inside PYTHIA_PROMPT_LANES_EXPLORE_USD."
+    decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "adopted as the selection rule from the 13 December 2026 run", commit: null}
+    evidence: hindcast
+    measure:
+      kind: count_sql
+      judged_in: "prompt_lanes.csv (gate, gate_reason, live_status) and prompt_lane_selection.gate_json"
+      sql: |
+        SELECT 'gated_lane_questions' AS arm, COUNT(DISTINCT fr.question_id)
+        FROM forecasts_raw fr JOIN resolutions r ON r.question_id = fr.question_id
+        WHERE fr.prompt_variant IS NOT NULL
+          AND fr.run_id IN (SELECT run_id FROM prompt_lane_selection WHERE gate_json IS NOT NULL)
+      stamped_sql: "SELECT COUNT(*) FROM prompt_lane_selection WHERE gate_json IS NOT NULL"
 
   # --- Conflict forecasting batch 3 (Dec 2026): prompt variants, each built on ace_v2b ---
 

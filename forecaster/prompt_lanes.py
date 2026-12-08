@@ -122,6 +122,28 @@ def strong_member_lanes(lanes: Sequence[str]) -> List[str]:
     return [v for v in lanes if v in allowed]
 
 
+def lane_allowed_on(variant: str, provider: str, track: Any) -> bool:
+    """Whether the run's ``auto`` selection admitted ``variant`` on this model
+    and track (prompt 10b gate). True when no selection carries a per-track
+    decision (explicit lanes, or a selection stored before the gate)."""
+    if not auto_configured() or _SELECTION is None:
+        return True
+    lot = _SELECTION.get("live_on_track")
+    if not isinstance(lot, dict) or not lot:
+        return True
+    on = (lot.get(variant) or {}).get(str(int(track)) if str(track).isdigit() else str(track)) or []
+    return str(provider).lower() in [str(p).lower() for p in on]
+
+
+def lanes_explore_usd() -> float:
+    """``PYTHIA_PROMPT_LANES_EXPLORE_USD``: what lanes with no hindcast evidence
+    of their own may spend per run (default USD 1.5)."""
+    try:
+        return max(0.0, float(os.getenv("PYTHIA_PROMPT_LANES_EXPLORE_USD", "1.5")))
+    except ValueError:
+        return 1.5
+
+
 def lanes_max_usd() -> float:
     try:
         return max(0.0, float(os.getenv("PYTHIA_PROMPT_LANES_MAX_USD", str(DEFAULT_MAX_USD))))
@@ -529,10 +551,15 @@ def lane_specs(specs: Sequence[Any], track: int, lanes: Sequence[str],
 
     if flash is not None:
         for v in lanes:
-            _add(flash, v)
+            if lane_allowed_on(v, "google", track):
+                _add(flash, v)
+            elif skipped is not None:
+                skipped.append({"model": getattr(flash, "model_id", None), "variant": v,
+                                "reason": f"not admitted on this model for track {track} (lane gate)"})
     if int(track) < 2 and strong is not None:
         for v in strong_member_lanes(lanes):
-            _add(strong, v)
+            if lane_allowed_on(v, STRONG_MEMBER_PROVIDER, 1):
+                _add(strong, v)
     return out
 
 

@@ -36,7 +36,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 #: Runs our own triggers start (see scripts/ci/poll_llm_batches.py).
 TRUSTED_EVENTS = frozenset({"schedule", "workflow_dispatch", "workflow_run", "push"})
@@ -116,12 +116,54 @@ def use_pinned(out_dir: Path, pinned: Path = PINNED_DIR) -> Dict[str, Any]:
             "source": "pinned"}
 
 
+#: The column the live lane gate reads (lane minus ref_pool_v2 on break
+#: months, ``pythia/tools/hindcast_rescore.py``) and its pair count.
+GATE_COLUMN = "vs_ref_pool_v2_breaks"
+GATE_N_COLUMN = "vs_ref_pool_v2_breaks_n"
+
+
+def _gate_n(row: Dict[str, Any]) -> int:
+    if str(row.get(GATE_COLUMN) or "").strip() in ("", "None"):
+        return -1
+    try:
+        return int(float(row.get(GATE_N_COLUMN) or 0))
+    except ValueError:
+        return 0
+
+
+def merge_rows(new_rows: List[Dict[str, Any]], old_rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """Newest rows, plus the older rows for every (variant, model, track) the
+    newest lacks; and where both carry a key, the older row replaces the newest
+    when it carries the gate's evidence against ``ref_pool_v2`` on more break
+    pairs (a newest run that tested a lane on fewer questions, or was never
+    rescored, does not erase the better evidence). Returns the rows and how
+    many came from the older summary."""
+    old_by = {(r.get("variant"), r.get("model"), str(r.get("track"))): r for r in old_rows}
+    out: List[Dict[str, Any]] = []
+    taken = 0
+    have = set()
+    for r in new_rows:
+        key = (r.get("variant"), r.get("model"), str(r.get("track")))
+        have.add(key)
+        o = old_by.get(key)
+        if o is not None and _gate_n(o) > _gate_n(r):
+            out.append(o)
+            taken += 1
+        else:
+            out.append(r)
+    for key, o in old_by.items():
+        if key not in have:
+            out.append(o)
+            taken += 1
+    return out, taken
+
+
 def merge_older(out_dir: Path, older: Path = PINNED_DIR) -> int:
-    """Add the older summary's rows for every (variant, model, track) the
-    newest summary lacks; returns how many were added. Selection reads one
-    hindcast run, so a newest run that tested a few lanes would otherwise
-    leave every other lane with no evidence (7 Dec 2026: three lanes tested,
-    nine batch 3 lanes would have been excluded)."""
+    """Merge the older summary into the newest (``merge_rows``); returns how
+    many rows came from the older one. Selection reads one hindcast run, so a
+    newest run that tested a few lanes would otherwise leave every other lane
+    with no evidence (7 Dec 2026: three lanes tested, nine batch 3 lanes would
+    have been excluded)."""
     new_p, old_p = out_dir / "hindcast_summary.csv", older / "hindcast_summary.csv"
     if not (summary_has_rows(new_p) and summary_has_rows(old_p)) or new_p.resolve() == old_p.resolve():
         return 0
@@ -129,17 +171,16 @@ def merge_older(out_dir: Path, older: Path = PINNED_DIR) -> int:
         new_rows = list(csv.DictReader(fh))
     with old_p.open(encoding="utf-8") as fh:
         old_rows = list(csv.DictReader(fh))
-    have = {(r.get("variant"), r.get("model"), str(r.get("track"))) for r in new_rows}
-    add = [r for r in old_rows if (r.get("variant"), r.get("model"), str(r.get("track"))) not in have]
-    if not add:
+    rows, taken = merge_rows(new_rows, old_rows)
+    if not taken:
         return 0
     fields = list(new_rows[0].keys()) + [k for k in old_rows[0].keys() if k not in new_rows[0]]
     with new_p.open("w", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
-        for r in new_rows + add:
+        for r in rows:
             w.writerow(r)
-    return len(add)
+    return taken
 
 
 def main(argv: Optional[List[str]] = None) -> int:

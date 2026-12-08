@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-08-2",
+    "label": "Prompt lanes gated against ref_pool_v2 on break months (prompt 10b PR 1)"
+  },
+  {
     "date": "2026-12-08",
     "label": "Track 1 conflict weight may reach zero; GDACS block checked on every path"
   },
