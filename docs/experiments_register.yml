@@ -642,31 +642,58 @@ experiments:
       stamped_sql: "SELECT COUNT(*) FROM questions WHERE upper(hazard_code) = 'ACE' AND upper(metric) = 'FATALITIES' AND window_start_date >= DATE '2027-01-01'"
 
   - id: early_signal_onset_watch
-    title: ReliefWeb early signals as onset alerts, retested on a country set fixed as of each forecast date
-    status: planned
+    title: ReliefWeb early signals as onset alerts, retested on a country set chosen without hindsight
+    status: running
     hypothesis: "On the long split with the extended pool (8 Dec 2026, after the span-coverage fix), OCHA flash updates and IOM emergency tracking reports caught 97% of 20 onset episodes at 15 alerts a month against the pool's 61% on the same rows (+36% [+19%, +54%]). The country set was chosen with hindsight (25+ ACLED deaths in some year of the record), so every onset country is in it by construction; the result may be that selection."
-    origin: "prompt 10b Part E (8 Dec 2026)"
+    origin: "prompt 10b Part E (8 Dec 2026); clean retest prompt 13 Part C"
     scope: {hazard: ACE, metric: FATALITIES, track: both}
     unit: country-month
-    arms: {column: "escalation_signals rows early:rw_* against the pool, kind onset"}
+    arms: {column: "early_signals_clean rows clean:rw_* (rate ratio and presence flag) against the pool, kinds onset, escalation, break, up2"}
     flag: null
-    first_run: {date: "2026-12-08", run_id: null}
+    first_run: {date: "2026-12-15", run_id: null}
     metric: recall_at_15
-    comparison: "signal recall minus pool recall at 15 alerts a month, 90% country-resampling interval, on a country set built only from deaths known before each forecast date"
+    comparison: "signal recall minus pool recall at 15 alerts a month, 90% country-resampling interval, on every country ACLED can cover (early_signals.covered_countries), a row counting only where its region's coverage had started; Brier skill against the pool recalibrated the same way; the biased figure beside it"
     stopping_rule:
-      min_n_per_arm: 20
+      min_n_per_arm: 10
       early: null
       review_by: "2027-03-15"
-      proposed: true
-      note: "A watch item, not a use: nothing reads these signals in production. Retest with the country set fixed from data known at each forecast date and a calibrated Brier comparison fitted on 2016 onward; if the recall gain survives with its interval clear of zero, propose a use. Below 20 onset episodes the retest is reported and not called."
+      proposed: false
+      note: "A watch item, not a use: nothing reads these signals in production. Prompt 13: the clean backfill reads every covered country (about 250), a new country in one paged query, at most 800 ReliefWeb calls a run, in the monthly Resolver Update and in escalation_features_backfill.yml (parts=early); the test is judged only once 95% of at-risk country-months carry a reading. If an onset recall gain survives with its interval clear of zero on the clean set, propose adding the sources to the escalation screen's inputs and showing them in the conflict prompt for Track 2; if not, close the item. On 8 Dec 2026 the canonical DB held readings for the old set's 61 countries only, so the clean test was not yet judged."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backtest
     measure:
       kind: count_sql
-      judged_in: "escalation_signals.md from escalation_signals.yml (history extended, split long, targets moves)"
+      judged_in: "early_signals_clean.md from escalation_signals.yml and escalation_features_backfill.yml (parts=early)"
       sql: |
-        SELECT 'rw_country_days' AS arm, COUNT(*) FROM early_signal_daily
+        SELECT 'rw_countries_read' AS arm, COUNT(DISTINCT iso3) FROM early_signal_fetch_log WHERE ok AND source = 'rw_ocha_conflict'
       stamped_sql: "SELECT COUNT(*) FROM early_signal_fetch_log WHERE ok"
+
+  - id: early_signal_firms_watch
+    title: Fire anomaly in the conflict cells as an onset and escalation alert, on the clean country set
+    status: planned
+    hypothesis: "Fires where ACLED recorded fighting, above the same cells' own seasonal level, run ahead of ACLED's count of onsets and major escalations."
+    origin: "prompt 13 Part D (8 Dec 2026)"
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: country-month
+    arms: {column: "escalation_signals rows early:firms_anomaly against the pool"}
+    flag: null
+    first_run: {date: null, run_id: null}
+    metric: recall_at_15
+    comparison: "as early_signal_onset_watch, on the clean country set, reported apart for countries with heavy seasonal farm burning where a source names them"
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-04-15"
+      proposed: true
+      note: "Blocked: the repository secret FIRMS_MAP_KEY is not set (the 5 and 7 Dec 2026 backfills warned and fetched nothing), so firms_cell_month is empty. Once it is set, escalation_features_backfill.yml (parts=early) reads MODIS from 2000-11 and VIIRS from 2012-01, newest months first, resumably. No source naming heavy-burning countries is held in the repository yet; until one is, the farm-burning split is not reported."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: backtest
+    measure:
+      kind: count_sql
+      judged_in: "escalation_signals.md (early:firms_anomaly) from escalation_signals.yml"
+      sql: |
+        SELECT 'firms_cell_months' AS arm, COUNT(*) FROM firms_cell_month
+      stamped_sql: "SELECT COUNT(*) FROM firms_cell_month"
 
   # --- Conflict forecasting batch 3 (Dec 2026): prompt variants, each built on ace_v2b ---
 
@@ -1268,7 +1295,7 @@ experiments:
     measure: {kind: paired_models, a: __ext_nowcast_pool, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
 
   - id: nowcast_pool_vs_ref_pool_v2
-    title: The nowcast pool against reference pool v2, live, on break months (watch)
+    title: The nowcast pool against reference pool v2, live, on all months with breaks as a check (watch)
     status: running
     hypothesis: The reference pool rebuilt with the ACLED month in progress as a second level (the method the nowcast backtest chose, v1 or v2 with early signals) beats ref_pool_v2 on months that left the level month's bucket.
     origin: Prompt 10 Part C (pythia/tools/nowcast_backtest.py, pythia/tools/acled_nowcast.py)
@@ -1278,17 +1305,23 @@ experiments:
     flag: {name: null, production: null}
     first_run: {date: "2026-12-11", run_id: null}
     metric: rps
-    comparison: __ext_nowcast_pool minus __ext_ref_pool_v2 (break months decide; all months beside it)
+    comparison: __ext_nowcast_pool minus __ext_ref_pool_v2 (all months decide; break months a check, prompt 13)
     stopping_rule:
       min_n_per_arm: 60
-      early: {n: 60, rule: interval_below_zero, on: breaks}
+      early: {n: 60, rule: interval_below_zero}
       watch: true
       on_trigger: "propose using the nowcast pool as the anchored pool's base"
       review_by: "2027-09-15"
       proposed: false
       note: >-
-        A watch: after 60 live break pairs with the interval on break months
-        entirely below zero, the row reads decide_now with the proposal. The
+        A watch: after 60 live pairs with the interval on all months entirely
+        below zero, the row reads decide_now with the proposal; the break-month
+        difference (diff_breaks) is a check, and a pool clearly worse on breaks
+        is not proposed. Until prompt 13 (8 Dec 2026) the rule judged break
+        months alone, and so did the nowcast backtest's choice of method, which
+        picked v2: worse on all months (RPS 0.0237 against v1's 0.0165) and
+        four times worse on the stays. The backtest now chooses on all months
+        and picks v1 (break loss 0.0038 a month against a 0.0072 gain). The
         nowcast's backtest is optimistic (ACLED keeps no vintages; the day-12
         count is today's count of events dated by the 12th), so only live pairs
         decide. Nothing changes in production on its own.

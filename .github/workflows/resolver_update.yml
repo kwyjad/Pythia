@@ -680,8 +680,11 @@ jobs:
             2>&1 | tee diagnostics/phase1_acled_extended.log \
             || echo "::warning title=ACLED extended series::the step failed (non-fatal)"
 
-      # Prompt 10 Part B: early signals for the trailing two months, after the
-      # ACLED event features (the fire signal reads their conflict cells).
+      # Prompt 10 Part B: early signals after the ACLED event features (the
+      # fire signal reads their conflict cells). Prompt 13: for every country
+      # ACLED can cover, from 2015; a country never read is read whole and the
+      # rest only for the current year, so the clean set's history fills over
+      # a few monthly runs with no one acting (at most 800 ReliefWeb calls).
       # ReliefWeb counts need RELIEFWEB_APPNAME; FIRMS needs FIRMS_MAP_KEY and
       # warns and skips without it. Non-fatal.
       - name: "Phase 1: Early signals (ReliefWeb, FIRMS)"
@@ -694,7 +697,8 @@ jobs:
           set -o pipefail
           mkdir -p diagnostics
           timeout 22m python -m pythia.tools.early_signals fetch \
-            --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" --max-minutes 20 --out-dir diagnostics \
+            --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" --country-set covered --since 2015-01 \
+            --max-calls 800 --max-minutes 20 --out-dir diagnostics \
             2>&1 | tee diagnostics/phase1_early_signals.log \
             || echo "::warning title=Early signals::the early-signal step failed (non-fatal)"
 

@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-08-5",
+    "label": "Nowcast chosen on all months; early sources retested on every country; hindcast cap by whole sources"
+  },
+  {
     "date": "2026-12-08-4",
     "label": "Prompt lanes gated on all months; Track 1 lanes cut to two"
   },

@@ -131,3 +131,32 @@ def test_a_member_without_a_key_keeps_its_configured_thinking(monkeypatch):
     monkeypatch.setattr(hc, "_ensemble_specs", lambda: [])
     ms = hc._model_spec("claude-opus-5-5")
     assert ms.thinking == "high" and lower_thinking(ms) == "medium"
+
+
+def test_the_hindcast_cap_admits_whole_sources_at_random_with_a_fixed_seed(monkeypatch):
+    """Prompt 13 Part E: every lane is compared on the same sources, and a
+    binding cap keeps a seeded random sample, not the oldest sources."""
+    from types import SimpleNamespace
+
+    from pythia.tools import hindcast as hc
+
+    monkeypatch.setattr(hc, "_cost", lambda model_id, prompt, out_tokens=4000, batch=True: float(len(prompt)))
+    jobs = []
+    for i in range(20):
+        src = SimpleNamespace(call_id=f"c{i:02d}", question_id=f"q{i}")
+        for v, n in (("control", 3), ("ace_v2b", 3), ("ace_short", 1)):
+            jobs.append(SimpleNamespace(src=src, model_id="claude-opus-5-5", variant=v, prompt="x" * n))
+    kept, rep = hc.cap_by_source(jobs, max_usd=7 * 8 + 3)
+    by_src = {}
+    for j in kept:
+        by_src.setdefault(j.src.call_id, set()).add(j.variant)
+    # Whole sources only: every admitted source has all three arms, and the
+    # 3 dollars left over does not buy a stray cheap lane.
+    assert len(by_src) == 8 and all(v == {"control", "ace_v2b", "ace_short"} for v in by_src.values())
+    assert rep["sources_admitted"] == 8 and rep["sources_dropped"] == 12
+    # Not the oldest eight, and the same eight every time.
+    assert sorted(by_src) != [f"c{i:02d}" for i in range(8)]
+    again, _ = hc.cap_by_source(jobs, max_usd=7 * 8 + 3)
+    assert [id(j) for j in again] == [id(j) for j in kept]
+    # The plan's order is kept among the admitted jobs.
+    assert [jobs.index(j) for j in kept] == sorted(jobs.index(j) for j in kept)
