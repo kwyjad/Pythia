@@ -301,3 +301,10 @@ def test_the_chains_own_poller_runs_count_ticks_with_work(tmp_path):
     poller = p["chain"]["poller"]
     assert poller["poller_run_folders"] == 3 and poller["ticks_with_a_dispatch"] == 1
     assert set(poller["submit_to_last_batch_ended_s"]) >= {"google"}
+
+
+def test_the_three_gdacs_checks_are_reported_or_stubbed(tmp_path):
+    # The fixture's check predates the three checks: a stub naming why.
+    p = build(tmp_path)
+    tc = p["inputs"]["gdacs_three_checks"]
+    assert tc.get("stub") or {"repeated_month", "shared_timeline", "count_mismatch"} <= set(tc)

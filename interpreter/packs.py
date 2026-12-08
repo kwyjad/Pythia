@@ -267,6 +267,15 @@ def blend_note(row: dict[str, Any]) -> str | None:
     w = blend_weight(row)
     if w is None:
         return None
+    if w <= 0.0:
+        # Track 1 conflict deaths, from the 13 December 2026 run: the fit is
+        # shrunk toward 0 and the members' best weight is 0 (prompt 11 Part B).
+        return (
+            "The published figure follows the historical pattern of this country's "
+            "monthly conflict deaths. The forecasting models' own reading was given "
+            "no weight, because it has not beaten that pattern on past questions, so "
+            "no movement in the figure comes from what the models argued."
+        )
     if w < BLEND_LOW_WEIGHT:
         return (
             "The published figure follows the historical pattern of this country's "

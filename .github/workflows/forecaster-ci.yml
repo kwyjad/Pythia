@@ -39,6 +39,7 @@ on:
       - "sibyl/score_variants.py"
       - "sibyl/shadow.py"
       - "interpreter/performance.py"
+      - "interpreter/packs.py"
       - "pythia/tools/**"
       - "pythia/web_research/**"
       - "pythia/llm_profiles.py"
@@ -471,6 +472,7 @@ jobs:
           # scripts/ai_bundle/tests/ step.
           pytest -vv \
             pythia/tests/test_anchored_pool.py \
+            pythia/tests/test_anchored_shrink_target.py \
             pythia/tests/test_hindcast.py \
             forecaster/tests/test_prompt_lanes.py \
             forecaster/tests/test_lanes_and_anchored_e2e.py \

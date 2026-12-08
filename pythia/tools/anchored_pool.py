@@ -68,6 +68,13 @@ HAZARD = "ACE"
 METRIC = "FATALITIES"
 DEFAULT_WEIGHT = 0.25
 PRIOR_QUESTIONS = 20
+#: What a fitted weight is shrunk toward, per track (Dec 2026, prompt 11
+#: Part B). On Track 1 the members' best weight was 0 in every horizon group
+#: and shrinking toward 0.25 held the stored weight at 0.05 to 0.10, which
+#: cost RPS against the pool alone; there the target is 0, so the members
+#: must earn their weight. Track 2 keeps 0.25. Read through ``shrink_target``
+#: (config ``forecaster.anchored_pool.shrink_target``, held equal by a test).
+SHRINK_TARGET_BY_TRACK = {1: 0.0, 2: 0.25}
 MIN_QUESTIONS = 20
 GRID_STEP = 0.05
 HORIZON_GROUPS: Tuple[Tuple[str, Tuple[int, ...]], ...] = (
@@ -411,12 +418,27 @@ class GroupFit:
     n_partial_input: Optional[int] = None
 
 
+def shrink_target(track: int) -> float:
+    """The weight a track's fit is shrunk toward (config, else the constant)."""
+    t = 1 if int(track) < 2 else 2
+    try:
+        from pythia.config import load as _load_config
+
+        cfg = ((_load_config() or {}).get("forecaster") or {}).get("anchored_pool") or {}
+        val = (cfg.get("shrink_target") or {}).get(f"track{t}")
+        if val is not None:
+            return float(val)
+    except Exception:  # noqa: BLE001
+        pass
+    return float(SHRINK_TARGET_BY_TRACK[t])
+
+
 def _mean_rps(samples: Sequence[Sample], w: float) -> float:
     return sum(rps(mix(s.member, s.ref, w), s.outcome) for s in samples) / len(samples)
 
 
-def _best_w(samples: Sequence[Sample]) -> float:
-    best, best_v = DEFAULT_WEIGHT, None
+def _best_w(samples: Sequence[Sample], start: float = DEFAULT_WEIGHT) -> float:
+    best, best_v = start, None
     for w in grid():
         v = _mean_rps(samples, w)
         if best_v is None or v < best_v - 1e-12:
@@ -424,14 +446,16 @@ def _best_w(samples: Sequence[Sample]) -> float:
     return best
 
 
-def _shrunk(w_best: float, n: int) -> float:
-    return snap((n * w_best + PRIOR_QUESTIONS * DEFAULT_WEIGHT) / (n + PRIOR_QUESTIONS))
+def _shrunk(w_best: float, n: int, target: float = DEFAULT_WEIGHT) -> float:
+    return snap((n * w_best + PRIOR_QUESTIONS * target) / (n + PRIOR_QUESTIONS))
 
 
-def fit_groups(samples: Sequence[Sample]) -> List[GroupFit]:
-    """Fit every horizon group from prepared samples (pure)."""
+def fit_groups(samples: Sequence[Sample], target: float = DEFAULT_WEIGHT) -> List[GroupFit]:
+    """Fit every horizon group from prepared samples (pure). ``target`` is
+    the weight the fit is shrunk toward and the weight of a first group with
+    too few questions (``shrink_target(track)`` in production)."""
     fits: List[GroupFit] = []
-    previous_w = DEFAULT_WEIGHT
+    previous_w = float(target)
     for name, hs in HORIZON_GROUPS:
         gs = [s for s in samples if s.horizon in hs]
         n = len({s.question_id for s in gs})
@@ -443,7 +467,7 @@ def fit_groups(samples: Sequence[Sample]) -> List[GroupFit]:
             w = previous_w
             status = "too_few:shorter_group" if name != HORIZON_GROUPS[0][0] else "too_few:default"
         else:
-            w = _shrunk(w_best, n)
+            w = _shrunk(w_best, n, target)
             status = "fitted"
         # Leave one observed month out: each month forecast with a weight
         # fitted (and shrunk) on the others.
@@ -454,7 +478,7 @@ def fit_groups(samples: Sequence[Sample]) -> List[GroupFit]:
                 train = [s for s in gs if s.target_ym != m]
                 test = [s for s in gs if s.target_ym == m]
                 n_train = len({s.question_id for s in train})
-                w_m = _shrunk(_best_w(train), n_train) if n_train >= MIN_QUESTIONS else previous_w
+                w_m = _shrunk(_best_w(train), n_train, target) if n_train >= MIN_QUESTIONS else previous_w
                 loo_vals.extend(rps(mix(s.member, s.ref, w_m), s.outcome) for s in test)
         partial_q = {s.question_id for s in gs if s.extra.get("partial_input") is True}
         fits.append(GroupFit(
@@ -472,6 +496,109 @@ def fit_groups(samples: Sequence[Sample]) -> List[GroupFit]:
         ))
         previous_w = w
     return fits
+
+
+def loo_per_sample(samples: Sequence[Sample], target: float) -> List[Tuple[Sample, float]]:
+    """Leave one observed month out, per horizon group: every sample scored
+    with the weight fitted (and shrunk toward ``target``) on the other
+    months. Pure; the same rule ``fit_groups`` reports as ``loo_month_rps``."""
+    out: List[Tuple[Sample, float]] = []
+    previous_w = float(target)
+    for _name, hs in HORIZON_GROUPS:
+        gs = [s for s in samples if s.horizon in hs]
+        if not gs:
+            continue
+        n = len({s.question_id for s in gs})
+        months = sorted({s.target_ym for s in gs})
+        for m in months:
+            train = [s for s in gs if s.target_ym != m]
+            n_train = len({s.question_id for s in train})
+            w_m = (_shrunk(_best_w(train), n_train, target)
+                   if train and n_train >= MIN_QUESTIONS else previous_w)
+            out.extend((s, rps(mix(s.member, s.ref, w_m), s.outcome)) for s in gs if s.target_ym == m)
+        previous_w = _shrunk(_best_w(gs), n, target) if n >= MIN_QUESTIONS else previous_w
+    return out
+
+
+def target_comparison(con, *, new_targets: Optional[Mapping[int, float]] = None,
+                      old_target: float = DEFAULT_WEIGHT, pool: str = "v2",
+                      samples_by_track: Optional[Mapping[int, Sequence[Sample]]] = None) -> Dict[str, Any]:
+    """Leave-one-month-out RPS of the anchored aggregate under the old
+    shrinkage target (0.25) and each track's new one, on the fit's own
+    samples, over all months and over break months (a month whose bucket
+    differs from the level month's). Paired per question with a 90% interval
+    resampling questions. ``adopt`` is the rule: the new target is no worse
+    (point estimate) on all months and on breaks. Never raises."""
+    from pythia.tools import conflict_breaks as cb
+
+    targets = dict(new_targets or {1: shrink_target(1), 2: shrink_target(2)})
+    report: Dict[str, Any] = {"pool": pool, "old_target": old_target, "tracks": {}}
+    cache: Dict[Tuple[str, str, str], Optional[int]] = {}
+    for track in (1, 2):
+        new_t = float(targets.get(track, old_target))
+        try:
+            if samples_by_track is not None:
+                samples = list(samples_by_track.get(track) or [])
+            else:
+                samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL)
+                samples, _pop = routing_population(samples)
+            old = loo_per_sample(samples, old_target)
+            new = loo_per_sample(samples, new_t)
+            new_by = {id(s): v for s, v in new}
+            tagged: Dict[str, list] = {}
+            sums = {"old": {"all": [], "break": []}, "new": {"all": [], "break": []}}
+            for smp, v_old in old:
+                v_new = new_by.get(id(smp))
+                if v_new is None:
+                    continue
+                cls = smp.extra.get("class") if smp.extra else None
+                if cls is None and con is not None:
+                    lb = cb.level_bucket(con, smp.extra.get("iso3"), smp.extra.get("window"),
+                                         smp.forecast_date, cache)
+                    cls = cb.classify(lb, smp.outcome)
+                tagged.setdefault(smp.question_id, []).append((v_new - v_old, cls))
+                for key, val in (("old", v_old), ("new", v_new)):
+                    sums[key]["all"].append(val)
+                    if cls == cb.BREAK:
+                        sums[key]["break"].append(val)
+            mean = lambda xs: (sum(xs) / len(xs)) if xs else None  # noqa: E731
+            split = cb.split_paired(tagged)
+            m = {k: {c: mean(v) for c, v in d.items()} for k, d in sums.items()}
+            adopt = bool(
+                split["all"]["n_pairs"] and split["all"]["mean"] is not None and split["all"]["mean"] <= 1e-12
+                and (split["break"]["mean"] is None or split["break"]["mean"] <= 1e-12)
+            )
+            report["tracks"][str(track)] = {
+                "old_target": old_target, "new_target": new_t,
+                "n_samples": len(samples), "n_questions": len({s.question_id for s in samples}),
+                "loo_rps_old": m["old"], "loo_rps_new": m["new"],
+                "new_minus_old": split,
+                "adopt_new_target": adopt if new_t != old_target else None,
+            }
+        except Exception as exc:  # noqa: BLE001
+            report["tracks"][str(track)] = {"error": f"{type(exc).__name__}: {exc}"}
+    return report
+
+
+def render_target_comparison(rep: Mapping[str, Any]) -> str:
+    from pythia.tools.conflict_breaks import format_split
+
+    lines = ["## Shrinkage target: leave-one-month-out RPS", "",
+             f"Pool {rep.get('pool')}. New target minus old (0.25); negative means the new target is better.",
+             "", "| track | old | new | questions | old LOO RPS all / breaks | new LOO RPS all / breaks | "
+             "new minus old, all | new minus old, breaks | adopt |", "|---|---|---|---|---|---|---|---|---|"]
+    f4 = lambda x: f"{x:.4f}" if isinstance(x, (int, float)) else "n/a"  # noqa: E731
+    for track, t in sorted((rep.get("tracks") or {}).items()):
+        if "error" in t:
+            lines.append(f"| {track} | error: {t['error']} |")
+            continue
+        d = t["new_minus_old"]
+        lines.append(
+            f"| {track} | {t['old_target']:.2f} | {t['new_target']:.2f} | {t['n_questions']} | "
+            f"{f4(t['loo_rps_old']['all'])} / {f4(t['loo_rps_old']['break'])} | "
+            f"{f4(t['loo_rps_new']['all'])} / {f4(t['loo_rps_new']['break'])} | "
+            f"{format_split(d['all'])} | {format_split(d['break'])} | {t['adopt_new_target']} |")
+    return "\n".join(lines) + "\n"
 
 
 def _partial_input(forecast_date: date) -> Optional[bool]:
@@ -696,7 +823,7 @@ def fit(con, as_of_month: Optional[str] = None, pools: Sequence[str] = POOL_VERS
                 # so admitting them can only UNDERSTATE the member weight.
                 samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL)
                 samples, population = routing_population(samples)
-                fits = fit_groups(samples)
+                fits = fit_groups(samples, shrink_target(track))
                 write_fits(con, track, fits, as_of, pool=pool)
                 per[str(track)] = {
                     "n_samples": len(samples), "routing_population": population,
@@ -853,7 +980,7 @@ def backfill(con, *, dry_run: bool = False, pools: Sequence[str] = POOL_VERSIONS
                 if ck not in fit_cache:
                     train = [s for s in train_all
                              if s.run_id < run and _outcome_known_by(s.target_ym) < fdate]
-                    fit_cache[ck] = fit_groups(train)
+                    fit_cache[ck] = fit_groups(train, shrink_target(track))
                     per_run[run] = {f.group: f.w for f in fit_cache[ck]}
                 fits = fit_cache[ck]
                 weights = {f.group: f.w for f in fits}
@@ -874,7 +1001,7 @@ def backfill(con, *, dry_run: bool = False, pools: Sequence[str] = POOL_VERSIONS
                             run_id=run, question_id=qid, iso3=str(g["iso3"]), window=g["window"],
                             horizon=int(h), forecast_date=fdate, track=track, pool=pool,
                             member=list(members[h]), ref=list(ref[h]), anchored=list(vec),
-                            w=float(weights.get(grp, DEFAULT_WEIGHT)),
+                            w=float(weights.get(grp, shrink_target(track))),
                             w_source=sources.get(grp, "default"),
                         ))
                 if not dry_run:
@@ -1107,10 +1234,11 @@ def backfill_report(con, pairs: Sequence[BackfillPair]) -> Dict[str, Any]:
             try:
                 # The live fit's own rule (FIT_INCLUDES_PARTIAL).
                 fits_now[pool] = [f.__dict__ for f in fit_groups(
-                    load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL))]
+                    load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL),
+                    shrink_target(track))]
                 # Sensitivity only: the fit on complete-input forecasts alone.
                 fits_partial[pool] = [f.__dict__ for f in fit_groups(
-                    load_samples(con, track, pool=pool, include_partial=False))]
+                    load_samples(con, track, pool=pool, include_partial=False), shrink_target(track))]
             except Exception as exc:  # noqa: BLE001
                 fits_now[pool] = {"error": str(exc)}
         report["tracks"][str(track)] = {
@@ -1207,10 +1335,12 @@ def run_report(con, out_dir: str, *, write: bool = True) -> Dict[str, Any]:
     rep["backfill"] = {pool: {t: {k: v for k, v in d.items() if k != "weights_by_run"}
                               for t, d in per.items()} for pool, per in bf.get("pools", {}).items()}
     rep["scores_written"] = scored
+    rep["shrink_target"] = target_comparison(con)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / REPORT_FILE_JSON).write_text(json.dumps(rep, indent=2, default=str), encoding="utf-8")
-    (out / REPORT_FILE_MD).write_text(render_backfill_report(rep), encoding="utf-8")
+    (out / REPORT_FILE_MD).write_text(
+        render_backfill_report(rep) + "\n" + render_target_comparison(rep["shrink_target"]), encoding="utf-8")
     return rep
 
 
@@ -1223,7 +1353,7 @@ def _connect(db_url: str):
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=["fit", "backfill", "report"])
+    ap.add_argument("command", choices=["fit", "backfill", "report", "targets"])
     ap.add_argument("--db-url", default=os.getenv("PYTHIA_DB_URL", ""))
     ap.add_argument("--as-of-month", default=None)
     ap.add_argument("--dry-run", action="store_true")
@@ -1242,6 +1372,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             report = fit(con, args.as_of_month)
         elif args.command == "report":
             report = run_report(con, args.out_dir, write=not args.dry_run)
+        elif args.command == "targets":
+            report = target_comparison(con)
+            print(render_target_comparison(report))
         else:
             report = backfill(con, dry_run=args.dry_run)
     except Exception as exc:  # noqa: BLE001
