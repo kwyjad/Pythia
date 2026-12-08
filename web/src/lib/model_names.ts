@@ -14,6 +14,15 @@ const AGGREGATE_LABELS: Record<string, string> = {
   track2_anchored_v2: "Track 2 (anchored to reference pool v2)",
   ensemble_anchored_v2_backfill: "Ensemble (anchored v2, backfill)",
   track2_anchored_v2_backfill: "Track 2 (anchored v2, backfill)",
+  // Prompt 11 Part F (Dec 2026): drought and cyclone events, drought Phase 3+.
+  ensemble_anchored_bin_v1: "Ensemble (anchored to event reference)",
+  track2_anchored_bin_v1: "Track 2 (anchored to event reference)",
+  ensemble_anchored_bin_v1_backfill: "Ensemble (anchored to event reference, backfill)",
+  track2_anchored_bin_v1_backfill: "Track 2 (anchored to event reference, backfill)",
+  ensemble_anchored_p3_v1: "Ensemble (anchored to Phase 3+ projection)",
+  track2_anchored_p3_v1: "Track 2 (anchored to Phase 3+ projection)",
+  ensemble_anchored_p3_v1_backfill: "Ensemble (anchored to Phase 3+ projection, backfill)",
+  track2_anchored_p3_v1_backfill: "Track 2 (anchored to Phase 3+ projection, backfill)",
 };
 
 // Not models: sentinels written by the HS grounding log sites when no backend produced

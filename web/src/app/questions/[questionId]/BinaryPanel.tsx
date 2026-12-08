@@ -76,8 +76,16 @@ export default function BinaryPanel({ bundle }: BinaryPanelProps) {
   // Extract per-month probabilities from ensemble (bucket_1 = P(yes))
   const monthlyProbs = useMemo(() => {
     const map = new Map<number, number>();
-    // Prefer ensemble model
-    const preferred = ["ensemble_bayesmc_v2", "ensemble_mean_v2"];
+    // The published forecast first: the API's primary_model, chosen by the
+    // one map (pythia/primary_aggregate.py; Dec 2026, prompt 11 Part F routes
+    // binary questions through it too). Then the old default chain.
+    const primary = (forecast as { primary_model?: string | null }).primary_model;
+    const preferred = [
+      ...(primary ? [primary.toLowerCase()] : []),
+      "ensemble_bayesmc_v2",
+      "ensemble_mean_v2",
+      "track2_flash",
+    ];
     let chosen: ForecastRow[] = [];
     for (const pref of preferred) {
       const filtered = ensembleRows.filter(
@@ -110,7 +118,7 @@ export default function BinaryPanel({ bundle }: BinaryPanelProps) {
       }
     });
     return map;
-  }, [ensembleRows]);
+  }, [ensembleRows, forecast]);
 
   // Resolution outcomes by horizon
   const resolutionByHorizon = useMemo(() => {

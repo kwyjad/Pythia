@@ -46,9 +46,9 @@ MAP_INTRODUCED = "2026-12-01"
 
 
 def _allowed() -> frozenset:
-    from pythia.forecast_names import ANCHORED_AGGREGATES
+    from pythia.forecast_names import ANCHORED_AGGREGATES, EVENT_ANCHORED_AGGREGATES
 
-    return frozenset(DEFAULT_CHAIN) | ANCHORED_AGGREGATES
+    return frozenset(DEFAULT_CHAIN) | ANCHORED_AGGREGATES | EVENT_ANCHORED_AGGREGATES
 
 
 def _key(hazard: Any, metric: Any, track: Any) -> Tuple[str, str, Optional[int]]:
@@ -76,43 +76,66 @@ def default_chain() -> Tuple[str, ...]:
     return DEFAULT_CHAIN
 
 
-def overrides() -> Dict[Tuple[str, str, Optional[int]], str]:
-    """``{(hazard, metric, track): aggregate}`` from config then env (env wins).
-    Unknown names are dropped with a warning."""
-    out: Dict[Tuple[str, str, Optional[int]], str] = {}
+def _today_window() -> str:
+    """The window a run starting today opens: next calendar month."""
+    d = datetime.now(timezone.utc)
+    y, m = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
+    return f"{y:04d}-{m:02d}"
+
+
+def gated_overrides() -> Dict[Tuple[str, str, Optional[int]], Tuple[str, Optional[str]]]:
+    """``{(hazard, metric, track): (aggregate, from)}`` from config then env
+    (env wins, never gated). A config value is an aggregate name, or a
+    mapping ``{model: <name>, from: "YYYY-MM"}``: the override applies only to
+    questions whose window opens in ``from`` or later (prompt 11 Part F, so a
+    switch decided now takes effect on the run it was decided for with nobody
+    remembering). Unknown names are dropped with a warning."""
+    out: Dict[Tuple[str, str, Optional[int]], Tuple[str, Optional[str]]] = {}
     allowed = _allowed()
-    for raw_key, name in (_config_block().get("overrides") or {}).items():
+    for raw_key, val in (_config_block().get("overrides") or {}).items():
         parts = str(raw_key).split("/")
         if len(parts) != 3:
             LOG.warning("[primary] override key %r is not HAZARD/METRIC/TRACK; ignored", raw_key)
             continue
-        out[_key(*parts)] = str(name)
+        if isinstance(val, Mapping):
+            name, frm = str(val.get("model") or ""), (str(val.get("from"))[:7] if val.get("from") else None)
+        else:
+            name, frm = str(val), None
+        out[_key(*parts)] = (name, frm)
     for key, env in ENV_OVERRIDES.items():
         v = os.getenv(env, "").strip()
         if v:
-            out[key] = v
-    for key, name in list(out.items()):
+            out[key] = (v, None)
+    for key, (name, _frm) in list(out.items()):
         if name not in allowed:
             LOG.warning("[primary] override %s -> %r is not a known live aggregate; ignored", key, name)
             out.pop(key)
     return out
 
 
-def chain(hazard: Any, metric: Any, track: Any, base: Optional[Sequence[str]] = None) -> Tuple[str, ...]:
+def overrides(window: Optional[str] = None) -> Dict[Tuple[str, str, Optional[int]], str]:
+    """The overrides in force for a question whose window opens in ``window``
+    (YYYY-MM); with no window, for a run starting today."""
+    w = str(window)[:7] if window else _today_window()
+    return {k: name for k, (name, frm) in gated_overrides().items() if frm is None or w >= frm}
+
+
+def chain(hazard: Any, metric: Any, track: Any, base: Optional[Sequence[str]] = None,
+          window: Optional[str] = None) -> Tuple[str, ...]:
     """The preference order for one (hazard, metric, track). ``base`` replaces
     the default chain for a reader with its own owner-decided order (the
     Interpreter leads with the mean); an override still comes first."""
     base = tuple(base) if base else default_chain()
-    name = overrides().get(_key(hazard, metric, track))
+    name = overrides(window).get(_key(hazard, metric, track))
     if name:
         return (name,) + tuple(x for x in base if x != name)
     return base
 
 
 def choose(hazard: Any, metric: Any, track: Any, available: Iterable[str],
-           base: Optional[Sequence[str]] = None) -> Optional[str]:
+           base: Optional[Sequence[str]] = None, window: Optional[str] = None) -> Optional[str]:
     have = set(available)
-    return next((m for m in chain(hazard, metric, track, base) if m in have), None)
+    return next((m for m in chain(hazard, metric, track, base, window) if m in have), None)
 
 
 def all_candidates() -> Tuple[str, ...]:
@@ -124,15 +147,20 @@ def all_candidates() -> Tuple[str, ...]:
     return tuple(out)
 
 
-def is_overridden(hazard: Any, metric: Any, track: Any) -> bool:
-    return _key(hazard, metric, track) in overrides()
+def is_overridden(hazard: Any, metric: Any, track: Any, window: Optional[str] = None) -> bool:
+    return _key(hazard, metric, track) in overrides(window)
 
 
 def describe() -> Dict[str, Any]:
-    """The map in force, for reports and the API."""
+    """The map in force, for reports and the API, with any override waiting
+    for its date under ``scheduled``."""
+    active = overrides()
     return {"default": list(default_chain()),
-            "overrides": {f"{h}/{m}/{t}": n for (h, m, t), n in sorted(overrides().items(),
-                                                                        key=lambda kv: str(kv[0]))}}
+            "overrides": {f"{h}/{m}/{t}": n for (h, m, t), n in sorted(active.items(),
+                                                                        key=lambda kv: str(kv[0]))},
+            "scheduled": {f"{h}/{m}/{t}": {"model": n, "from": f}
+                          for (h, m, t), (n, f) in sorted(gated_overrides().items(), key=lambda kv: str(kv[0]))
+                          if (h, m, t) not in active}}
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +180,12 @@ def sql_choice(model_expr: str, hazard_expr: str, metric_expr: str, track_expr: 
     under it. With no match the last resort is the alphabetically first name
     that is not a shadow or a second reader (never ``sibyl`` or an anchored row
     picked by accident of spelling)."""
-    from pythia.forecast_names import ANCHORED_AGGREGATES, ANCHORED_BACKFILL
+    from pythia.forecast_names import (
+        ANCHORED_AGGREGATES,
+        ANCHORED_BACKFILL,
+        EVENT_ANCHORED_AGGREGATES,
+        EVENT_ANCHORED_BACKFILL,
+    )
 
     parts = ["CASE"]
     if stamp_expr:
@@ -166,7 +199,8 @@ def sql_choice(model_expr: str, hazard_expr: str, metric_expr: str, track_expr: 
             f"THEN {_q(name)}")
     for name in (tuple(base) if base else default_chain()):
         parts.append(f"WHEN SUM(CASE WHEN {model_expr} = {_q(name)} THEN 1 ELSE 0 END) > 0 THEN {_q(name)}")
-    never = sorted({"sibyl"} | set(ANCHORED_AGGREGATES) | set(ANCHORED_BACKFILL))
+    never = sorted({"sibyl"} | set(ANCHORED_AGGREGATES) | set(ANCHORED_BACKFILL)
+                   | set(EVENT_ANCHORED_AGGREGATES) | set(EVENT_ANCHORED_BACKFILL))
     parts.append(f"ELSE MIN(CASE WHEN {model_expr} NOT IN ({', '.join(_q(n) for n in never)}) "
                  f"AND {model_expr} NOT LIKE '%\\_\\_%' ESCAPE '\\' THEN {model_expr} END)")
     parts.append("END")
@@ -236,16 +270,17 @@ def _run_rows(con, run_id: Optional[str]) -> Dict[Tuple[str, str], Dict[str, Any
     where, params = ("WHERE fe.run_id = ?", [run_id]) if run_id else ("", [])
     rows = con.execute(
         f"""SELECT fe.run_id, fe.question_id, upper(q.hazard_code), upper(q.metric), {track},
-                   LIST(DISTINCT fe.model_name), BOOL_OR({test}), {ts}
+                   LIST(DISTINCT fe.model_name), BOOL_OR({test}), {ts},
+                   ANY_VALUE(substr(CAST(q.window_start_date AS VARCHAR), 1, 7))
             FROM forecasts_ensemble fe JOIN questions q ON q.question_id = fe.question_id
             {where} GROUP BY 1, 2, 3, 4, 5""",
         params,
     ).fetchall()
     out = {}
-    for run, qid, hz, met, tr, names, is_test, created in rows:
+    for run, qid, hz, met, tr, names, is_test, created, window in rows:
         out[(str(run), str(qid))] = {"hazard": hz, "metric": met, "track": tr,
                                      "names": [n for n in (names or []) if n], "is_test": bool(is_test),
-                                     "created": created}
+                                     "created": created, "window": window}
     return out
 
 
@@ -277,7 +312,7 @@ def stamp_run(con, run_id: str) -> int:
     for (run, qid), r in _run_rows(con, run_id).items():
         if (run, qid) in done:
             continue
-        name = choose(r["hazard"], r["metric"], r["track"], r["names"])
+        name = choose(r["hazard"], r["metric"], r["track"], r["names"], window=r.get("window"))
         if name:
             rows.append([run, qid, name, r["hazard"], r["metric"], r["track"], "forecast_run", m, now,
                          r["is_test"]])
@@ -308,7 +343,7 @@ def stamp_history(con) -> int:
             name = next((n for n in default if n in set(r["names"])), None)
             src, mj = "history_default", m_default
         else:
-            name = choose(r["hazard"], r["metric"], r["track"], r["names"])
+            name = choose(r["hazard"], r["metric"], r["track"], r["names"], window=r.get("window"))
             src, mj = "late_stamp", m_now
         if name:
             rows.append([run, qid, name, r["hazard"], r["metric"], r["track"], src, mj, now, r["is_test"]])
@@ -328,7 +363,7 @@ def load_stamps(con) -> Dict[Tuple[str, str], str]:
 
 def primary_for(stamps: Mapping[Tuple[str, str], str], run_id: Any, question_id: Any,
                 hazard: Any, metric: Any, track: Any, available: Iterable[str],
-                base: Optional[Sequence[str]] = None) -> Optional[str]:
+                base: Optional[Sequence[str]] = None, window: Optional[str] = None) -> Optional[str]:
     """The stamp where the question has a row under it, else the map. A reader
     with its own base chain (the Interpreter) takes the stamp only where the
     stamp is an override, since the stamp records the default chain's head."""
@@ -336,7 +371,7 @@ def primary_for(stamps: Mapping[Tuple[str, str], str], run_id: Any, question_id:
     s = stamps.get((str(run_id), str(question_id))) if run_id is not None else None
     if s and s in have and (base is None or s not in default_chain()):
         return s
-    return choose(hazard, metric, track, have, base)
+    return choose(hazard, metric, track, have, base, window)
 
 
 def sql_order_whens(model_expr: str = "model_name", hazard_expr: str = "hazard_code",
@@ -387,8 +422,7 @@ def fallback_report(con, run_id: str) -> Dict[str, Any]:
     report: Dict[str, Any] = {"run_id": run_id, "map": describe(), "n_overridden": 0,
                               "n_fallback": 0, "fallbacks": [], "warn_above": FALLBACK_WARN_ABOVE,
                               "warn": False}
-    ov = overrides()
-    if not ov or con is None:
+    if not gated_overrides() or con is None:
         return report
     try:
         rows = _run_rows(con, run_id)
@@ -397,11 +431,12 @@ def fallback_report(con, run_id: str) -> Dict[str, Any]:
         return report
     stamps = load_stamps(con)
     for (run, qid), r in sorted(rows.items()):
-        name = ov.get(_key(r["hazard"], r["metric"], r["track"]))
+        name = overrides(r.get("window")).get(_key(r["hazard"], r["metric"], r["track"]))
         if not name:
             continue
         report["n_overridden"] += 1
-        used = stamps.get((run, qid)) or choose(r["hazard"], r["metric"], r["track"], r["names"])
+        used = stamps.get((run, qid)) or choose(r["hazard"], r["metric"], r["track"], r["names"],
+                                                window=r.get("window"))
         if used == name:
             continue
         report["fallbacks"].append({

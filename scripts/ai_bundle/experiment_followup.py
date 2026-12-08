@@ -1281,7 +1281,7 @@ import re as _re
 #: A production workflow env var that looks like an experiment switch.
 EXPERIMENT_FLAG_RE = _re.compile(
     r"^\s*((?:PYTHIA|SIBYL)_[A-Z0-9_]*(?:_SHARE|_ARM|EXPERIMENT[A-Z_]*|_SHADOW[A-Z_]*|"
-    r"_LANES[A-Z_]*|ANCHORED_POOL|RECALIBRATION_MODE|_GUIDANCE|CARRYOVER|_PACK_ENABLED|ESCALATION_[A-Z_]+))\s*:",
+    r"_LANES[A-Z_]*|ANCHORED_POOL|EVENT_ANCHORED|RECALIBRATION_MODE|_GUIDANCE|CARRYOVER|_PACK_ENABLED|ESCALATION_[A-Z_]+))\s*:",
     _re.MULTILINE,
 )
 PRODUCTION_WORKFLOWS = (

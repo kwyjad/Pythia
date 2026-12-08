@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-08-2",
+    "label": "Before prompt 11 PR 2: drought and cyclone event references, Phase 3+ projection reference"
+  },
+  {
     "date": "2026-12-08",
     "label": "Track 1 conflict weight may reach zero; GDACS block checked on every path"
   },

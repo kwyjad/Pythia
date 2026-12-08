@@ -236,6 +236,32 @@ jobs:
           python -m pythia.tools.anchored_pool report --db-url "${RESOLVER_DB_URL}" \
             --out-dir diagnostics/anchored_pool
 
+      # Drought and cyclone events and drought Phase 3+ (prompt 11 Parts C to
+      # G, Dec 2026): the anchored weights the forecaster reads at the next
+      # run (shrunk toward 0), the backfill and the Part F rule report, the
+      # reference backtests and the drought alerts nobody asked about. No
+      # model call. Each non-fatal.
+      - name: Fit the event anchored weights
+        continue-on-error: true
+        run: |
+          mkdir -p diagnostics/anchored_events
+          python -m pythia.tools.anchored_events fit --db-url "${RESOLVER_DB_URL}" \
+            --report-json diagnostics/anchored_events/anchored_events_fit.json
+      - name: Backfill and report the event anchored aggregates
+        continue-on-error: true
+        run: |
+          python -m pythia.tools.anchored_events report --db-url "${RESOLVER_DB_URL}" \
+            --out-dir diagnostics/anchored_events
+      - name: Event reference backtests and unasked drought alerts
+        continue-on-error: true
+        run: |
+          python -m pythia.tools.event_reference backtest --db "${RESOLVER_DB_URL}" \
+            --out-dir diagnostics/anchored_events
+          python -m pythia.tools.phase3_reference --db "${RESOLVER_DB_URL}" \
+            --out-dir diagnostics/anchored_events
+          python -m pythia.tools.event_reference unasked --db "${RESOLVER_DB_URL}" \
+            --out-dir diagnostics/anchored_events
+
       # Conflict batch 2 (Dec 2026): tables only, read by no prompt and no
       # published forecast. What the RC flag has been worth (rc_transition),
       # recalibration around the anchor (relative_recalibration, applied in
@@ -473,7 +499,8 @@ jobs:
           python -m scripts.ci.chain_diagnostics write --workflow compute_calibration \
             --db data/resolver.duckdb \
             --started-at "${CHAIN_STARTED_AT:-}" \
-            --include diagnostics/anchored_pool
+            --include diagnostics/anchored_pool \
+            --include diagnostics/anchored_events
 
       - name: Upload chain diagnostics
         if: always()

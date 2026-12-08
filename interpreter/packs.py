@@ -260,33 +260,43 @@ def blend_weight(row: dict[str, Any]) -> float | None:
         return None
 
 
+#: What the reference is, in words, per (hazard, metric) of an anchored
+#: published figure (Dec 2026; prompt 11 Part F added Phase 3+).
+_BLEND_PATTERN = {
+    ("ACE", "FATALITIES"): "the historical pattern of this country's monthly conflict deaths",
+    ("DR", "PHASE3PLUS_IN_NEED"): ("the latest food security projection and the historical pattern "
+                                   "of this country's Phase 3+ caseload"),
+    ("DR", "EVENT_OCCURRENCE"): "the historical and seasonal pattern of this country's drought alerts",
+    ("TC", "EVENT_OCCURRENCE"): "the historical and seasonal pattern of this country's cyclone alerts",
+}
+
+
 def blend_note(row: dict[str, Any]) -> str | None:
-    """The sentence an ACE/FATALITIES entry carries about how its figure was
-    made, or None where the published figure is not a blend. Generated,
-    never written by the model."""
+    """The sentence an entry carries about how its figure was made, or None
+    where the published figure is not a blend. Generated, never written by
+    the model."""
     w = blend_weight(row)
     if w is None:
         return None
+    key = (str(row.get("hazard_code") or "ACE").upper(), str(row.get("metric") or "FATALITIES").upper())
+    pattern = _BLEND_PATTERN.get(key, _BLEND_PATTERN[("ACE", "FATALITIES")])
     if w <= 0.0:
-        # Track 1 conflict deaths, from the 13 December 2026 run: the fit is
-        # shrunk toward 0 and the members' best weight is 0 (prompt 11 Part B).
+        # Track 1 conflict deaths from the 13 December 2026 run, and any
+        # anchored figure whose fit is shrunk toward 0 (prompt 11 Part B, F).
         return (
-            "The published figure follows the historical pattern of this country's "
-            "monthly conflict deaths. The forecasting models' own reading was given "
-            "no weight, because it has not beaten that pattern on past questions, so "
+            f"The published figure follows {pattern}. The forecasting models' own reading "
+            "was given no weight, because it has not beaten that pattern on past questions, so "
             "no movement in the figure comes from what the models argued."
         )
     if w < BLEND_LOW_WEIGHT:
         return (
-            "The published figure follows the historical pattern of this country's "
-            "monthly conflict deaths. The forecasting models' own reading was given "
-            f"little weight ({round(w * 100):d} per cent), because it has not beaten "
+            f"The published figure follows {pattern}. The forecasting models' own reading "
+            f"was given little weight ({round(w * 100):d} per cent), because it has not beaten "
             "that pattern on past questions, so no movement in the figure comes from "
             "what the models argued."
         )
     return (
-        "The published figure blends the historical pattern of this country's "
-        "monthly conflict deaths with the forecasting models' view; the models "
+        f"The published figure blends {pattern} with the forecasting models' view; the models "
         f"carry {share_words(w)} of it ({round(w * 100):d} per cent)."
     )
 
