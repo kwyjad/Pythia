@@ -291,11 +291,24 @@ forecaster:
     watch: "off"
     judge: "shadow"
     judge_top_n: 12
+  # Anchored aggregates for drought and cyclone events and drought Phase 3+
+  # (pythia/tools/anchored_events.py, prompt 11 Part F): written beside the
+  # pooled rows from the 13 December 2026 run, scored, and published only
+  # where an override below names one. PYTHIA_EVENT_ANCHORED (both production
+  # workflows) wins; held equal by a test.
+  event_anchored: true
   primary_aggregate:
     default: ["ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"]
     overrides:
       "ACE/FATALITIES/1": "ensemble_anchored_v2"
       "ACE/FATALITIES/2": "track2_anchored_v2"
+      # Prompt 11 Part F rule (Dec 2026), read as of each forecast date: the
+      # Phase 3+ reference beat climatology on its test period and the
+      # anchored aggregate beat the published forecast on Track 1 (RPS
+      # -0.0071 [-0.0131, -0.0004], 41 pairs). From questions whose window
+      # opens in 2027-02, i.e. the 13 January 2027 run. Phase 3+ Track 2,
+      # drought events and cyclone events did not pass and are unchanged.
+      "DR/PHASE3PLUS_IN_NEED/1": {model: "ensemble_anchored_p3_v1", from: "2027-02"}
 
 api:
   host: "0.0.0.0"

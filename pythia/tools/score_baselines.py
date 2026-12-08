@@ -567,6 +567,8 @@ def score_baselines(db_url: str) -> Dict[str, int]:
                    base_source, resolved, j, now)
             counters["scored_climatology"] += 1
 
+        _score_event_references(conn, pairs, counters, now)
+
         LOGGER.info(
             "score_baselines: climatology=%d uniform=%d persistence=%d level_volatility=%d "
             "level_transition=%d no_baserate=%d bad_resolution=%d",
@@ -578,6 +580,84 @@ def score_baselines(db_url: str) -> Dict[str, int]:
         return counters
     finally:
         duckdb_io.close_db(conn)
+
+
+#: Prompt 11 Parts C to E (Dec 2026): drought and cyclone event references and
+#: the Phase 3+ projection reference, each read as the database stood on the
+#: question's forecast date (``created_at``), because GDACS drought alerts and
+#: Phase 3+ rows for a month often arrive weeks later.
+EVENT_REFERENCE_GROUPS = {("DR", "EVENT_OCCURRENCE"): "__ext_dr_event_ref",
+                          ("TC", "EVENT_OCCURRENCE"): "__ext_tc_event_ref",
+                          ("DR", "PHASE3PLUS_IN_NEED"): "__ext_phase3_proj"}
+
+
+def _score_event_references(conn, pairs, counters, now) -> None:
+    """Score the three references on every resolved question of their group.
+    Never raises."""
+    from datetime import datetime as _dt
+
+    try:
+        from pythia.tools.anchored_events import reference_vectors
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("score_baselines: event references unavailable: %s", exc)
+        return
+    cache: Dict[str, Dict[int, list]] = {}
+    try:
+        from pythia.tools.forecast_of_record import record_runs
+
+        rec = record_runs(conn)
+    except Exception:  # noqa: BLE001
+        rec = {}
+
+    def _asof(qid: str):
+        # The run of record's own minting time (``fc_<epoch seconds>``), never
+        # MAX(created_at): an anchored backfill row written today would make
+        # the "forecast time" today and read outcomes the forecast never had.
+        run = rec.get(qid) or ""
+        tail = run[3:] if run.startswith("fc_") else ""
+        if tail.isdigit():
+            return _dt.utcfromtimestamp(int(tail))
+        ft = _forecast_time(conn, qid)
+        return ft if isinstance(ft, _dt) else None
+
+    for pair in pairs:
+        key = (str(pair["hazard_code"]).upper(), str(pair["metric"]).upper())
+        name = EVENT_REFERENCE_GROUPS.get(key)
+        if not name or pair["resolved_value"] is None:
+            continue
+        stem = name.replace("__ext_", "")
+        counters.setdefault(f"scored_{stem}", 0)
+        counters.setdefault(f"skipped_no_{stem}", 0)
+        qid, hm = pair["question_id"], pair["horizon_m"]
+        try:
+            anchor = _anchor_ym(pair["window_start_date"], pair["target_month"])
+            if anchor is None:
+                counters[f"skipped_no_{stem}"] += 1
+                continue
+            if qid not in cache:
+                cache[qid] = reference_vectors(conn, key[0], key[1], pair["iso3"], anchor, _asof(qid))
+            vec = cache[qid].get(int(hm))
+            if not vec:
+                counters[f"skipped_no_{stem}"] += 1
+                continue
+            if key[1] == "EVENT_OCCURRENCE":
+                p = float(vec[0])
+                rows = [("brier", (p - float(pair["resolved_value"])) ** 2)]
+                _write_scores(conn, question_id=qid, horizon_m=hm, metric=key[1], model_name=name,
+                              score_rows=rows, is_test=pair["is_test"], now=now)
+                _audit(conn, qid, hm, name, key[1], [p, 1.0 - p], name, pair["resolved_value"], None, now)
+            else:
+                j = _bucket_index(float(pair["resolved_value"]), key[1])
+                if j is None or len(vec) != n_buckets_for(key[1]):
+                    counters[f"skipped_no_{stem}"] += 1
+                    continue
+                _write_scores(conn, question_id=qid, horizon_m=hm, metric=key[1], model_name=name,
+                              score_rows=_score_rows(vec, j, False), is_test=pair["is_test"], now=now)
+                _audit(conn, qid, hm, name, key[1], vec, name, pair["resolved_value"], j, now)
+            counters[f"scored_{stem}"] += 1
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("score_baselines: %s failed for %s: %s", name, qid, exc)
+            counters[f"skipped_no_{stem}"] += 1
 
 
 def _score_rc_conditional(conn, pair, anchor, k, j, censored, now, counters,
