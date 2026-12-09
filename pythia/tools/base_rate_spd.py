@@ -49,6 +49,7 @@ labels, or centroid lists here.
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -1180,6 +1181,22 @@ LEVEL_VOLATILITY_MIN_PAIRS = 12
 LEVEL_VOLATILITY_FLOOR = 0.005
 
 
+def _opt_in_extended(fn):
+    """Add ``extended=False`` to a reference: ``True`` reads the extended
+    series for months before ``acled_monthly_fatalities``' first month
+    (prompt 10b Part C). Production never passes it."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args, extended: bool = False, **kwargs):
+        if not extended:
+            return fn(*args, **kwargs)
+        with extended_history(True):
+            return fn(*args, **kwargs)
+
+    return wrapper
+
+
 def _ym_of(value: Any) -> Optional[str]:
     if value is None:
         return None
@@ -1215,9 +1232,73 @@ def _as_date(value: Any) -> date:
     return date(int(s[:4]), int(s[5:7]), int(s[8:10]) if len(s) >= 10 else 1)
 
 
+#: prompt 10b Part C: the monthly death series rebuilt from the ACLED event
+#: features back to each region's first ACLED year
+#: (``pythia.tools.acled_extended``), stored apart from
+#: ``acled_monthly_fatalities``. Read ONLY when a caller opts in
+#: (``extended=True`` on a reference, or :func:`extended_history`); no
+#: production reader ever does.
+EXTENDED_FATALITIES_TABLE = "acled_monthly_fatalities_extended"
+_EXTENDED_HISTORY = False
+
+
+@contextmanager
+def extended_history(on: bool = True):
+    """Within the block, every ACE/FATALITIES reference reads the extended
+    series for months before ``acled_monthly_fatalities``' first month."""
+    global _EXTENDED_HISTORY
+    prev = _EXTENDED_HISTORY
+    _EXTENDED_HISTORY = bool(on)
+    try:
+        yield
+    finally:
+        _EXTENDED_HISTORY = prev
+
+
+def set_extended_history(on: bool) -> None:
+    """Make every later reference read (or not) the extended series (a CLI's
+    ``--history extended``)."""
+    global _EXTENDED_HISTORY
+    _EXTENDED_HISTORY = bool(on)
+
+
+def extended_history_on() -> bool:
+    return _EXTENDED_HISTORY
+
+
+def _extended_rows(con, first_ym: str, last_ym: str, before: str) -> List[Tuple[str, str, float]]:
+    """(iso3, ym, deaths) for months in [first, last] and before ``before``,
+    from the stored extended series, else straight from the event features.
+    Rows exist only inside each region's ACLED coverage (zeros filled there)."""
+    hi = min(last_ym, _add_months(before, -1))
+    if hi < first_ym:
+        return []
+    if _table_exists(con, EXTENDED_FATALITIES_TABLE):
+        rows = con.execute(
+            f"""SELECT upper(iso3), substr(CAST(month AS VARCHAR), 1, 7), SUM(fatalities)
+                FROM {EXTENDED_FATALITIES_TABLE}
+                WHERE iso3 IS NOT NULL AND substr(CAST(month AS VARCHAR), 1, 7) BETWEEN ? AND ?
+                GROUP BY 1, 2""",
+            [first_ym, hi],
+        ).fetchall()
+        return [(str(i), str(ym), float(v or 0.0)) for i, ym, v in rows]
+    try:
+        from pythia.tools.escalation_events import extended_rows
+
+        return [r for r in extended_rows(con, before) if first_ym <= r[1] <= hi]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _acled_series_all(con, first_ym: str, last_ym: str) -> Tuple[Dict[str, Dict[str, float]], set]:
     """Complete-month ACLED fatalities for every country over [first, last],
-    plus the months the source was live for (any complete row)."""
+    plus the months the source was live for (any complete row).
+
+    Under :func:`extended_history`, months before the table's first month come
+    from the extended series. They are added to each country's OBSERVED
+    months (zeros inside its region's coverage are explicit rows) and never
+    to the live set, so a country ACLED did not yet cover stays dark rather
+    than reading as a quiet zero."""
     complete = acled_complete_month_clause(con)
     rows = con.execute(
         f"""
@@ -1238,6 +1319,14 @@ def _acled_series_all(con, first_ym: str, last_ym: str) -> Tuple[Dict[str, Dict[
             continue
         by_iso.setdefault(str(iso).upper(), {})[str(ym)] = float(v or 0)
         live.add(str(ym))
+    if _EXTENDED_HISTORY:
+        row = con.execute(
+            "SELECT min(substr(CAST(month AS VARCHAR), 1, 7)) FROM acled_monthly_fatalities"
+        ).fetchone()
+        before = row[0] if row and row[0] else None
+        if before:
+            for iso, ym, v in _extended_rows(con, first_ym, last_ym, before):
+                by_iso.setdefault(iso, {}).setdefault(ym, v)
     return by_iso, live
 
 
@@ -1292,6 +1381,7 @@ def _median(values: Sequence[float]) -> float:
 LEVEL_TRANSITION_MODEL_SOURCE = "level_transition:acled_monthly_fatalities"
 
 
+@_opt_in_extended
 def level_transition_spds(
     con,
     iso3: str,
@@ -1309,6 +1399,7 @@ def level_transition_spds(
     return _level_reference_spds(con, iso3, as_of, horizons, known_at, transition=True)
 
 
+@_opt_in_extended
 def level_volatility_spds(
     con,
     iso3: str,
@@ -1367,7 +1458,9 @@ def _acled_level(
     level_ym = None
     for back in range(4):
         ym = _add_months(candidate, -back)
-        if ym in live:
+        # An extended-history month is observed for the country, never in the
+        # live set (identical to ``ym in live`` without the extended history).
+        if ym in live or ym in by_iso[iso]:
             level_ym = ym
             break
     if level_ym is None:
@@ -1389,6 +1482,7 @@ REFERENCE_POOL_WEIGHT_CONFLICTOLOGY = 0.75
 REFERENCE_POOL_MODEL_SOURCE = "ref_pool:conflictology12_0.75+level_transition_0.25"
 
 
+@_opt_in_extended
 def conflictology_spds(
     con,
     iso3: str,
@@ -1436,6 +1530,7 @@ def conflictology_spds(
     return {int(h): list(probs) for h in horizons}, CONFLICTOLOGY_MODEL_SOURCE, detail
 
 
+@_opt_in_extended
 def reference_pool_spds(
     con,
     iso3: str,
@@ -2191,6 +2286,7 @@ def _count_reference_spds(
     return out, src, detail
 
 
+@_opt_in_extended
 def count_bootstrap_spds(
     con, iso3: str, as_of: Any, horizons: Sequence[int] = (1, 2, 3, 4, 5, 6),
     known_at: Any = None,
@@ -2202,6 +2298,7 @@ def count_bootstrap_spds(
     return _count_reference_spds(con, iso3, as_of, horizons, known_at, banded=False)
 
 
+@_opt_in_extended
 def count_bootstrap_banded_spds(
     con, iso3: str, as_of: Any, horizons: Sequence[int] = (1, 2, 3, 4, 5, 6),
     known_at: Any = None, bands: Optional[Sequence[Sequence[int]]] = None,
@@ -2236,6 +2333,7 @@ REFERENCE_POOL_V2_MODEL_SOURCE = "ref_pool_v2:conflictology12_0.75+count_bootstr
 REFERENCE_POOL_V2_SIZE_BANDS: Tuple[Tuple[int, ...], ...] = ((0,), (1, 2, 3), (4, 5, 6))
 
 
+@_opt_in_extended
 def reference_pool_v2_spds(
     con,
     iso3: str,

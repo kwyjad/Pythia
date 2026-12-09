@@ -141,13 +141,33 @@ def ensure_tables(con) -> None:
 
 
 def conflict_countries(con) -> List[str]:
-    """ISO3s with at least ``MIN_YEARLY_DEATHS`` ACLED deaths in some year."""
+    """ISO3s with at least ``MIN_YEARLY_DEATHS`` ACLED deaths in some year.
+
+    Chosen knowing the whole record, so every country that later had an
+    onset is in it by construction: the BIASED set of prompt 10's test. Kept
+    only to reproduce that figure beside the clean one (prompt 13)."""
     if not _table_exists(con, "acled_monthly_fatalities"):
         return []
     return sorted({str(r[0]) for r in con.execute(
         "SELECT upper(iso3) FROM acled_monthly_fatalities WHERE iso3 IS NOT NULL "
         "GROUP BY upper(iso3), year(month) HAVING SUM(fatalities) >= ?", [MIN_YEARLY_DEATHS]
     ).fetchall()})
+
+
+def covered_countries(con) -> List[str]:
+    """The CLEAN country set (prompt 13 Part C): every country ACLED can
+    cover, chosen with no knowledge of outcomes: the region map's countries
+    (``escalation_events.REGION_OF``) plus any country with an ACLED row. A
+    country counts for a forecast month only where its region's coverage had
+    started (the scorer applies that); fetching the whole set is what keeps
+    the selection outcome-free."""
+    from pythia.tools import escalation_events as ee
+
+    out = set(ee.REGION_OF)
+    if _table_exists(con, "acled_monthly_fatalities"):
+        out |= {str(r[0]) for r in con.execute(
+            "SELECT DISTINCT upper(iso3) FROM acled_monthly_fatalities WHERE iso3 IS NOT NULL").fetchall()}
+    return sorted(x for x in out if x and len(x) == 3)
 
 
 def _log_fetch(con, source: str, iso3: str, a: date, b: date, n: int, ok: bool, error: str = "") -> None:
@@ -358,67 +378,139 @@ def _done(con, source: str, iso3: str, a: date, b: date) -> bool:
         "AND last_day >= ? LIMIT 1", [source, iso3, a, b]).fetchone())
 
 
+#: ReliefWeb allows about 1,000 calls a day per app name; one fetch run stays
+#: under this many, and the next run resumes (prompt 13).
+DEFAULT_MAX_CALLS = 800
+#: Prompt 13 Part D: the archive each FIRMS sensor family reaches back to.
+FIRMS_FIRST_MONTH = {"MODIS": "2000-11", "VIIRS_SNPP": "2012-01"}
+
+
+def _any_ok(con, source: str, iso3: str) -> bool:
+    return bool(con.execute(f"SELECT 1 FROM {FETCH_LOG_TABLE} WHERE source = ? AND iso3 = ? AND ok LIMIT 1",
+                            [source, iso3]).fetchone())
+
+
 def fetch(con, *, since: Optional[str] = None, sources: Sequence[str] = ("reliefweb", "firms"),
           today: Optional[date] = None, countries: Optional[Sequence[str]] = None,
           deadline: Optional[float] = None, post: Optional[PostFn] = None,
-          get: Optional[GetFn] = None) -> Dict[str, Any]:
-    """Read ``since`` (a backfill, a year at a time, skipping what the fetch log
-    holds) or the trailing two months, for the conflict countries."""
+          get: Optional[GetFn] = None, country_set: str = "covered",
+          max_calls: Optional[int] = DEFAULT_MAX_CALLS,
+          firms_sources: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Read ``since`` (a backfill, skipping what the fetch log holds) or the
+    trailing two months, for the country set.
+
+    ``country_set`` ``covered`` (default since prompt 13) is every country
+    ACLED can cover (:func:`covered_countries`), chosen without outcomes;
+    ``conflict`` is the old set (25+ ACLED deaths in some year), kept for
+    reproduction. A backfill reads a country never read before over its whole
+    span in one paged query per kind (two calls for most countries), and a
+    country already read a year at a time, so the backfill fits ReliefWeb's
+    daily limit; ``max_calls`` stops the run cleanly and the next run resumes,
+    newly covered countries first."""
     ensure_tables(con)
     today = today or datetime.now(timezone.utc).date()
     cur = _ym(today)
-    countries = list(countries) if countries is not None else conflict_countries(con)
+    if countries is None:
+        countries = covered_countries(con) if country_set == "covered" else conflict_countries(con)
+    countries = list(countries)
     start = since or _ym_add(cur, -2)
-    report: Dict[str, Any] = {"countries": len(countries), "since": start, "reliefweb": {}, "firms": {},
-                              "stopped_by": None}
+    report: Dict[str, Any] = {"countries": len(countries), "country_set": country_set, "since": start,
+                              "reliefweb": {}, "firms": {}, "stopped_by": None, "calls": 0,
+                              "countries_read_whole_span": 0}
+    calls = {"n": 0}
+
+    def _counting_post(url, payload, params, timeout):
+        calls["n"] += 1
+        if post is not None:
+            return post(url, payload, params, timeout)
+        from resolver.hazard_resolution.reliefweb_sweep import default_post
+
+        return default_post(url, payload, params, timeout)
+
     if "reliefweb" in sources:
         years = range(int(start[:4]), today.year + 1)
-        for iso in countries:
+        yday = today - timedelta(days=1)
+        # Countries never read first, so a budget-capped backfill widens the
+        # set before it deepens it.
+        order = sorted(countries, key=lambda iso: (_any_ok(con, RW_SOURCES[0], iso), iso))
+        for iso in order:
+            if deadline and time.time() > deadline:
+                report["stopped_by"] = "deadline"
+                break
+            if max_calls and calls["n"] >= max_calls:
+                report["stopped_by"] = f"max_calls ({max_calls})"
+                break
+            if since and not _any_ok(con, RW_SOURCES[0], iso):
+                a = _first(start)
+                if a <= yday:
+                    tot = fetch_reliefweb(con, iso, a, yday, post=_counting_post)
+                    report["countries_read_whole_span"] += 1
+                    for s_, n in tot.items():
+                        report["reliefweb"][s_] = report["reliefweb"].get(s_, 0) + n
+                continue
             for y in years:
                 a = max(_first(start), date(y, 1, 1))
-                b = min(date(y, 12, 31), today - timedelta(days=1))
+                b = min(date(y, 12, 31), yday)
                 if a > b:
                     continue
-                if since and y < today.year and all(_done(con, s, iso, a, b) for s in RW_SOURCES):
+                if since and y < today.year and all(_done(con, s_, iso, a, b) for s_ in RW_SOURCES):
                     continue
-                if deadline and time.time() > deadline:
-                    report["stopped_by"] = "deadline"
+                if since and all(_covered_by_log(con, s_, iso, a, b) for s_ in RW_SOURCES):
+                    continue
+                if (deadline and time.time() > deadline) or (max_calls and calls["n"] >= max_calls):
+                    report["stopped_by"] = "deadline" if deadline and time.time() > deadline \
+                        else f"max_calls ({max_calls})"
                     break
-                tot = fetch_reliefweb(con, iso, a, b, post=post)
-                for s, n in tot.items():
-                    report["reliefweb"][s] = report["reliefweb"].get(s, 0) + n
+                tot = fetch_reliefweb(con, iso, a, b, post=_counting_post)
+                for s_, n in tot.items():
+                    report["reliefweb"][s_] = report["reliefweb"].get(s_, 0) + n
             if report["stopped_by"]:
                 break
+        report["calls"] = calls["n"]
     if "firms" in sources and not report["stopped_by"]:
         key = os.getenv("FIRMS_MAP_KEY", "").strip()
-        src = os.getenv("FIRMS_SOURCE", "MODIS").strip() or "MODIS"
+        srcs = list(firms_sources or [os.getenv("FIRMS_SOURCE", "MODIS").strip() or "MODIS"])
         if not key:
             print("::warning title=FIRMS::FIRMS_MAP_KEY is not set; the fire signal is not fetched. "
                   "Add a free MAP_KEY from https://firms.modaps.eosdis.nasa.gov/api/map_key/ as the "
                   "repository secret FIRMS_MAP_KEY.")
             report["firms"] = {"skipped": "no FIRMS_MAP_KEY"}
         else:
-            months = []
-            ym = start
-            while ym < cur:
-                months.append(ym)
-                ym = _ym_add(ym, 1)
-            n_read = n_failed = 0
-            for iso in countries:
-                for ym in months:
-                    if deadline and time.time() > deadline:
-                        report["stopped_by"] = "deadline"
+            report["firms"] = {}
+            for src in srcs:
+                first = start
+                if since:
+                    # A backfill reaches no further back than the sensor's archive.
+                    first = max(start, FIRMS_FIRST_MONTH.get(src.upper(), start))
+                months = []
+                ym = first
+                while ym < cur:
+                    months.append(ym)
+                    ym = _ym_add(ym, 1)
+                n_read = n_failed = n_no_cells = 0
+                # Newest months first: a budget-capped backfill reaches the
+                # scored years before the early ones.
+                for ym in reversed(months):
+                    for iso in countries:
+                        if deadline and time.time() > deadline:
+                            report["stopped_by"] = "deadline"
+                            break
+                        if since and _done(con, f"firms_{src.lower()}", iso, _first(ym), _last(ym)):
+                            continue
+                        if not conflict_cells_for(con, iso, ym):
+                            n_no_cells += 1
+                            continue
+                        r = fetch_firms_month(con, iso, ym, key=key, source=src, get=get, today=today)
+                        if r is None:
+                            n_failed += 1
+                        else:
+                            n_read += 1
+                    if report["stopped_by"]:
                         break
-                    if since and _done(con, f"firms_{src.lower()}", iso, _first(ym), _last(ym)):
-                        continue
-                    r = fetch_firms_month(con, iso, ym, key=key, source=src, get=get, today=today)
-                    if r is None:
-                        n_failed += 1
-                    else:
-                        n_read += 1
+                report["firms"][src] = {"first_month": first, "months_read": n_read, "months_not_read": n_failed,
+                                        "country_months_without_conflict_cells": n_no_cells}
                 if report["stopped_by"]:
                     break
-            report["firms"] = {"source": src, "months_read": n_read, "months_not_read": n_failed}
     return report
 
 
@@ -446,7 +538,31 @@ def read_spans(con) -> Dict[Tuple[str, str], List[Tuple[date, date]]]:
 
 
 def _covered(spans: Sequence[Tuple[date, date]], a: date, b: date) -> bool:
-    return any(x <= a and y >= b for x, y in spans)
+    """True when the spans, joined where they touch or overlap, cover a..b.
+
+    The fetch log stores one span per calendar year, so a window that crosses
+    1 January is covered by two spans together and by neither alone. Testing
+    each span on its own left every window but those starting on 1 January
+    unread (Dec 2026: the early signals reached 11 months of a 12-year record).
+    """
+    reach = a
+    for x, y in sorted(spans):
+        if x > reach:
+            return False  # a gap: sorted by start, nothing later can fill it
+        if y >= reach:
+            reach = y + timedelta(days=1)
+        if reach > b:
+            return True
+    return reach > b
+
+
+def _covered_by_log(con, source: str, iso3: str, a: date, b: date) -> bool:
+    """True when the fetch log's ok spans, joined, cover a..b (a country read
+    over its whole span needs no year-by-year read)."""
+    spans = [(x, y) for x, y in con.execute(
+        f"SELECT first_day, last_day FROM {FETCH_LOG_TABLE} WHERE source = ? AND iso3 = ? AND ok",
+        [source, iso3]).fetchall()]
+    return _covered(spans, a, b)
 
 
 def window_count(days: Mapping[date, int], a: date, b: date) -> int:
@@ -555,12 +671,20 @@ def nowcast_predictor(source: str) -> Callable[[Any], Dict[Tuple[str, str], floa
     return load
 
 
+NOWCAST_SOURCES = ("rw_ocha_conflict", "rw_iom_ett")
+
+
+def nowcast_predictors() -> List[Tuple[str, Callable[[Any], Dict[Tuple[str, str], float]]]]:
+    """The predictors this module offers the nowcast backtest, by name."""
+    return [(f"early:{s}_d1_12", nowcast_predictor(s)) for s in NOWCAST_SOURCES]
+
+
 def _register() -> None:
     try:
         from pythia.tools import nowcast_backtest as nb
 
-        for s in ("rw_ocha_conflict", "rw_iom_ett"):
-            nb.register_predictor(f"early:{s}_d1_12", nowcast_predictor(s))
+        for name, loader in nowcast_predictors():
+            nb.register_predictor(name, loader)
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[early-signals] nowcast predictors not registered: %r", exc)
 
@@ -599,6 +723,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--since")
     ap.add_argument("--sources", default="reliefweb,firms")
     ap.add_argument("--max-minutes", type=float, default=0.0)
+    ap.add_argument("--country-set", choices=("covered", "conflict"), default="covered",
+                    help="covered: every country ACLED can cover (prompt 13); conflict: the old biased set")
+    ap.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS,
+                    help="ReliefWeb calls one run may make (the API allows about 1,000 a day)")
+    ap.add_argument("--firms-sources", default="",
+                    help="comma list of FIRMS sensor families, e.g. MODIS,VIIRS_SNPP (default FIRMS_SOURCE)")
     ap.add_argument("--out-dir")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
@@ -609,7 +739,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "fetch":
             deadline = time.time() + args.max_minutes * 60 if args.max_minutes else None
             out = fetch(con, since=args.since, sources=[s.strip() for s in args.sources.split(",") if s.strip()],
-                        deadline=deadline)
+                        deadline=deadline, country_set=args.country_set, max_calls=args.max_calls,
+                        firms_sources=[x.strip() for x in args.firms_sources.split(",") if x.strip()] or None)
         else:
             out = coverage_report(con)
     finally:

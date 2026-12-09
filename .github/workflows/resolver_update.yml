@@ -664,8 +664,27 @@ jobs:
             2>&1 | tee diagnostics/phase1_acled_features.log \
             || echo "::warning title=ACLED features::the event-feature step failed (non-fatal)"
 
-      # Prompt 10 Part B: early signals for the trailing two months, after the
-      # ACLED event features (the fire signal reads their conflict cells).
+      # prompt 10b Part C: the ACLED death series rebuilt from the event
+      # features back to each region's first year, stored apart
+      # (acled_monthly_fatalities_extended) and read only by backtests that
+      # opt in. Never touches acled_monthly_fatalities. Non-fatal.
+      - name: "Phase 1: ACLED extended death series (backtests only)"
+        if: ${{ inputs.only_connector == '' || contains(inputs.only_connector, 'acled_features') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          mkdir -p diagnostics/acled_extended
+          python -m pythia.tools.acled_extended --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" \
+            --build --check --out-dir diagnostics/acled_extended \
+            2>&1 | tee diagnostics/phase1_acled_extended.log \
+            || echo "::warning title=ACLED extended series::the step failed (non-fatal)"
+
+      # Prompt 10 Part B: early signals after the ACLED event features (the
+      # fire signal reads their conflict cells). Prompt 13: for every country
+      # ACLED can cover, from 2015; a country never read is read whole and the
+      # rest only for the current year, so the clean set's history fills over
+      # a few monthly runs with no one acting (at most 800 ReliefWeb calls).
       # ReliefWeb counts need RELIEFWEB_APPNAME; FIRMS needs FIRMS_MAP_KEY and
       # warns and skips without it. Non-fatal.
       - name: "Phase 1: Early signals (ReliefWeb, FIRMS)"
@@ -678,7 +697,8 @@ jobs:
           set -o pipefail
           mkdir -p diagnostics
           timeout 22m python -m pythia.tools.early_signals fetch \
-            --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" --max-minutes 20 --out-dir diagnostics \
+            --db "${GITHUB_WORKSPACE}/${BACKFILL_DB_PATH}" --country-set covered --since 2015-01 \
+            --max-calls 800 --max-minutes 20 --out-dir diagnostics \
             2>&1 | tee diagnostics/phase1_early_signals.log \
             || echo "::warning title=Early signals::the early-signal step failed (non-fatal)"
 

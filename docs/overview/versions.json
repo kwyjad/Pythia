@@ -1,7 +1,15 @@
 [
   {
+    "date": "2026-12-08-5",
+    "label": "Nowcast chosen on all months; early sources retested on every country; hindcast cap by whole sources"
+  },
+  {
     "date": "2026-12-08-4",
     "label": "Prompt lanes gated on all months; Track 1 lanes cut to two"
+  },
+  {
+    "date": "2026-12-08-3",
+    "label": "Extended ACLED series for backtests, departure-weight shadow, results-note check (prompt 10b PR 2)"
   },
   {
     "date": "2026-12-08-2",

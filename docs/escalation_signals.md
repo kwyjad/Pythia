@@ -604,3 +604,347 @@ The judge: 24 calls a run, estimated USD 1.4 (Opus 5.5 about 0.08 a call, GPT-6.
 Sol about 0.04), capped at 5. Added cost per forecast run: about USD 1.5, plus
 about USD 0.7 in Resolver Update. D1, if switched on: up to 8 Track 2 calls,
 about USD 0.15.
+
+# Prompt 10 and 10b: a scorecard, a longer history, early sources, the nowcast, and two weight tests (8 December 2026)
+
+Prompt 10 added the material; prompt 10b checked it and fixed what did not
+hold. Stored data only apart from the hindcast rescores, which read stored rows.
+Measured on the canonical database of 7 December 2026 unless a part says
+otherwise.
+
+## The conflict scorecard
+
+Every ACE/FATALITIES candidate on one yardstick (`pythia/tools/conflict_scorecard.py`):
+214 resolved question-horizons, 111 questions, 44 countries. Pairs by class: all
+months 214, stays 157, one-bucket breaks 51, up two buckets or more 1, onsets 0.
+
+| candidate | pairs | RPS | P(realised) | minus ref_pool_v2, all months [90%] |
+|---|---|---|---|---|
+| published primary | 214 | 0.0627 | 0.378 | +0.0270 [+0.0196, +0.0341] worse |
+| `__ext_ref_pool_v2` | 214 | 0.0357 | 0.631 | - |
+| `ensemble_anchored_v2_backfill` (Track 1) | 117 | 0.0446 | 0.526 | +0.0032 [+0.0018, +0.0045] worse |
+| `track2_anchored_v2_backfill` | 97 | 0.0280 | 0.625 | -0.0008 [-0.0047, +0.0023] cannot yet judge |
+| `ensemble_bayesmc_v2` | 121 | 0.0744 | 0.324 | +0.0330 [+0.0257, +0.0405] worse |
+| `track2_flash` | 100 | 0.0488 | 0.439 | +0.0192 [+0.0083, +0.0296] worse |
+| sibyl | 39 | 0.0575 | 0.475 | +0.0190 [-0.0013, +0.0343] cannot yet judge |
+
+On one-bucket breaks (51 pairs) the published primary is still worse than the
+pool, +0.0147 [+0.0042, +0.0259]; `track2_anchored_v2_backfill` is better,
+-0.0053 [-0.0103, -0.0007]. 36 rows of the scorecard read "cannot yet judge":
+the interval spans zero and the sample could not detect a difference of 0.005.
+The two-bucket and onset classes hold 1 and 0 pairs, so no candidate can be
+judged on the events the escalation work is about. The case review holds one
+escalation, Yemen 2026-09: the pool put 0.005 on the realised bucket and the
+published primary 0.033.
+
+The published primary in these rows is BayesMC for the months before the
+13 December switch. The scorecard says nothing yet about the anchored figure as
+published.
+
+## The longer history
+
+`pythia/tools/acled_extended.py` builds `acled_monthly_fatalities_extended` from
+the ACLED event features (`deaths_total`, zeros inside each region's coverage),
+stored apart and marked with its source. Production references never read it;
+backtests opt in with `extended=True`.
+
+**The check against `acled_monthly_fatalities` from 2018.** 17,454 country-months
+are in both; 17,020 (97.5%) are exactly equal. Absolute differences total 3,521
+deaths of 1,698,824 (0.21%). Every differing row of the production table was
+last written in October 2026 and the features were read in December, and ACLED
+revises events after first publication: the differences are revisions between
+the two reads, not a different quantity. The largest is the DRC in 2024-12 (390
+against 614). The extended series also holds 5,348 country-months the production
+table leaves out; all but one are quiet months the production table reads as
+zero anyway. Coverage starts in 1997 for the African regions, 2010 for Asia and
+2015 for the Middle East.
+
+**Event counts on the long split** (train to 2015-09, validate 2015-10 to
+2019-09, test from 2019-12): 65 onsets and 59 major escalations from 1998. In
+the test period, from 2020: **14 onsets and 19 major escalations. Neither
+reaches 60**, and the counts are the same with or without the extended pool,
+because the events are read from the same months either way. A longer history
+gives the screen and the calibration more training years; it does not give the
+test period more events.
+
+**What changed.** With the pool built on 2018-on data only, no calibrated Brier
+comparison could be fitted on the long split (no training event rows before
+2018). With the extended pool every row is fitted. Recall at 15 alerts a month:
+no signal catches more than the pool, either way. On the population of all
+countries, 29 verdicts moved from "catches less" to "the same" and 18 from "the
+same" to "less". As calibrated probabilities, 62 of 64 fitted escalation signals
+score a better Brier than the pool and 26 add to it (routing: Brier skill +0.22,
+difference [-0.0062, -0.0012]); for onset 57 are worse and 3 add. The escalation
+result is more likely the pool recalibrating poorly on the long split than skill
+in the signals: the same signals add nothing on the present split, and they are
+weak alerts by recall.
+
+**The screen (prompt 9) on the long split.** With the 2018-on pool it cannot be
+fitted (0 training event rows). With the extended pool it fits (onset 105/34/34
+and escalation 80/12/53 event rows in training, validation and test) and does not
+pass: onset is worse, +0.00032 [+0.00015, +0.00048]; escalation +0.00043
+[-0.00003, +0.00092]. The screen stays off.
+
+## The early sources
+
+`pythia/tools/early_signals.py` counts, per conflict country and day, ReliefWeb
+reports that may run ahead of ACLED's count, and NASA FIRMS fire detections in the
+places ACLED recorded fighting.
+
+| source | depth in the canonical DB | lag | terms |
+|---|---|---|---|
+| OCHA reports naming fighting (`rw_ocha_conflict`) | 2015-01 to 2026-12, 4,818 country-days with a report, 61 countries | the day ReliefWeb publishes | ReliefWeb API; counts and dates only are stored |
+| OCHA flash updates (`rw_ocha_flash`) | same span, 1,114 country-days, 44 countries | same | same |
+| IOM emergency tracking (`rw_iom_ett`) | same span, 1,809 country-days, 24 countries | same | same; people displaced inside the reports are not read |
+| FIRMS fire detections | no history (`firms_cell_month` empty) | about 3 hours (near real time) | NASA open data, needs `FIRMS_MAP_KEY` |
+| local-language news | none yet; first run 13 December 2026 | the run day | Brave results; only quotes found in a result count; left out of the release |
+
+**A fault found on the way, and fixed.** The fetch log stores one span per
+calendar year, and the coverage test asked a single span to hold the whole window.
+A window that crosses 1 January needs two, so only forecasts whose level month
+was January got a value: prompt 10 scored the ReliefWeb signals on 11 months of
+a 12-year record. The test now joins spans that meet (`early_signals._covered`).
+
+**After the fix, on the long split with the extended pool** (126 forecast months
+from 2016, the signal's own countries only):
+
+| event | best early signal | episodes | recall@15 | pool recall@15 on the same rows | difference [90%] |
+|---|---|---|---|---|---|
+| onset | `rw_ocha_flash_14d`, `rw_iom_ett_level`, `rw_iom_ett_14d` | 20 | 97% | 61% | +36% [+19%, +54%] |
+| onset | `rw_ocha_conflict_level` | 20 | 92% | 61% | +31% [+15%, +50%] |
+| major escalation | `rw_ocha_conflict_14d` | 26 | 64% | 77% | -13% [-32%, +8%] |
+| months leaving the band | all six | 5,543 | 13-14% | 26% | -12% |
+| rises of two bands | all six | 543 | 20-23% | 62% | -39% to -43% |
+
+The onset result is the first signal in this series to catch more than the pool,
+and it should not yet be believed. Three reasons. The countries are chosen by
+having had 25 ACLED deaths in some year of the record, so every onset country is
+in the set by construction and countries that never had fighting are not: the
+selection uses the outcome. At 15 alerts a month among about 60 countries a
+quarter of the set is flagged, so recall is easy to come by. And no calibrated
+comparison could be fitted, because the series starts in 2016, after the long
+split's training years. It catches less than the pool on escalation, on months
+that leave the band and on two-band rises. Before any use the test must be rerun
+with the country set fixed from data known at each forecast date; that is
+registered as a watch item, not a use.
+
+## The nowcast backtest
+
+`pythia/tools/nowcast_backtest.py` estimates each month on its 13th from the
+events dated by the 12th. Fitted on months to 2022-12 (28,327 country-months),
+tested on 2023-01 to 2026-11 (10,951).
+
+| method | all months RPS | stays | breaks (2,103) |
+|---|---|---|---|
+| persistence (the level month) | 0.0348 | 0.0027 | 0.1700 |
+| v1 (the live method) | 0.0165 | 0.0037 | 0.0704 |
+| v2 (regression) | 0.0237 | 0.0174 | 0.0504 |
+| v2 without early signals | 0.0237 | 0.0174 | 0.0504 |
+
+Both methods beat persistence by far on break months and on all months. v2 is
+chosen, because the rule registered in prompt 10 chooses on break months, and on
+those it is better. That rule has a cost the table shows: v2 is four times worse
+than v1 on the stays, which are four fifths of months, and worse on all months.
+The nowcast feeds only `__ext_nowcast_pool`, a reference, so nothing published
+moves; whether the rule should choose on all months instead is left to the owner.
+
+**How optimistic it is cannot yet be measured.** The backtest counts events
+dated by the 12th as ACLED holds them today; on the 13th itself fewer had been
+reported. Measuring the gap needs stored partial-month snapshots, and there are
+none before December 2026 (0 snapshot country-months).
+
+**A second fault found and fixed.** Run as `python -m`, the backtest is
+`__main__`, and the early signals registered their predictors into a second copy
+of the module, so prompt 10's report said "Early signals in v2: none present" and
+the monthly Resolver Update step that writes the fit had none either. The
+backtest now registers them into itself. With them in, v2 does not change to four
+decimals: the ReliefWeb counts of days 1 to 12 add nothing to the day-12 ACLED
+count.
+
+## The lane gate (prompt 10b Part A)
+
+The live lanes had been ranked against `ace_v2b`, and the fixed lanes ran
+unconditionally, while every Track 1 lane in the 7 December hindcast lost to
+`ref_pool_v2`. Lane selection now runs a lane on a track only if its hindcast
+there is not worse than `ref_pool_v2` on break months (the 90% interval's low end
+at or below zero, at least 10 break pairs); the comparison with `ace_v2b` only
+ranks the lanes that pass. A lane with no evidence of its own on a (model, track)
+runs only inside USD 1.5 a run, cheapest model first.
+
+Rescored from stored rows, the gate fails four (lane, track) cells:
+`ace_blind_numbers` on Track 1 (+0.0087 [+0.0024, +0.0154], 30 break pairs),
+`ace_short` and `ace_short_low` on Track 2 (+0.0080 and +0.0083, 23 each) and
+`ace_v3` on Track 2 (+0.0064 [+0.0023, +0.0113], 17). Every other interval reaches
+zero, because 17 to 30 break pairs give wide intervals: the gate is the right
+yardstick and does not bind much yet. Simulated for 13 December (November's
+question counts, release prices): Opus runs eight lanes on Track 1 inside the
+USD 8 cap, flash runs four on both tracks inside the USD 1.5 exploration budget,
+USD 9.09 projected in all against USD 7.85 before the gate.
+
+The 7 December hindcast had 84 and 76 pairs against 30 November's 117 and 97
+because its USD cap admitted 255 of 444 jobs (64 of 111 sources), not because of
+the rescore.
+
+## The departure-weight test (prompt 10b Part D)
+
+`pythia/tools/departure_weight.py` tests three rules for the member weight in
+`w x member + (1 - w) x ref_pool_v2`, each fitted leave one target month out:
+`fixed`, `departure` (w logistic in the total variation distance from
+`ref_pool_v2`) and `backed` (the departure counts only where the update cited an
+item dated after the last complete ACLED month; only the dated lane records
+this). On stored hindcast rows and the live forecasts of record, three target
+months only.
+
+- The departure rule never beats the fixed blend on a population with 30 or more
+  break pairs, with one exception: `ace_dated` on Track 1, -0.0033 [-0.0078,
+  -0.0003] on 30 break pairs, -0.0008 [-0.0019, +0.0000] on all months. One cell
+  of many, at the floor: not a result.
+- Live Track 1 member mean: the fitted fixed weight is zero, so every rule equals
+  `ref_pool_v2`.
+- Live `track2_flash`: the fixed blend minus `ref_pool_v2` on breaks is -0.0067
+  [-0.0136, -0.0001], on 23 break pairs, 7 short of the 30 needed to call it;
+  the departure rule adds nothing to it.
+- Hindcast control on Track 2: fixed blend minus `ref_pool_v2` on breaks -0.0123
+  [-0.0238, -0.0002], 23 pairs, 7 short.
+- The backed rule could be tested only on `ace_dated` (32 backed pairs on Track 1,
+  none on Track 2) and gains nothing.
+
+The rule is registered in shadow (`departure_weight_shadow`), live forecasts only,
+judged at 60 live break pairs. The planned rerun of the 7 December hindcast was
+not made: `ace_v3_plus` is live-only by design and cannot be hindcast, and Gemini
+3.8 Flash has no knowledge cutoff from Google's own documentation in
+`pythia/config.yaml` (a search snippet gives March 2026, but the model card could
+not be read from the build sandbox), so no flash control is eligible. No money was
+spent.
+
+## Prompt 13 (8 Dec 2026)
+
+### Fewer prompt lanes, and a gate on all months (Part A, merged in #1077)
+
+The break-month gate of prompt 10b bound on four cells, and its explore budget
+added USD 1.5: on November's counts (18 Track 1 and 21 Track 2 conflict-death
+questions) and November's call prices it projected USD 9.09 for 13 December. A lane
+now also has to be not worse than `ref_pool_v2` on all months. While every fitted
+Track 1 member weight is below 0.15 (0.05, 0.10, 0.10 in the 4 Dec fit), Track 1
+runs only `ace_dated` and `ace_v2b`, on Opus. The cap is USD 3, and lanes with no
+evidence of their own run only on flash on Track 2, inside USD 0.5. Projected for
+13 December: USD 2.30, made up of Track 1 `ace_dated` and `ace_v2b` on Opus
+(USD 1.93) and Track 2 `ace_movecall` and `ace_hitrates` on flash (USD 0.37).
+
+On all months, Track 2 now excludes `ace_dated` (+0.0036 [+0.0012, +0.0064], 97
+pairs), `ace_short`, `ace_short_low`, `ace_v3` and `ace_blind_text`.
+
+The prompt assumed every Track 1 lane was clearly worse than `ref_pool_v2` on all
+months. That is true of the 7 December run alone. On the pinned merge only
+`ace_v3`, `ace_blind_numbers`, `ace_blind_text` and `ace_v2a` are, while `ace_v2b`
+(+0.0013 [-0.0017, +0.0041], 117 pairs) and `ace_dated` (+0.0006 [-0.0018,
++0.0029]) reach zero.
+
+### The nowcast chosen on all months (Part B)
+
+The nowcast backtest now chooses the method with the lower RPS on all months.
+It switches to the other method only if the winner is worse on break months,
+with the paired interval clear of zero, by more than it gains on all months.
+The two are compared on one scale: the break loss is weighted by the share of
+months that break. Rerun on the canonical DB of 8 December 2026: fitted to
+2022-12 on 28,327 country-months, tested on 2023-01 to 2026-11 on 10,951
+country-months in 233 countries.
+
+| method | all months RPS | stays (8,848) | breaks (2,103) |
+|---|---|---|---|
+| persistence | 0.0348 | 0.0027 | 0.1700 |
+| v1 | 0.0165 | 0.0037 | 0.0704 |
+| v2 (with early signals) | 0.0237 | 0.0174 | 0.0504 |
+
+**v1 is chosen.** It is worse on break months by +0.0199 [+0.0185, +0.0214] (2,103
+country-months, 165 countries). Breaks are 19% of months, so that loss is 0.0038
+on the all-months scale, smaller than the 0.0072 v1 gains over all months.
+
+Per break month the loss (0.0199) is larger than the per-month gain (0.0072). A
+rule that compared those two numbers directly would have chosen v2 again, so the
+rule says which scale it uses, and the record keeps both readings.
+
+`__ext_nowcast_pool` is rebuilt with v1 at the next Resolver Update, whose
+backtest step writes the fit. The register entry `nowcast_pool_vs_ref_pool_v2` is
+now judged on all months, with break months as a check.
+
+### The early sources on a clean country set (Part C)
+
+Prompt 10b read ReliefWeb only for the 94 countries with 25 or more ACLED deaths
+in some year. Every onset country was therefore in the set by construction. Now
+every country ACLED can cover is read: 248 countries, chosen without outcomes. A
+row counts only where its region's coverage had started. A report counts on its
+ReliefWeb publication day, and only windows ending before the 13th are read.
+Each source is scored as a change from the country's own rate and as a presence
+flag, against onsets, major escalations, breaks and two-band rises.
+
+**On 8 December the clean test could not be judged.** The canonical DB holds
+readings for 55 of the 194 at-risk countries, 15% of at-risk onset rows from
+2015-02. The test is judged from 95%. The ReliefWeb API cannot be reached from
+the build sandbox, so the backfill runs in CI. The monthly Resolver Update reads
+the countries never read first, each in one paged query, at most 800 calls a run.
+The 248-country set needs about 390 calls, so one run should cover it.
+`escalation_signals.yml` rescores it on the 16th of each month.
+
+The biased figure is reproduced exactly from the same data:
+
+| event | best signal (biased set) | episodes | recall@15 | pool | difference [90%] |
+|---|---|---|---|---|---|
+| onset | OCHA flash updates, 14 days before the 13th | 20 | 97% | 61% | +36% [+19%, +54%] |
+| onset | any OCHA conflict report in the level month (presence) | 29 | 94% | 56% | +37% [+23%, +52%] |
+| major escalation | OCHA conflict reports, 14 days | 26 | 64% | 77% | -13% [-32%, +8%] |
+| breaks | IOM emergency tracking, level month | 5,543 | 14% | 26% | -12% [-14%, -9%] |
+| two-band rises | any OCHA flash update, 14 days | 605 | 24% | 61% | -38% [-43%, -32%] |
+
+The presence flags reach 29 onsets, against 20 for the rate signals. A rate needs
+the country's previous year to have been read, so it starts in 2016.
+
+As calibrated probabilities beside the pool, the presence flags add nothing on
+onsets (Brier skill -0.002). Among the countries read, 37% never had an OCHA
+conflict report in a covered month, 57% never a flash update and 74% never an
+IOM tracking report.
+
+**Verdict: not yet.** Whether these sources catch onsets the pool misses, on a
+set chosen without hindsight, is decided by the first rescore after the backfill.
+If an onset gain survives with its interval clear of zero, the register entry
+`early_signal_onset_watch` proposes adding the sources to the escalation screen's
+inputs and showing them in the Track 2 conflict prompt. If not, the item is
+closed.
+
+### FIRMS history (Part D)
+
+**Blocked.** The repository has no `FIRMS_MAP_KEY` secret: the 5 and 7 December
+backfills warned and fetched nothing, so `firms_cell_month` is empty and there
+are no scores. Once the key is set, `escalation_features_backfill.yml`
+(`parts=early`) reads MODIS from 2000-11 and VIIRS from 2012-01, newest months
+first, resumable, under FIRMS's rate limit. No list of countries with heavy
+seasonal farm burning is held, so that split is not reported. Register entry:
+`early_signal_firms_watch` (planned).
+
+### The hindcast cap (Part E)
+
+The cap walked the plan source by source, oldest run first. It skipped any job
+that would overshoot, then carried on. On 7 December it admitted the 64 oldest
+of 111 sources, all from the 15 July and 1 August runs; the 47 from September
+and October were never asked. `ace_v3` was compared on 63 sources, the other
+lanes on 64.
+
+Restated on the 63 shared sources, from stored rows, no verdict moves. Only
+`ace_count_history` and `ace_v2b` on Track 1 lose two pairs: `ace_v2b` minus
+`ref_pool_v2` on all months goes from +0.0026 [+0.0002, +0.0051] to +0.0027
+[+0.0003, +0.0053]. The cap now admits whole sources in a seeded random order
+(`hindcast.cap_by_source`).
+
+Gemini 3.8 Flash's knowledge cutoff is still unrecorded, because Google's pages
+could not be read from the session (ai.google.dev does not resolve). A search
+summary attributes March 2026 to the DeepMind model card, adding that some
+knowledge stops at January 2025. Google's Gemini 3 guide gives January 2025 for
+the family. Two unverified dates are not a documented cutoff, so
+`llm.knowledge_cutoffs` is unchanged.
+
+## The results-note check
+
+`scripts/ci/check_results_note.py` (ci-lint, every pull request) fails a pull
+request that changes the experiments register or a module that scores an
+experiment unless it also changes this note or a `docs/*_results.md`. The label
+`no-results-note` skips it for a pure refactor.

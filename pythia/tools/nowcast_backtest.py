@@ -35,10 +35,20 @@ snapshots now meet complete months
 its count are reported; until 30 such country-months exist the size of the
 optimism is not known and the report says so.
 
-**The choice.** The method with the lower test RPS on break months (all months
-when breaks are too few) is written to ``acled_nowcast_fit`` with v2's
-coefficients; :func:`pythia.tools.acled_nowcast.build` uses it for the live
-nowcast behind ``__ext_nowcast_pool``.
+**The choice (prompt 13).** The method (v1 or v2) with the lower test RPS on
+ALL months, provided it is not worse than the other on break months with the
+paired 90% interval (country resamples) clear of zero. If it is, both are
+reported and the all-months choice is kept only if its break loss is smaller
+than its all-months gain, both counted over the whole test set (the break loss
+weighted by the break months' share, i.e. its part of the all-months mean, so
+the two are on one scale); otherwise the other method is chosen. Per
+country-month the break loss is usually the larger number, since breaks are
+the hard months; that reading is reported beside it. Until prompt 13 the rule chose on break months
+alone, which picked v2: four times worse than v1 on the stays, four fifths of
+months, and worse on all months. The choice is written to
+``acled_nowcast_fit`` with v2's coefficients;
+:func:`pythia.tools.acled_nowcast.build` uses it for the live nowcast behind
+``__ext_nowcast_pool``.
 
 Read-only apart from ``acled_nowcast_fit`` (``--write-fit``). CLI:
 ``python -m pythia.tools.nowcast_backtest --db <duckdb> --out-dir <dir> [--write-fit]``.
@@ -269,7 +279,7 @@ def backtest(con, rows: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]
                 "mean_p_final": sum(x["p_final"] for x in sub) / len(sub),
                 "mean_abs_log_err": sum(x["abs_log_err"] for x in sub) / len(sub),
             })
-    choice = choose(summary)
+    choice = choose(summary, scored)
     try:
         from pythia.tools.acled_nowcast import measured_reporting_completeness
 
@@ -289,18 +299,77 @@ def backtest(con, rows: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]
     }
 
 
-def choose(summary: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """v1 or v2 by test RPS on break months (all months when breaks are few)."""
+def _paired_break_diff(scored: Mapping[str, Sequence[Mapping[str, Any]]], a: str, b: str,
+                       n_boot: int = 2000) -> Optional[Dict[str, Any]]:
+    """Method ``a`` minus ``b`` in RPS on break months, paired on (iso3, ym),
+    with a 90% interval from country resamples."""
+    import random
+
+    ra = {(x["iso3"], x["ym"]): x["rps"] for x in scored.get(a) or [] if x["class"] == "break"}
+    rb = {(x["iso3"], x["ym"]): x["rps"] for x in scored.get(b) or [] if x["class"] == "break"}
+    by: Dict[str, List[float]] = {}
+    for k in ra.keys() & rb.keys():
+        by.setdefault(k[0], []).append(ra[k] - rb[k])
+    if not by:
+        return None
+    n = sum(len(v) for v in by.values())
+    mean = sum(sum(v) for v in by.values()) / n
+    rng = random.Random(SEED)
+    keys = sorted(by)
+    boots = []
+    for _ in range(n_boot):
+        pick = [by[rng.choice(keys)] for _ in keys]
+        tot = sum(len(v) for v in pick)
+        boots.append(sum(sum(v) for v in pick) / tot)
+    boots.sort()
+    return {"mean": mean, "lo90": boots[int(0.05 * n_boot)], "hi90": boots[int(0.95 * n_boot) - 1],
+            "n": n, "n_countries": len(keys)}
+
+
+def choose(summary: Sequence[Mapping[str, Any]],
+           scored: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None) -> Dict[str, Any]:
+    """v1 or v2 (prompt 13): the lower test RPS on all months, unless that
+    method is worse on break months with the paired interval clear of zero
+    AND its mean break loss exceeds its mean all-months gain."""
     by = {(s["method"], s["class"]): s for s in summary}
-    cls = "break"
-    if (by.get(("v1", "break")) or {}).get("n", 0) < MIN_BREAKS_TO_CHOOSE:
-        cls = "all"
-    cands = [(by[(m, cls)]["mean_rps"], m) for m in ("v1", "v2") if (m, cls) in by]
+    cands = [(by[(m, "all")]["mean_rps"], m) for m in ("v1", "v2") if (m, "all") in by]
     if not cands:
         return {"method": "v1", "basis": "no test months"}
     best = min(cands)[1]
-    return {"method": best, "basis": f"lower test RPS on {cls} months",
-            "rps": {m: by[(m, cls)]["mean_rps"] for _, m in cands}}
+    rps = {m: {c: (by.get((m, c)) or {}).get("mean_rps") for c in ("all", "stay", "break")} for _, m in cands}
+    if len(cands) < 2:
+        return {"method": best, "basis": "only method with test months", "rps": rps}
+    other = "v1" if best == "v2" else "v2"
+    gain = rps[other]["all"] - rps[best]["all"]
+    brk = _paired_break_diff(scored or {}, best, other) if scored else None
+    if brk is None and rps[best]["break"] is not None and rps[other]["break"] is not None:
+        brk = {"mean": rps[best]["break"] - rps[other]["break"], "lo90": None, "hi90": None,
+               "n": (by.get((best, "break")) or {}).get("n")}
+    out = {"rps": rps, "all_months_gain": gain, "break_diff": brk, "all_months_choice": best}
+    worse_on_breaks = bool(brk and brk.get("lo90") is not None and brk["lo90"] > 0)
+    if not worse_on_breaks:
+        why = (f"lower test RPS on all months ({rps[best]['all']:.4f} against {rps[other]['all']:.4f}) and "
+               "not worse on break months at 90%")
+        if brk and brk.get("lo90") is not None:
+            why += f" ({brk['mean']:+.4f} [{brk['lo90']:+.4f}, {brk['hi90']:+.4f}], n={brk['n']})"
+        return {**out, "method": best, "basis": why}
+    loss = brk["mean"]
+    n_all = (by.get((best, "all")) or {}).get("n") or 0
+    share = (brk.get("n") or 0) / n_all if n_all else 0.0
+    loss_on_all = loss * share
+    out.update({"break_share": share, "break_loss_on_all_months_scale": loss_on_all,
+                "break_loss_per_break_month": loss})
+    ci = f"{loss:+.4f} [{brk['lo90']:+.4f}, {brk['hi90']:+.4f}], n={brk['n']}"
+    if loss_on_all < gain:
+        return {**out, "method": best,
+                "basis": (f"lower test RPS on all months (gain {gain:.4f} a month); worse on break months at 90% "
+                          f"({ci}), but that loss is {loss_on_all:.4f} a month over all months ({share:.0%} of "
+                          f"months are breaks), smaller than the gain. Per break month the loss ({loss:.4f}) "
+                          "is larger than the per-month gain; the rule compares them on one scale")}
+    return {**out, "method": other,
+            "basis": (f"{best} has the lower test RPS on all months (gain {gain:.4f}) but is worse on break "
+                      f"months at 90% ({ci}), {loss_on_all:.4f} a month over all months, more than it gains: "
+                      f"{other} chosen")}
 
 
 def write_fit(con, rep: Mapping[str, Any]) -> None:
@@ -342,6 +411,11 @@ def render(rep: Mapping[str, Any]) -> str:
                              f"{s['mean_p_final']:.3f} | {s['mean_abs_log_err']:.3f} |")
     c = rep["choice"]
     lines += ["", f"Chosen for the live nowcast: **{c['method']}** ({c['basis']})."]
+    b = c.get("break_diff") or {}
+    if b.get("lo90") is not None:
+        lines += ["", f"{c.get('all_months_choice')} minus the other on break months, paired: "
+                      f"{b['mean']:+.4f} [{b['lo90']:+.4f}, {b['hi90']:+.4f}] over {b['n']} country-months "
+                      f"({b.get('n_countries')} countries)."]
     return "\n".join(lines) + "\n"
 
 
@@ -354,10 +428,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     logging.basicConfig(level=logging.INFO)
     import duckdb
 
+    # Register into THIS module. Run as ``python -m``, this module is
+    # ``__main__``, and early_signals' import-time registration lands in a
+    # second copy imported as pythia.tools.nowcast_backtest, so the backtest
+    # never saw a predictor (Dec 2026: "Early signals in v2: none present").
     try:
-        from pythia.tools import early_signals  # noqa: F401  registers Part B predictors
-    except Exception:  # noqa: BLE001
-        pass
+        from pythia.tools import early_signals
+
+        for name, loader in early_signals.nowcast_predictors():
+            register_predictor(name, loader)
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("nowcast_backtest: early-signal predictors not registered (%r)", exc)
     con = duckdb.connect(args.db, read_only=not args.write_fit)
     try:
         rep = backtest(con)
