@@ -44,3 +44,11 @@ def test_every_error_attribution_file_is_described():
     ):
         assert f"`{name}`" in text, name
     assert "CLAIMED attribution" in text
+
+
+def test_the_guide_says_how_to_read_the_worst_miss_checks():
+    text = _guide()
+    assert "### Worst misses: cause" in text
+    for word in ("`worst_miss_checks`", "`suggested_class`", "`confirmed_class`",
+                 "`reasoning_unflagged`", "`missed`", "not a finding"):
+        assert word in text, word

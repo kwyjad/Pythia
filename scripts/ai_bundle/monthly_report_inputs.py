@@ -23,7 +23,9 @@ the worst and best NEW (question, horizon) pairs, capped at 2 MB in all.
 
 Sections: ``round``, ``forecast_vintage``, ``new_this_round``,
 ``paired_comparisons``, ``crisiswatch_split``, ``gdacs_prompt_checks``,
-``confounded_experiments``, ``case_candidates``, ``case_studies_new``.
+``confounded_experiments``, ``case_candidates``, ``case_studies_new``,
+``worst_miss_checks`` (a suggested cause for each worst candidate, and the
+round's ``missed`` block; see ``worst_miss_checks.py``).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence  # noqa: F401
 
 from scripts.ai_bundle import error_attribution as _err
+from scripts.ai_bundle import worst_miss_checks as _wmc
 from scripts.ai_bundle.common import column_exists, table_exists, write_json
 
 LOGGER = logging.getLogger(__name__)
@@ -112,9 +115,14 @@ def question_facts(record: Mapping[str, Any]) -> dict[str, Any]:
             continue
         resolutions[int(r["horizon_m"])] = {
             k: r.get(k) for k in ("value", "source_desc", "resolution_reading",
-                                  "observed_month", "scoring_class")
+                                  "observed_month", "scoring_class", "realized_bucket")
         }
+    try:
+        miss = _wmc.record_facts(record)
+    except Exception as exc:  # noqa: BLE001 - a fact never costs the record
+        miss = {"error": f"{type(exc).__name__}: {exc}"}
     return {
+        "miss_checks": miss,
         "has_prompt": record.get("spd_prompt") is not None,
         "gdacs_block": block,
         "gdacs_event_months_db": gh.get("event_months"),
@@ -618,6 +626,25 @@ def write_case_studies(staging: Path, candidates: Mapping[str, Any], *,
 
 
 # ---------------------------------------------------------------------------
+# 9. worst_miss_checks
+# ---------------------------------------------------------------------------
+
+
+def build_worst_miss_section(con, ctx: Any, facts: Mapping[str, Mapping[str, Any]],
+                             candidates: Mapping[str, Any],
+                             dates: Mapping[tuple[str, int], Mapping[str, Any]]) -> dict[str, Any]:
+    """Flags per worst candidate, plus the round's ``missed`` block, which is
+    computed whether or not there are candidates."""
+    try:
+        missed = _wmc.build_missed(con, {ctx.qmeta[q].get("run_id") for q in ctx.bundle_qids})
+    except Exception as exc:  # noqa: BLE001
+        missed = _stub(f"{type(exc).__name__}: {exc}")
+    section = _wmc.build_worst_miss_checks(con, candidates, facts, dates)
+    section["missed"] = missed
+    return section
+
+
+# ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
 
@@ -646,16 +673,18 @@ def build(con, ctx: Any, facts: Mapping[str, Mapping[str, Any]], staging: Path, 
         reason = f"error-attribution context unavailable: {ctx_error or 'unknown'}"
         for name in ("forecast_vintage", "new_this_round", "paired_comparisons", "crisiswatch_split",
                      "gdacs_prompt_checks", "confounded_experiments", "case_candidates",
-                     "case_studies_new"):
+                     "case_studies_new", "worst_miss_checks"):
             doc[name] = _stub(reason)
             status[name] = "stub"
     else:
         doc["forecast_vintage"] = _safe("forecast_vintage", lambda: build_forecast_vintage(ctx), status)
         new_pairs: set = set()
+        dates: dict = {}
 
         def _new() -> dict[str, Any]:
-            nonlocal new_pairs
-            section, new_pairs = build_new_this_round(ctx, rd, resolution_dates(con, ctx.bundle_qids))
+            nonlocal new_pairs, dates
+            dates = resolution_dates(con, ctx.bundle_qids)
+            section, new_pairs = build_new_this_round(ctx, rd, dates)
             return section
 
         doc["new_this_round"] = _safe("new_this_round", _new, status)
@@ -678,6 +707,9 @@ def build(con, ctx: Any, facts: Mapping[str, Mapping[str, Any]], staging: Path, 
             else _stub("no case candidates")
         )
         status.setdefault("case_studies_new", "stub")
+        doc["worst_miss_checks"] = _safe(
+            "worst_miss_checks", lambda: build_worst_miss_section(con, ctx, facts, doc["case_candidates"], dates),
+            status)
     doc["section_status"] = status
     write_json(staging / FILE_NAME, doc)
     return doc
@@ -687,6 +719,6 @@ __all__ = [
     "FILE_NAME", "CASE_DIR", "question_facts", "build", "build_round", "build_forecast_vintage",
     "build_new_this_round", "build_paired_comparisons", "build_crisiswatch_split",
     "build_gdacs_prompt_checks", "build_confounded_experiments", "build_case_candidates",
-    "write_case_studies", "classify_new", "crisiswatch_class", "run_date_from_id",
+    "write_case_studies", "build_worst_miss_section", "classify_new", "crisiswatch_class", "run_date_from_id",
     "resolution_dates", "latest_snapshot_date",
 ]

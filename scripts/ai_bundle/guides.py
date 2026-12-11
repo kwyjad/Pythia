@@ -673,6 +673,37 @@ persistence and Sibyl where scored, the resolved value, `source_desc` and
 `resolution_reading`). `case_studies_new/` holds the full records of the
 three worst and three best per family, at most 2 MB in all; any dropped for
 size are listed in `case_studies_new.dropped_for_size`.
+`worst_miss_checks` puts mechanical checks beside every worst candidate:
+each has `flags` (a `code`, an `evidence` string quoting the stored values,
+and a `class`: `pipeline` for `member_missing`, `forecast_missing`,
+`format_or_bucket`, `grounding_empty`; `data_input` for
+`inject_stale_or_missing`, `base_rate_rewritten`, `prompt_block_issue`;
+`resolution` for `scale_jump`, `rewritten_after_first_record`,
+`fallback_source`, `zero_vs_no_data`; `judgement` for `overconfident`) and a
+`suggested_class`, the first class that fired in that order, else
+`reasoning_unflagged`. `worst_miss_checks.missed` lists the questions a
+scored run asked where the primary aggregate has no forecast on one or more
+horizons, with counts by hazard and track.
+
+### Worst misses: cause
+
+`suggested_class` is a SUGGESTION from mechanical checks, not a finding: a
+flag says a check fired, not that it caused the miss. A `scale_jump` is a
+possible unit, scale or source mismatch, not proof of one.
+
+1. Give one table per score family, with the columns question, score minus
+   climatology, suggested class, confirmed class, and one line of evidence
+   (quote the flag's `evidence`; do not rewrite its figures).
+2. Open the case study (`case_studies_new/<question_id>.json`) before
+   confirming a class, and record `confirmed_class` as your own reading. It
+   may differ from the suggestion; say why in the evidence line when it does.
+3. Confirm `reasoning_unflagged` only after reading the members' reasoning
+   traces in the case study.
+4. Turn every confirmed `pipeline` or `resolution` cause into a numbered item
+   in the report's actions list.
+5. Quote the `missed` counts (`n_questions_missed`, `by_hazard`, `by_track`)
+   in the summary whenever they are not zero.
+6. Quote the figures as given here; never recompute them.
 
 **Record fields.** `base_rate_shown`: the structured figures behind the
 prompt's base-rate block. For ACE: the six ACLED months before the forecast
