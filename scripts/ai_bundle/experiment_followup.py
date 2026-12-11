@@ -1278,6 +1278,12 @@ def digest_lines(rows: Sequence[Mapping[str, Any]]) -> List[str]:
         )
     flips = [str(r.get("id")) for r in rows if r.get("breaks_disagree")]
     lines.append("")
+    if any(r.get("id") == "sibyl_critic_shadow" for r in rows):
+        lines.append("sibyl_critic_shadow is judged in `critic_comparison` (sibyl/critic.py; "
+                     "`findings.critic` on the pooled Sibyl advice row): once it holds 20 scored "
+                     "questions, report critic minus sibyl with its interval, beside the mean "
+                     "rounds used, the convergence rate and the share of the gap each side closed.")
+        lines.append("")
     if flips:
         lines.append("All months and breaks only point in opposite directions for: "
                      + ", ".join(flips) + " (see `diff_breaks` in `experiment_followup.csv`).")

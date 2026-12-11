@@ -998,3 +998,37 @@ First run (workflow run 37905625536, canonical DB of 9 Oct 2026, forecasts
 Cost: none in model spend. A few minutes of runner time per dispatch.
 
 Tests: `tests/test_sibyl_reference_backtest.py`.
+
+## 2026-12-11: the critic loop (shadow only)
+
+Question: does a debate with a critic from a second model family improve
+Sibyl's pooled forecast? Metaculus's Summer 2026 FutureEval was won by a bot
+whose main difference was such a loop. Self-critique with one model showed no
+effect in the bot-maker survey; a deliberation study found gains only across
+model families. Nothing Sibyl publishes changes.
+
+How it runs (`sibyl/critic.py`):
+
+- After the production pool and the shadow arm, each non-control question
+  with a valid pool, highest RC level first. Round: a fresh critic
+  (`SIBYL_CRITIC_MODEL`, alias `gpt`, effort `high`) sees the question as the
+  trials saw it, the defender's forecast (p_zero, median, 0.05 and 0.95 per
+  month) and the merged ledger (`reconcile.render_ledger`, the lane R cap),
+  may make up to `SIBYL_CRITIC_MAX_SEARCHES` (2) tool calls, and returns a
+  forecast plus objections naming their evidence. The defender (`SIBYL_MODEL`)
+  revises or keeps, answering each objection; it may not search.
+- Stops at month-1 JSD <= `SIBYL_CRITIC_STOP_JSD` (0.05) or after
+  `SIBYL_CRITIC_MAX_ROUNDS` (2; three would project past the $6 limit).
+- Cost kind `critic`, own limit `SIBYL_CRITIC_MAX_USD` (6), no loop within
+  the shadow headroom plus one projected loop of the hard cap, or the shadow
+  time headroom. Dated `SIBYL_CRITIC_FROM` 2027-01 to `SIBYL_CRITIC_UNTIL`
+  2027-06; the 13 December 2026 run is unchanged.
+
+The series: the defender's final forecast through the monthly pool, the
+reference mix and the floor; unrevised, it is the production pool itself.
+Stored in `sibyl_forecasts.critic_json`, scored as `__ext_sibyl_critic`,
+read by `critic_comparison` ("not yet" below 20 questions, with rounds,
+convergence and the share of the gap each side closed). Register:
+`sibyl_critic_shadow`.
+
+Tests: `tests/test_sibyl_critic.py`.

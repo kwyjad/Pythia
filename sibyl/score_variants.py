@@ -47,6 +47,14 @@ trial are scored on their own, each floored, into ``sibyl_variant_scores``
 (series ``shadow_trial`` and ``claude_lane_c``, score types brier/log/crps),
 so the model families can be compared trial for trial.
 
+The critic loop (Dec 2026, shadow only)
+---------------------------------------
+Where the forecast carries a critic series (``critic_json.status = 'ok'``,
+sibyl/critic.py), its published-shape vectors are scored as
+``__ext_sibyl_critic`` exactly as the shadow series is. A forecast whose
+latest version carries none leaves no stale critic score.
+``sibyl.critic.critic_comparison`` reads critic minus ``sibyl``.
+
 Rearranged variants (Oct 2026, review Part 3)
 ---------------------------------------------
 Every rule that only rearranges trials already paid for is scored at no
@@ -99,6 +107,8 @@ REF_MODEL_NAME = "__ext_sibyl_ref"
 #: The shadow arm's series (sibyl/shadow.py): the pool with the Claude lane
 #: C trial replaced by the shadow model's.
 SHADOW_MODEL_NAME = "__ext_sibyl_shadow"
+#: The critic loop's series (sibyl/critic.py): the defender's final forecast.
+CRITIC_MODEL_NAME = "__ext_sibyl_critic"
 TWO_PART_HAZARDS = frozenset({"FL", "TC"})
 #: Rearranged variants (review Part 3), scored into ``scores``.
 ABC_MODEL_NAME = "__ext_sibyl_abc"
@@ -393,17 +403,19 @@ def load_forecasts(con) -> List[Dict[str, Any]]:
     evidence = " AND COALESCE(f.evidence_ok, TRUE)" if "evidence_ok" in f_cols else ""
     sel = "f.selection_pass" if "selection_pass" in f_cols else "CAST(NULL AS TEXT)"
     shadow = "f.shadow_json" if "shadow_json" in f_cols else "CAST(NULL AS TEXT)"
+    critic = "f.critic_json" if "critic_json" in f_cols else "CAST(NULL AS TEXT)"
     rows = con.execute(
         f"""
         SELECT question_id, sibyl_run_id, hazard_code, metric, raw_by_month_json,
                reference_json, final_by_month_json, window_start_date, is_test, selection_pass,
-               shadow_json, trials_json
+               shadow_json, trials_json, critic_json
         FROM (
             SELECT f.question_id, f.sibyl_run_id, upper(q.hazard_code) AS hazard_code,
                    upper(q.metric) AS metric, f.raw_by_month_json, f.reference_json,
                    f.final_by_month_json, q.window_start_date,
                    (COALESCE(q.is_test, FALSE) OR COALESCE(f.is_test, FALSE)) AS is_test,
                    {sel} AS selection_pass, {shadow} AS shadow_json, f.trials_json,
+                   {critic} AS critic_json,
                    ROW_NUMBER() OVER (
                        PARTITION BY f.question_id
                        ORDER BY COALESCE(f.is_test, FALSE), f.created_at DESC NULLS LAST,
@@ -420,6 +432,8 @@ def load_forecasts(con) -> List[Dict[str, Any]]:
     for r in rows:
         sj = _json(r[10]) or {}
         shadow_ok = isinstance(sj, dict) and sj.get("status") == "ok"
+        cj = _json(r[12]) or {}
+        critic_ok = isinstance(cj, dict) and cj.get("status") == "ok"
         ref_obj = _json(r[5]) or {}
         out.append({
             "question_id": str(r[0]), "sibyl_run_id": r[1], "hazard_code": str(r[2]),
@@ -433,6 +447,7 @@ def load_forecasts(con) -> List[Dict[str, Any]]:
             "shadow": _by_month(sj.get("final_by_month")) if shadow_ok else {},
             "shadow_trial": _by_month(sj.get("shadow_trial_by_month")) if shadow_ok else {},
             "claude_lane_c": _by_month(sj.get("claude_lane_c_by_month")) if shadow_ok else {},
+            "critic": _by_month(cj.get("final_by_month")) if critic_ok else {},
         })
     return out
 
@@ -529,7 +544,8 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
     ensure_baseline_tables(con)
     as_of_month = as_of_month or date.today().strftime("%Y-%m")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    counters = {"scored_raw": 0, "scored_ref": 0, "scored_shadow": 0, "shadow_trial_rows": 0,
+    counters = {"scored_raw": 0, "scored_ref": 0, "scored_shadow": 0, "scored_critic": 0,
+                "shadow_trial_rows": 0,
                 "two_part_rows": 0, "skipped_no_vector": 0, "scored_variants": 0,
                 "lane_rows": 0, "lower_bound_censored": 0, "lower_bound_bucket_0_skipped": 0}
     forecasts = load_forecasts(con)
@@ -556,8 +572,8 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
         lanes = lane_vectors(f)
         # A forecast whose latest version carries no shadow series leaves no
         # stale shadow score behind.
-        con.execute("DELETE FROM scores WHERE question_id = ? AND model_name = ? "
-                    "AND run_id IS NULL", [qid, SHADOW_MODEL_NAME])
+        con.execute("DELETE FROM scores WHERE question_id = ? AND model_name IN (?, ?) "
+                    "AND run_id IS NULL", [qid, SHADOW_MODEL_NAME, CRITIC_MODEL_NAME])
         for h, value in sorted(res.items()):
             j = _bucket(value, metric)
             if j is None:
@@ -607,6 +623,15 @@ def score_variants(con, *, as_of_month: Optional[str] = None) -> Dict[str, Any]:
                 _audit(con, qid, h, SHADOW_MODEL_NAME, metric, shadow, "sibyl_shadow",
                        value, j, now)
                 counters["scored_shadow"] += 1
+            critic = f.get("critic", {}).get(h)
+            if critic is not None and j < len(critic):
+                _write_scores(con, question_id=qid, horizon_m=h, metric=metric,
+                              model_name=CRITIC_MODEL_NAME,
+                              score_rows=rows(critic),
+                              is_test=f["is_test"], now=now)
+                _audit(con, qid, h, CRITIC_MODEL_NAME, metric, critic, "sibyl_critic",
+                       value, j, now)
+                counters["scored_critic"] += 1
             if not lb:
                 counters["shadow_trial_rows"] += _write_shadow_trials(con, f, h, j, value, now)
             for name, vecs in variants.items():

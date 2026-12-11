@@ -468,6 +468,26 @@ def _zero_note(question: SibylQuestion) -> str:
     return ""
 
 
+def question_text(question: SibylQuestion, forecast_months: List[str],
+                  country_name: str = "") -> str:
+    """The QUESTION and HOW THIS RESOLVES sections, worded exactly as a
+    trial's prompt words them (the critic loop shows them to its critic and
+    defender: sibyl/critic.py)."""
+    template = _QUESTION.split("\n\n=== REFERENCE")[0]
+    return template.format(
+        wording=question.wording or "(no wording stored)",
+        country=country_name,
+        iso3=question.iso3,
+        hazard_code=question.hazard_code,
+        metric=question.metric,
+        metric_definition=_METRIC_DEFINITIONS.get(question.metric, "monthly impact magnitude"),
+        forecast_months=", ".join(forecast_months),
+        month_1=(forecast_months[0] if forecast_months else "month 1"),
+        month_6=(forecast_months[min(5, len(forecast_months) - 1)] if forecast_months else "month 6"),
+        resolver_card=resolver_card(question.hazard_code, question.metric),
+    )
+
+
 def build_step_prompt(
     question: SibylQuestion,
     base_rate: BaseRate,

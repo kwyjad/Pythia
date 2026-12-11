@@ -188,7 +188,19 @@ def sibyl_summary(
     for key in SHADOW_FIELDS:
         run.setdefault(key, None)
     return {"run": run, "questions": questions, "shadow": _shadow_comparison(con, include_test),
-            "pack": _pack_comparison(con, include_test)}
+            "pack": _pack_comparison(con, include_test),
+            "critic": _critic_comparison(con, include_test)}
+
+
+def _critic_comparison(con, include_test: bool) -> Optional[Dict[str, Any]]:
+    """The critic loop minus Sibyl (Dec 2026, shadow only; a finding, never a switch)."""
+    try:
+        from sibyl.critic import critic_comparison  # noqa: PLC0415 - lazy, API process
+
+        return critic_comparison(con, include_test=include_test)
+    except Exception:  # noqa: BLE001
+        logger.debug("sibyl critic comparison failed", exc_info=True)
+        return None
 
 
 def _pack_comparison(con, include_test: bool) -> Optional[Dict[str, Any]]:

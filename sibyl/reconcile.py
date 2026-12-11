@@ -132,6 +132,48 @@ def _item_line(it: Dict[str, Any]) -> str:
     )
 
 
+def select_ledger_items(items: Sequence[Dict[str, Any]], *, used: int,
+                        max_chars: int) -> List[int]:
+    """Positions of the ledger items that fit in *max_chars* after *used*.
+
+    Tier 1-2 items and dated figures first, then the rest in order; an item
+    that does not fit is dropped whole, never cut short. Shared by the lane R
+    brief and the critic loop (sibyl/critic.py), so both read one ledger the
+    same way.
+    """
+    ranked = sorted(range(len(items)), key=lambda i: (_priority(items[i]), i))
+    kept: List[int] = []
+    for i in ranked:
+        line = _item_line(items[i])
+        if used + len(line) + 1 > max_chars:
+            continue
+        kept.append(i)
+        used += len(line) + 1
+    return kept
+
+
+def render_ledger(trials: Sequence[Any], *, max_chars: Optional[int] = None,
+                  used: int = 0) -> Tuple[str, int, int]:
+    """The merged ledger as text, capped as the brief caps it.
+
+    Returns (text, items, items dropped). The heading and the dropped note
+    are the brief's own wording.
+    """
+    max_chars = int(_cfg.RECONCILE_BRIEF_MAX_CHARS if max_chars is None else max_chars)
+    items = merged_ledger(trials)
+    heading = "Their evidence (lanes that recorded each item in brackets):"
+    kept = select_ledger_items(items, used=used + len(heading) + 80, max_chars=max_chars)
+    lines = [heading]
+    lines.extend(_item_line(items[i]) for i in sorted(kept))
+    if not kept:
+        lines.append("(none recorded)")
+    dropped = len(items) - len(kept)
+    if dropped:
+        lines.append(f"({dropped} ledger item(s) left out for length; tier 1-2 and dated "
+                     "figures were kept first)")
+    return "\n".join(lines), len(items), dropped
+
+
 def dispute(trials: Sequence[Any], metric: str) -> Dict[str, Any]:
     """The disagreement in numbers: medians by lane per month, the largest
     pairwise month-1 JSD, and the buckets carrying the difference."""
@@ -183,16 +225,9 @@ def build_brief(trials: Sequence[Any], metric: str,
         head.append(f"  bucket {b['bucket']} ({b['label']}): the trials put between "
                     f"{b['low']:.2f} and {b['high']:.2f} on it")
     items = merged_ledger(trials)
-    ranked = sorted(range(len(items)), key=lambda i: (_priority(items[i]), i))
     head_text = "\n".join(head)
-    kept: List[int] = []
     used = len(head_text) + len("\nTheir evidence (lanes that recorded each item in brackets):") + 80
-    for i in ranked:
-        line = _item_line(items[i])
-        if used + len(line) + 1 > max_chars:
-            continue
-        kept.append(i)
-        used += len(line) + 1
+    kept = select_ledger_items(items, used=used, max_chars=max_chars)
     dropped = len(items) - len(kept)
     body = [head_text, "Their evidence (lanes that recorded each item in brackets):"]
     body.extend(_item_line(items[i]) for i in sorted(kept))

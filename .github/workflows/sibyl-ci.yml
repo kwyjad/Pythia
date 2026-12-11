@@ -113,6 +113,7 @@ jobs:
                      tests/test_sibyl_lanes.py \
                      tests/test_sibyl_measurement.py \
                      tests/test_sibyl_shadow.py \
+                     tests/test_sibyl_critic.py \
                      tests/test_sibyl_postmortem.py \
                      tests/test_sibyl_research_depth.py \
                      tests/test_sibyl_failure_types.py \

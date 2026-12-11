@@ -497,10 +497,12 @@ def persist_sibyl_run(con: Any, record: Dict[str, Any]) -> None:
             tool_calls_per_trial, share_docs_wikipedia, n_submit_gate_unmet,
             n_resolver_live_ok, n_resolver_live_failed, share_nowcast_done,
             cost_gate_status, cost_gate_ratio, stated_cost_per_question_usd,
-            n_single_trial
+            n_single_trial, critic_status, critic_model, n_critic_series,
+            n_critic_skipped, critic_cost_usd
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                   CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                  ?, ?, ?, ?, ?)
         """,
         [
             record["sibyl_run_id"],
@@ -552,5 +554,10 @@ def persist_sibyl_run(con: Any, record: Dict[str, Any]) -> None:
             record.get("cost_gate_ratio"),
             record.get("stated_cost_per_question_usd"),
             record.get("n_single_trial"),
+            record.get("critic_status"),
+            record.get("critic_model"),
+            record.get("n_critic_series"),
+            record.get("n_critic_skipped"),
+            record.get("critic_cost_usd", 0.0),
         ],
     )

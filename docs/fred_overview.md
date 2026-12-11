@@ -45,6 +45,7 @@ Details in Sections 4 and 7.
 | Sibyl data pack | A trial with Fred's structured data against one without | Within every Sibyl question | Ten scored questions |
 | Sibyl second model | Sibyl's pool with an extra GPT-6.1 Sol trial, unpublished | Every researched question | Twenty resolved questions |
 | Sibyl prior weight | Weight on Sibyl's mechanical prior | All resolved Sibyl questions | Twenty resolved questions |
+| Sibyl critic | Sibyl's forecast after a debate with a GPT-6.1 Sol critic, unpublished, against the forecast it published | Every researched question, January to June 2027 | Twenty resolved questions |
 | Published conflict forecast | The anchored forecast, published from December 2026, against the ensemble forecast it replaced, on each track | Every conflict-death question | Watched from forty paired questions; reverted if clearly worse |
 | Conflict-death references | New references and a correction of each model around its start, against the reference pool; unpublished | Every conflict-death question | Forty to sixty questions each |
 | Rewritten conflict prompt | The same model under a rewritten prompt, against its normal answer | Every conflict-death question; unpublished | Sixty paired questions, or forty if clear |
@@ -354,6 +355,8 @@ Fred scores more than Sibyl's published forecast. It scores the reference alone,
 
 **A second model on the side.** Each researched question gets one extra trial on GPT-6.1 Sol, run after all the normal trials and dropped first when money or time runs short. A second pool with that trial added is scored against the same outcomes and never published. The test ends after April 2027; adopting the model would be the owner's decision.
 
+**A critic on the side.** From January to June 2027 each researched question also goes through a debate, after the second model's trial. A critic on GPT-6.1 Sol is shown the question, Sibyl's forecast and the evidence its trials recorded; it may make two searches of its own, then gives its own forecast and a short list of factual objections, each naming its evidence. Sibyl's model then keeps or revises its forecast and says which objections it accepts. Each round uses a new critic that has not seen the earlier critics' arguments. The debate stops when the two forecasts are close or after two rounds. The final forecast is mixed with the reference exactly as Sibyl's is, scored against the same outcomes and never published. Fred also records how many rounds were used, how often the two converged and how much of the gap each side closed, because a forecaster that gives way to every critic is no better for the debate. The debate has its own limit of $6 a run, takes the flagged questions with the strongest flags first, and stops before the second model's trial would. Self-critique with one model has shown no gain in other forecasting bots; gains were seen only when the critic came from a different model family, which is why the critic does here.
+
 **The pack.** The trial shown Fred's data is compared with the one that was not, on the same question: how far each moved from the reference and how much it read (from five questions), and which did better (from ten scored questions).
 
 Each run also reports how it researched: documents per trial, the share of trials that fell short of five documents, steps and searches per trial, and the share of documents from Wikipedia. Everything a trial read is stored with its address, time and a fingerprint of its text, in Fred's working database only, because the text belongs to its publishers.
@@ -653,6 +656,7 @@ This section summarises the changes from July to December 2026, the period in wh
 - **CrisisWatch history is recovered weekly until complete.** The archive refused the first five-year walk; the recovery now waits, stops when refused, and resumes where it stopped.
 - **New escalation signals, stored and scored.** ACLED event detail since 2018, neighbours' violence, conflictforecast.org's past forecasts, scheduled triggers and drought or food stress are now monthly features, scored against onset and major escalation. None adds anything worth acting on; none reaches a forecast.
 - **An escalation screen, in shadow.** A calibrated chance of onset or major escalation for every country each month, a checklist read from CrisisWatch, and two models' reading of the top twelve are stored and scored. The screen does not yet beat the reference distribution, so its uses stay off.
+- **A critic for Sibyl, unpublished, from January 2027.** A GPT-6.1 Sol critic challenges each Sibyl forecast for up to two rounds and Sibyl revises or keeps it; the result is scored, never published. A cross-family critic won a large forecasting contest in 2026, while single-model self-critique has shown nothing.
 
 ### November 2026
 

@@ -2066,6 +2066,17 @@ def ensure_schema(con: Optional[duckdb.DuckDBPyConnection] = None) -> None:
                 "cost_gate_ratio": "DOUBLE",
                 "stated_cost_per_question_usd": "DOUBLE",
                 "n_single_trial": "INTEGER",
+                # The critic loop (Dec 2026, shadow only, sibyl/critic.py):
+                # 'ok' | 'off' | 'backtest' | 'not_started' | 'expired' |
+                # 'unknown_model' | 'unsupported_provider' | 'no_key' |
+                # 'cap' | 'error'; the critic model, series written,
+                # questions skipped for cost, and its spend (cost kind
+                # 'critic', also in run_cost_usd). NULL on earlier runs.
+                "critic_status": "TEXT",
+                "critic_model": "TEXT",
+                "n_critic_series": "INTEGER",
+                "n_critic_skipped": "INTEGER",
+                "critic_cost_usd": "DOUBLE",
             },
         )
 
@@ -2187,6 +2198,12 @@ def ensure_schema(con: Optional[duckdb.DuckDBPyConnection] = None) -> None:
                 # production spend only.
                 "shadow_json": "TEXT",
                 "shadow_cost_usd": "DOUBLE",
+                # The critic loop (Dec 2026, shadow only): the defender's
+                # final forecast through production's post-steps, every
+                # round, and the loop's spend. Never in the forecast tables;
+                # scored as __ext_sibyl_critic.
+                "critic_json": "TEXT",
+                "critic_cost_usd": "DOUBLE",
             },
         )
 

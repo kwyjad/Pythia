@@ -42,6 +42,9 @@ COST_KIND_EXTRACTION = "extraction"
 # Everything a shadow-arm trial spends (its model steps, searches and
 # extractions; sibyl/shadow.py, Oct 2026), kept apart from production.
 COST_KIND_SHADOW = "shadow"
+# Everything the critic loop spends (critic and defender calls and the
+# critic's searches; sibyl/critic.py, Dec 2026), kept apart from production.
+COST_KIND_CRITIC = "critic"
 
 
 @dataclass
@@ -50,10 +53,12 @@ class CostBreakdown:
     brave_usd: float = 0.0
     extraction_usd: float = 0.0
     shadow_usd: float = 0.0
+    critic_usd: float = 0.0
 
     @property
     def total_usd(self) -> float:
-        return self.opus_usd + self.brave_usd + self.extraction_usd + self.shadow_usd
+        return (self.opus_usd + self.brave_usd + self.extraction_usd + self.shadow_usd
+                + self.critic_usd)
 
     def add(self, kind: str, cost_usd: float) -> None:
         if kind == COST_KIND_BRAVE:
@@ -62,6 +67,8 @@ class CostBreakdown:
             self.extraction_usd += cost_usd
         elif kind == COST_KIND_SHADOW:
             self.shadow_usd += cost_usd
+        elif kind == COST_KIND_CRITIC:
+            self.critic_usd += cost_usd
         else:
             self.opus_usd += cost_usd
 
@@ -71,6 +78,7 @@ class CostBreakdown:
             "brave_usd": round(self.brave_usd, 6),
             "extraction_usd": round(self.extraction_usd, 6),
             "shadow_usd": round(self.shadow_usd, 6),
+            "critic_usd": round(self.critic_usd, 6),
             "total_usd": round(self.total_usd, 6),
         }
 
@@ -105,12 +113,13 @@ class CostTracker:
     def run_breakdown(self) -> CostBreakdown:
         with self._lock:
             return CostBreakdown(self._run.opus_usd, self._run.brave_usd, self._run.extraction_usd,
-                                 self._run.shadow_usd)
+                                 self._run.shadow_usd, self._run.critic_usd)
 
     def question_breakdown(self, question_id: str) -> CostBreakdown:
         with self._lock:
             b = self._questions.get(question_id, CostBreakdown())
-            return CostBreakdown(b.opus_usd, b.brave_usd, b.extraction_usd, b.shadow_usd)
+            return CostBreakdown(b.opus_usd, b.brave_usd, b.extraction_usd, b.shadow_usd,
+                                 b.critic_usd)
 
     def question_cost_usd(self, question_id: str) -> float:
         return self.question_breakdown(question_id).total_usd
