@@ -562,3 +562,15 @@ def test_rollups_carry_skill_vs_climatology(mini_db: str, tmp_path: Path) -> Non
     assert "Track 1 vs Track 2" in guide
     # Digest's model table carries the skill column.
     assert "skill vs climatology" in digest
+
+
+def test_report_inputs_carry_the_worst_miss_checks(built_bundle: Path) -> None:
+    path = next(built_bundle.rglob("monthly_report_inputs.json"))
+    doc = json.loads(path.read_text())
+    assert "worst_miss_checks" in doc and "worst_miss_checks" in doc["section_status"]
+    section = doc["worst_miss_checks"]
+    assert "missed" in section
+    for fam in (section.get("by_family") or {}).values():
+        for row in fam["worst"]:
+            assert row["suggested_class"] in {"pipeline", "data_input", "resolution",
+                                              "judgement", "reasoning_unflagged"}
