@@ -165,6 +165,48 @@ experiments:
         WHERE sf.status = 'ok' AND sf.pack_arm = 'paired' AND COALESCE(sf.evidence_ok, TRUE)
       stamped_sql: "SELECT COUNT(*) FROM sibyl_forecasts WHERE pack_arm = 'paired'"
 
+  - id: sibyl_critic_shadow
+    title: Sibyl critic loop, a cross-family critic against Sibyl's pool (shadow only)
+    status: planned
+    hypothesis: >-
+      A debate in which a critic from a second model family proposes its own forecast with
+      factual objections, and Sibyl's model revises or keeps its forecast, for up to three rounds
+      with a fresh critic each round, gives a forecast that scores better than the pool Sibyl
+      publishes. Self-critique with one model showed no effect in the bot-maker survey; gains
+      were seen only across model families.
+    origin: CLAUDE.md, Sibyl, critic loop (Dec 2026, sibyl/critic.py); Metaculus Summer 2026 FutureEval
+    scope: {hazard: Sibyl classes, metric: Sibyl classes, track: n/a}
+    unit: paired question
+    arms: {model_name: [__ext_sibyl_critic, sibyl]}
+    flag: {name: SIBYL_CRITIC_FROM, production: "2027-01"}
+    first_run: {date: null, run_id: null}
+    metric: rps
+    comparison: critic minus sibyl
+    stopping_rule:
+      min_n_per_arm: 20
+      early: null
+      review_by: "2027-06-15"
+      proposed: true
+      note: >-
+        The loop runs from the January 2027 run (SIBYL_CRITIC_FROM) through June 2027
+        (SIBYL_CRITIC_UNTIL). Set status to running only once a live run has stored critic
+        forecasts (sibyl_forecasts.critic_json with status ok). Judged in critic_comparison
+        (sibyl/critic.py): critic minus sibyl, 90% question-resampling interval, "not yet"
+        below 20 questions, beside the mean rounds used, the convergence rate and the share of
+        the gap each side closed (a defender that closes most of the gap while the critics
+        close none has given way). The decision count is proposed.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "critic_comparison (sibyl/critic.py; sibyl_calibration_advice findings.critic, /v1/sibyl/summary 'critic')"
+      sql: |
+        SELECT 'critic' AS arm, COUNT(DISTINCT sf.question_id)
+        FROM sibyl_forecasts sf JOIN resolutions r ON r.question_id = sf.question_id
+        WHERE sf.status = 'ok' AND COALESCE(sf.evidence_ok, TRUE)
+          AND json_extract_string(sf.critic_json, '$.status') = 'ok'
+      stamped_sql: "SELECT COUNT(*) FROM sibyl_forecasts WHERE json_extract_string(critic_json, '$.status') = 'ok'"
+
   - id: sibyl_controls
     title: Sibyl control questions (no regime-change flag, ACE/FATALITIES)
     status: running

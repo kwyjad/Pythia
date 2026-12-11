@@ -76,6 +76,7 @@ from sibyl.postmortem import lessons_block_for
 from sibyl.pack import Pack, build_pack
 from sibyl.resolver_reading import LIVE_OK, LIVE_UNAVAILABLE, ResolverReading, build_resolver_reading
 from sibyl.shadow import ShadowContext, run_shadow_phase, shadow_setup
+from sibyl.critic import CriticContext, critic_setup, run_critic_phase
 from sibyl.reconcile import RECONCILE_LANE, build_brief as build_reconcile_brief
 from sibyl.reconcile import median_inside as reconcile_median_inside
 from sibyl.trials import (
@@ -179,6 +180,9 @@ class QuestionOutcome:
     # production work of the whole run (sibyl/shadow.py). None for a control
     # and for a question that produced no forecast.
     shadow_ctx: Optional[ShadowContext] = None
+    # What the critic loop needs (sibyl/critic.py, Dec 2026, shadow only).
+    # None for a control and for a question that produced no forecast.
+    critic_ctx: Optional[CriticContext] = None
     # The resolving source's latest reading, shown to every trial (Part 5).
     resolver_reading: ResolverReading = field(default_factory=ResolverReading)
     # The structured-data starting pack and its arm (Part 6).
@@ -636,6 +640,21 @@ def process_question(
             metric=metric,
             required=required,
         )
+        # The critic loop challenges the pool that was just published; its
+        # series never reaches the forecast tables (sibyl/critic.py).
+        outcome.critic_ctx = CriticContext(
+            question=question,
+            forecast_months=list(forecast_keys),
+            country_name=country,
+            as_of=as_of,
+            metric=metric,
+            trials=list(ok_trials),
+            pool_vectors={int(m): list(v) for m, v in pool.vectors.items()},
+            final_vectors={int(m): list(v) for m, v in final.items()},
+            reference=ref_vectors,
+            weight=weight,
+            rc_level=question.rc_level,
+        )
     return outcome
 
 
@@ -720,13 +739,18 @@ def run_sibyl(
     max_runtime_min: float = MAX_RUNTIME_MIN,
     clock: Any = None,
     shadow_call: Any = None,
+    critic_call: Any = None,
+    defender_call: Any = None,
 ) -> Dict[str, Any]:
     """Execute a full Sibyl cycle. Returns the run summary dict.
 
     *clock* is a monotonic-seconds callable (test seam for the time cap).
     *shadow_call* is the shadow arm's model seam (sibyl/shadow.py); without
     it the arm calls OpenAI, and with *model_call* injected and no
-    *shadow_call* it does not run.
+    *shadow_call* it does not run. *critic_call* and *defender_call* are
+    the critic loop's seams (sibyl/critic.py); the defender defaults to
+    *model_call* when one is injected, and the loop does not run with
+    *model_call* injected and no *critic_call*.
     """
     ensure_schema()
     sibyl_run_id = f"sibyl_{int(time.time() * 1000)}"
@@ -781,6 +805,13 @@ def run_sibyl(
         shadow = shadow_setup(model_call_injected=model_call is not None, shadow_call=shadow_call)
         logger.info("sibyl.run: shadow arm %s%s", shadow.status,
                     f" ({shadow.provider}:{shadow.model_id})" if shadow.on else "")
+        critic = critic_setup(
+            model_call_injected=model_call is not None,
+            critic_call=critic_call,
+            defender_call=defender_call or model_call,
+        )
+        logger.info("sibyl.run: critic loop %s%s", critic.status,
+                    f" ({critic.provider}:{critic.model_id})" if critic.on else "")
         weight, weight_source = reference_weight(con, date.today().strftime("%Y-%m"))
         logger.info("sibyl.run: reference weight %.2f (%s)", weight, weight_source)
         outcomes: List[QuestionOutcome] = []
@@ -958,6 +989,24 @@ def run_sibyl(
             is_test=_is_test_mode(),
         )
 
+        # The critic loop (shadow only) runs after the shadow arm. Its own
+        # phase never raises; this guard is the second line.
+        try:
+            critic_counts = run_critic_phase(
+                con,
+                [o.critic_ctx for o in outcomes if o.status == "ok" and o.critic_ctx is not None],
+                critic,
+                sibyl_run_id=sibyl_run_id,
+                tracker=tracker,
+                minutes_left=_minutes_left,
+                write_log=_write_log,
+            )
+        except Exception as exc:  # noqa: BLE001 - production is already written
+            logger.exception("sibyl.run: critic phase failed: %s", exc)
+            from sibyl.critic import CriticCounters  # noqa: PLC0415
+
+            critic_counts = CriticCounters(status="error")
+
         breakdown = tracker.run_breakdown()
         if tool_counts["n_search_calls"]:
             fail_share = tool_counts["n_search_failed"] / tool_counts["n_search_calls"]
@@ -985,6 +1034,8 @@ def run_sibyl(
             "extraction_cost_usd": breakdown.extraction_usd,
             "shadow_cost_usd": breakdown.shadow_usd,
             **shadow_counts.to_record(),
+            "critic_cost_usd": breakdown.critic_usd,
+            **critic_counts.to_record(),
             "n_selected": len(questions),
             "n_forecast": n_forecast,
             "n_skipped": n_skipped,
@@ -1032,6 +1083,15 @@ def run_sibyl(
                 "SHADOW_HEADROOM_USD": _cfg.SHADOW_HEADROOM_USD,
                 "SHADOW_HEADROOM_MIN": _cfg.SHADOW_HEADROOM_MIN,
                 "shadow_skip_reasons": shadow_counts.skip_reasons,
+                "CRITIC_MODEL": _cfg.CRITIC_MODEL,
+                "CRITIC_EFFORT": _cfg.CRITIC_EFFORT,
+                "CRITIC_MAX_SEARCHES": _cfg.CRITIC_MAX_SEARCHES,
+                "CRITIC_STOP_JSD": _cfg.CRITIC_STOP_JSD,
+                "CRITIC_MAX_ROUNDS": _cfg.CRITIC_MAX_ROUNDS,
+                "CRITIC_MAX_USD": _cfg.CRITIC_MAX_USD,
+                "CRITIC_FROM": _cfg.CRITIC_FROM,
+                "CRITIC_UNTIL": _cfg.CRITIC_UNTIL,
+                "critic_skip_reasons": critic_counts.skip_reasons,
             },
         }
         persist_sibyl_run(con, run_record)

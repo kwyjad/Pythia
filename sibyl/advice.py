@@ -787,6 +787,17 @@ def generate(con, *, as_of_month: Optional[str] = None) -> List[Dict[str, Any]]:
                 row["findings"]["shadow"] = shadow_comparison(con)
     except Exception as exc:  # noqa: BLE001
         logger.warning("sibyl.advice: shadow comparison failed: %s", exc)
+    # The critic loop (sibyl/critic.py, shadow only): critic minus Sibyl,
+    # "not yet" below SIBYL_CRITIC_MIN_QUESTIONS, plus the loop's rounds,
+    # convergence and gap shares. A finding; it never reaches the text.
+    try:
+        from sibyl.critic import critic_comparison  # noqa: PLC0415
+
+        for row in rows:
+            if row["scope"] == "pooled":
+                row["findings"]["critic"] = critic_comparison(con)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("sibyl.advice: critic comparison failed: %s", exc)
     # Rearranged variants (sibyl/score_variants.py): each minus Sibyl, "not
     # yet" below SIBYL_VARIANT_MIN_QUESTIONS. A finding, never adopted.
     try:

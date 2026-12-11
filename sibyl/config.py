@@ -458,3 +458,33 @@ SHADOW_HEADROOM_MIN = _env_float("SIBYL_SHADOW_HEADROOM_MIN", 20.0)
 # The paired difference shadow minus sibyl is reported only from this many
 # distinct scored questions; below it the report says "not yet".
 SHADOW_MIN_QUESTIONS = _env_int("SIBYL_SHADOW_MIN_QUESTIONS", 20)
+
+# --- Critic loop (Dec 2026, shadow only, sibyl/critic.py) ---------------------
+# After the production pool and the shadow arm, each non-control question with
+# a valid pool gets a debate: a critic on a second model family proposes its own
+# forecast with objections, Sibyl's model (the defender) revises or keeps its
+# forecast, for up to SIBYL_CRITIC_MAX_ROUNDS rounds with a fresh critic each
+# round. The defender's final forecast is stored in sibyl_forecasts.critic_json
+# and scored as __ext_sibyl_critic; it never reaches forecasts_raw or
+# forecasts_ensemble. A registry alias or provider:model_id; only OpenAI is wired.
+CRITIC_MODEL = _env_str("SIBYL_CRITIC_MODEL", "gpt").strip()
+CRITIC_EFFORT = _env_str("SIBYL_CRITIC_EFFORT", "high").strip().lower()
+# Searches or fetches one critic may make, through Sibyl's own tools.
+CRITIC_MAX_SEARCHES = _env_int("SIBYL_CRITIC_MAX_SEARCHES", 2)
+# The loop stops once the month-1 JSD between the defender's forecast and the
+# critic's is at most this, or after this many rounds. Two rounds, not three:
+# priced from the test prompts (sibyl.critic.projected_round_usd), a round
+# costs about $0.18 to $0.23, so three rounds on all 13 picks would be $6.8 to
+# $9.0, over SIBYL_CRITIC_MAX_USD; two are $4.6 to $6.0.
+CRITIC_STOP_JSD = _env_float("SIBYL_CRITIC_STOP_JSD", 0.05)
+CRITIC_MAX_ROUNDS = _env_int("SIBYL_CRITIC_MAX_ROUNDS", 2)
+# The critic loop's own per-run spend limit (cost kind 'critic'; also inside
+# run_cost_usd and so under SIBYL_RUN_HARD_CAP_USD).
+CRITIC_MAX_USD = _env_float("SIBYL_CRITIC_MAX_USD", 6.0)
+# The loop runs in production runs from CRITIC_FROM through CRITIC_UNTIL
+# (YYYY-MM, inclusive). Before: critic_status 'not_started'; after: 'expired'.
+CRITIC_FROM = _env_str("SIBYL_CRITIC_FROM", "2027-01").strip()
+CRITIC_UNTIL = _env_str("SIBYL_CRITIC_UNTIL", "2027-06").strip()
+# critic_comparison reports critic minus sibyl only from this many distinct
+# scored questions; below it the report says "not yet".
+CRITIC_MIN_QUESTIONS = _env_int("SIBYL_CRITIC_MIN_QUESTIONS", 20)
