@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 
+import { InsideInteractive } from "./InfoTooltip";
+
 export type SortDirection = "asc" | "desc";
 
 export type SortableColumn<T> = {
@@ -139,7 +141,9 @@ export default function SortableTable<T>({
                 type="button"
                 onClick={() => handleSort(column)}
               >
-                <span>{column.label}</span>
+                <span>
+                  <InsideInteractive>{column.label}</InsideInteractive>
+                </span>
                 {sortKey === column.key ? (
                   <span className="text-xs">
                     {sortDirection === "asc" ? "▲" : "▼"}

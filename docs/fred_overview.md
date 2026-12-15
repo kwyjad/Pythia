@@ -66,14 +66,13 @@ One register records every experiment and how and when it will be judged; each s
 
 ### Where to look on the dashboard
 
-- **Run Results** (home): the latest run, impact map and risk table.
-- **Fred's Monthly Forecast Report**: the report and its PDF.
-- **Countries** and **Forecasts**: every country and question, with evidence and transcripts.
-- **HS Triage & RC**: scan scores and regime-change flags.
-- **Resolver**: the data behind the forecasts, by source.
-- **Sibyl**: deep-research forecasts beside the ensemble's.
-- **Performance** and **Performance Analysis**: scores, benchmarks and written reviews.
-- **Costs**, **Downloads** and **About**: spending, exports, this document, decks and prompts.
+The top bar holds the main pages; **More** holds the system pages and the test-data switch. Every page says the forecasts are experimental.
+
+- **This month's forecast**: the monthly report and its PDF.
+- **Countries** and **All forecasts**: every country and question, with evidence and transcripts.
+- **Track record**: scores and benchmarks.
+- **How it works**: this document, decks and prompts.
+- Under **More**: **Run summary** (the latest run, impact map and risk table), **Scan and break check** (scan scores and regime-change flags), **Data sources** (the data behind the forecasts, by source), **Deep research** (Sibyl's forecasts beside the ensemble's), **Costs**, **Analysis reports** (written reviews) and **Downloads**.
 
 ## 1. Purpose and key terms
 
@@ -551,26 +550,26 @@ Machine checks re-derive the numbers independently, check probability words agai
 
 ### Where to find it
 
-The report appears on the dashboard as "Fred's Monthly Forecast Report", with a map of where forecasts sit against their usual level (warm for more people than usual, cool for fewer). A PDF is attached to the public data release each cycle.
+The report appears on the dashboard as "This month's forecast", with a map of where forecasts sit against their usual level (warm for more people than usual, cool for fewer). A PDF is attached to the public data release each cycle.
 
 ## 10. Dashboard
 
-The dashboard serves two kinds of reader: forecasters who want the evidence, and decision-makers who want a summary of risk.
+The dashboard serves two kinds of reader: forecasters who want the evidence, and decision-makers who want a summary of risk. A top bar holds This month's forecast, Countries, All forecasts, Track record and How it works; a More menu holds the system pages and the test-data switch. A strip under the header on every page says these are machine forecasts under evaluation, not reports of current conditions. Below a tablet's width the same pages sit in one menu. A tooltip beside a term gives a plain explanation and, under it, the technical one.
 
-- **Run Results** (home page) shows the latest run's coverage, models, costs and health, an impact map and a risk table. It shows when the data was last updated and warns when the data service is behind the latest release.
-- **Fred's Monthly Forecast Report** shows the report described in Section 9.
+- **Run summary** (the home page for now, under More) shows the latest run's coverage, models, costs and health, an impact map and a risk table. It shows when the data was last updated and warns when the data service is behind the latest release.
+- **This month's forecast** shows the report described in Section 9.
 - **Countries** lists every country with its latest scan and forecasts.
-- **HS Triage & RC** shows the horizon scan's scores, tiers and regime-change judgements.
-- **Forecasts** lists every question. Each question page shows the forecast for every month, the regime-change summary, scores once months resolve, and the full model transcripts by stage (loaded when a panel is opened). Yes/no questions show probability bars with outcomes.
-- **Resolver** lets a reader browse each data source, grouped by category (resolution data, conflict forecasts, weather and climate, situation reports, other alerts). Each source shows when it was last updated and how many rows it holds, and expands into its data, filtered by the country chosen at the top.
-- **Sibyl** is described in Section 6.
-- **Costs** shows spending by run, stage and model, and compares Fred's own records with what each provider billed (Google publishes no bill Fred can read).
-- **Performance** shows the ensemble's three scores beside the toughest benchmark on the same questions, a monthly trend, resolution coverage by hazard and measure (questions too new to resolve are shown as "awaiting first horizon"), a head-to-head with Sibyl, and detailed tables by hazard, run and model. Current models are marked "Active", a new model appears as "awaiting first scores", and retired ones are greyed. Banded and yes/no Brier scores are always in separate columns. A second tab explains each score.
-- **Performance Analysis** lists the written reviews by month: after each scoring round, a skill analysis and a review of how outcomes were graded; after each forecast run, a review of the pipeline with a verdict. Each can be read on the page or downloaded.
-- **Downloads** offers forecasts, scores and model rationales as files: per-question score files for each ensemble with the full six-month forecast, a per-model summary, and the written explanation each model gave, filterable by hazard. Every export says which rows are test data.
-- **About** holds eight slide decks, this document with all its earlier versions, and the AI prompts with theirs.
+- **Scan and break check** (under More) shows the horizon scan's scores, tiers and regime-change judgements.
+- **All forecasts** lists every question. Each question page shows the forecast for every month, the regime-change summary, scores once months resolve, and the full model transcripts by stage (loaded when a panel is opened). Yes/no questions show probability bars with outcomes.
+- **Data sources** (under More) lets a reader browse each data source, grouped by category (resolution data, conflict forecasts, weather and climate, situation reports, other alerts). Each source shows when it was last updated and how many rows it holds, and expands into its data, filtered by the country chosen at the top.
+- **Deep research** (under More) shows Sibyl, described in Section 6.
+- **Costs** (under More) shows spending by run, stage and model, and compares Fred's own records with what each provider billed (Google publishes no bill Fred can read).
+- **Track record** shows the ensemble's three scores beside the toughest benchmark on the same questions, a monthly trend, resolution coverage by hazard and measure (questions too new to resolve are shown as "awaiting first horizon"), a head-to-head with Sibyl, and detailed tables by hazard, run and model. Current models are marked "Active", a new model appears as "awaiting first scores", and retired ones are greyed. Banded and yes/no Brier scores are always in separate columns. A second tab explains each score.
+- **Analysis reports** (under More) lists the written reviews by month: after each scoring round, a skill analysis and a review of how outcomes were graded; after each forecast run, a review of the pipeline with a verdict. Each can be read on the page or downloaded.
+- **Downloads** (under More) offers forecasts, scores and model rationales as files: per-question score files for each ensemble with the full six-month forecast, a per-model summary, and the written explanation each model gave, filterable by hazard. Every export says which rows are test data.
+- **How it works** holds eight slide decks, this document with all its earlier versions, and the AI prompts with theirs.
 
-A switch in the menu shows test data; it is off by default (Section 11).
+A switch at the foot of the More menu shows test data; it is off by default (Section 11).
 
 ## 11. Operations
 
@@ -670,6 +669,7 @@ This section summarises the changes from July to December 2026, the period in wh
 - **An escalation screen, in shadow.** A calibrated chance of onset or major escalation for every country each month, a checklist read from CrisisWatch, and two models' reading of the top twelve are stored and scored. The screen does not yet beat the reference distribution, so its uses stay off.
 - **A critic for Sibyl, unpublished, from January 2027.** A GPT-6.1 Sol critic challenges each Sibyl forecast for up to two rounds and Sibyl revises or keeps it; the result is scored, never published. A cross-family critic won a large forecasting contest in 2026, while single-model self-critique has shown nothing.
 - **The longer conflict history checked, and two weight tests.** The history read from ACLED's events matches Fred's own series closely and adds training years, not test events: 14 onsets and 19 escalations from 2020. Reports of fighting from OCHA and IOM, now tested on ten years rather than eleven months, caught more onsets than the reference distribution, but only among countries chosen knowing they later had fighting, so they are retested before any use. A model weight that grows when a forecast departs from the reference did no better than a fixed weight and runs in shadow.
+- **Plain page names and a visible menu.** The dashboard's pages now have plain names in a top bar, with system pages under More, a strip on every page saying the forecasts are experimental, and tooltips that explain each term plainly and then technically. The first of five redesign steps.
 
 ### November 2026
 
