@@ -34,7 +34,7 @@ function parseCsvLine(line: string): string[] {
   return out.map((v) => v.trim());
 }
 
-export async function countryName(iso3: string): Promise<string | null> {
+async function loadMap(): Promise<Map<string, string>> {
   if (!cache) {
     const map = new Map<string, string>();
     for (const p of [
@@ -59,5 +59,20 @@ export async function countryName(iso3: string): Promise<string | null> {
     }
     cache = map;
   }
-  return cache.get(String(iso3 ?? "").toUpperCase()) || null;
+  return cache;
+}
+
+export async function countryName(iso3: string): Promise<string | null> {
+  return (await loadMap()).get(String(iso3 ?? "").toUpperCase()) || null;
+}
+
+/** Whether a code names a country in resolver/data/countries.csv. A code
+ *  that is not three letters is never one. Null when the list could not be
+ *  read, so a missing file degrades to showing the page, never a 404. */
+export async function isKnownCountry(iso3: string): Promise<boolean | null> {
+  const code = String(iso3 ?? "").trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) return false;
+  const map = await loadMap();
+  if (!map.size) return null;
+  return map.has(code);
 }

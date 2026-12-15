@@ -6,6 +6,7 @@
 // the page states each test's rule and status, not its current standing.
 
 import { loadRegister } from "../../../lib/experiments_register";
+import { countOverviewExperiments, loadCurrentOverview } from "../../../lib/overview_sections";
 import ExperimentsView from "./ExperimentsView";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +16,15 @@ export const metadata = {
 };
 
 export default async function ExperimentsPage() {
-  const { experiments, ok } = await loadRegister();
-  return <ExperimentsView experiments={experiments} registerRead={ok} />;
+  const [{ experiments, ok }, overview] = await Promise.all([
+    loadRegister(),
+    loadCurrentOverview().catch(() => null),
+  ]);
+  return (
+    <ExperimentsView
+      experiments={experiments}
+      registerRead={ok}
+      overviewExperiments={overview ? countOverviewExperiments(overview) : null}
+    />
+  );
 }

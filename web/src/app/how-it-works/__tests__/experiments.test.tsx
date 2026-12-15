@@ -95,7 +95,9 @@ describe("ExperimentsView", () => {
   it("shows running tests first and hides finished ones behind a toggle", () => {
     render(<ExperimentsView experiments={parseRegister(FIXTURE)} registerRead />);
     expect(screen.getByRole("heading", { level: 1, name: "Experiments" })).toBeInTheDocument();
-    expect(screen.getByTestId("running-count")).toHaveTextContent("2 tests running now, 1 starting soon.");
+    expect(screen.getByTestId("running-count")).toHaveTextContent(
+      "2 registered comparisons running now, 1 starting soon.",
+    );
     const summary = screen.getByText(/Show finished experiments \(1\)/);
     const details = summary.closest("details") as HTMLDetailsElement;
     expect(details.open).toBe(false);
@@ -108,5 +110,22 @@ describe("ExperimentsView", () => {
   it("says when the register cannot be read", () => {
     render(<ExperimentsView experiments={[]} registerRead={false} />);
     expect(screen.getByRole("status")).toHaveTextContent("could not be read");
+  });
+});
+
+describe("experiment counts", () => {
+  it("counts the overview's experiments and the register's comparisons apart", async () => {
+    const { countOverviewExperiments, experimentsFigure } = await import("../../../lib/overview_sections");
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const md = fs.readFileSync(path.join(process.cwd(), "..", "docs", "fred_overview.md"), "utf-8");
+    const n = countOverviewExperiments(md);
+    expect(n).toBeGreaterThan(5);
+    expect(experimentsFigure(17, 68)).toBe("17 experiments, 68 registered comparisons");
+    expect(experimentsFigure(null, 1)).toBe("1 registered comparison");
+    render(<ExperimentsView experiments={parseRegister(FIXTURE)} registerRead overviewExperiments={n} />);
+    expect(screen.getByTestId("running-count")).toHaveTextContent(
+      `${n} experiments running now, judged through 2 registered comparisons, 1 starting soon.`,
+    );
   });
 });
