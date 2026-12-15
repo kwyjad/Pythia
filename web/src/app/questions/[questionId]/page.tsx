@@ -1,8 +1,13 @@
 import { notFound } from "next/navigation";
 
 import { apiGet } from "../../../lib/api";
-import type { QuestionBundleResponse } from "../../../lib/types";
-import QuestionDetailView from "./QuestionDetailView";
+import type {
+  ForecastOverviewResponse,
+  ForecastOverviewRow,
+  QuestionBundleResponse,
+  QuestionsResponse,
+} from "../../../lib/types";
+import QuestionDetailView, { type EarlierForecast } from "./QuestionDetailView";
 
 type QuestionPageProps = {
   params: { questionId: string };
@@ -11,6 +16,8 @@ type QuestionPageProps = {
 
 const isNotFoundError = (error: unknown) =>
   error instanceof Error && error.message.includes("(404)");
+
+const RUN = /^fc_\d{6,12}$/;
 
 const QuestionPage = async ({ params, searchParams }: QuestionPageProps) => {
   const includeTest = searchParams?.include_test === "true";
@@ -46,7 +53,45 @@ const QuestionPage = async ({ params, searchParams }: QuestionPageProps) => {
     }
   }
 
-  return <QuestionDetailView bundle={bundle} />;
+  // The rest is decoration: a failure costs that piece and never the page.
+  const question = (bundle.question ?? {}) as Record<string, unknown>;
+  const forecast = (bundle.forecast ?? {}) as Record<string, unknown>;
+  const runId = typeof forecast.forecaster_run_id === "string" ? forecast.forecaster_run_id : "";
+  const [overviewResult, earlierResult] = await Promise.allSettled([
+    apiGet<ForecastOverviewResponse>("/forecasts/overview", {
+      run: RUN.test(runId) ? runId : "all",
+      question_id: params.questionId,
+      include_test: includeTest || undefined,
+    }),
+    apiGet<QuestionsResponse>("/questions", {
+      iso3: typeof question.iso3 === "string" ? question.iso3 : undefined,
+      hazard_code: typeof question.hazard_code === "string" ? question.hazard_code : undefined,
+      metric: typeof question.metric === "string" ? question.metric : undefined,
+      include_test: includeTest || undefined,
+    }),
+  ]);
+  const overview: ForecastOverviewRow | null =
+    overviewResult.status === "fulfilled"
+      ? overviewResult.value.rows.find((r) => r.question_id === params.questionId) ?? null
+      : null;
+  const earlier: EarlierForecast[] =
+    earlierResult.status === "fulfilled"
+      ? earlierResult.value.rows.map((r) => ({
+          question_id: r.question_id,
+          window_start: r.window_start_date ? String(r.window_start_date).slice(0, 7) : null,
+          hs_run_id: r.hs_run_id ?? null,
+        }))
+      : [];
+
+  return (
+    <QuestionDetailView
+      bundle={bundle}
+      overview={overview}
+      earlier={earlier}
+      countryName={overview?.country_name ?? null}
+      includeTest={includeTest}
+    />
+  );
 };
 
 export default QuestionPage;

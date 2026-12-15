@@ -13,6 +13,8 @@ on:
       - "web/package.json"
       - "web/package-lock.json"
       - "web/scripts/ci/ui_guardrails.py"
+      # web/src/lib/probability_words.ts is pinned to this file by a test.
+      - "interpreter/lexicon.py"
       - ".github/workflows/web-ci.yml"
 
 permissions:

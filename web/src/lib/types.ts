@@ -1015,3 +1015,55 @@ export type HazardVerdictsResponse = {
   score_family?: string;
   min_questions?: number;
 };
+
+// /v1/forecasts/overview (the All forecasts page; Dec 2026)
+export type ForecastOverviewRun = {
+  run_id: string;
+  n_questions: number;
+  window_first?: string | null;
+  window_last?: string | null;
+  is_test?: boolean;
+};
+
+export type ForecastOverviewScore = {
+  months: Array<{ horizon_m: number; model_error: number; usual_error: number }>;
+  model_error: number | null;
+  usual_error: number | null;
+  verdict: "better" | "close" | "worse" | null;
+};
+
+export type ForecastOverviewRow = {
+  question_id: string;
+  run_id: string;
+  hs_run_id?: string | null;
+  iso3: string;
+  country_name?: string | null;
+  hazard_code: string;
+  metric: string;
+  wording?: string | null;
+  status?: string | null;
+  track?: number | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  model?: string | null;
+  is_binary: boolean;
+  expected_peak?: number | null;
+  peak_month?: string | null;
+  per_1000?: number | null;
+  usual_level_ratio?: number | null;
+  p50_peak?: number | null;
+  previous_p50_peak?: number | null;
+  change_p50?: number | null;
+  flagged: boolean;
+  score?: ForecastOverviewScore | null;
+};
+
+export type ForecastOverviewResponse = {
+  runs: ForecastOverviewRun[];
+  run: string | null;
+  latest_run: string | null;
+  is_latest: boolean;
+  rows: ForecastOverviewRow[];
+  truncated: boolean;
+  verdict_margin?: number;
+};

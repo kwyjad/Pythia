@@ -1,23 +1,42 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import CollapsiblePanel from "../../../components/CollapsiblePanel";
+import { Term } from "../../../components/InfoTooltip";
 import BinaryPanel from "./BinaryPanel";
 import SpdPanel from "./SpdPanel";
-import { asArray, asString } from "../../../lib/excerpts";
-import { extractForecastRationale } from "../../../lib/forecast_rationale";
-import { formatModelList } from "../../../lib/model_names";
+import { asString } from "../../../lib/excerpts";
+import { cleanRationale, extractForecastRationale } from "../../../lib/forecast_rationale";
+import {
+  answerSummary,
+  argMax,
+  bandLabelShort,
+  compactFigure,
+  expectedValue,
+  percentLabel,
+} from "../../../lib/forecast_format";
+import { formatModelList, formatModelName } from "../../../lib/model_names";
+import { hazardWord, plainQuestion, plainTitle, resolutionSource } from "../../../lib/plain_titles";
+import type { GlossaryKey } from "../../../lib/public_names";
 import { formatScenario } from "../../../lib/scenario_format";
 import { apiGet } from "../../../lib/api";
 import { callIdsToFetch, createTranscriptLoader } from "../../../lib/transcripts";
 import type { TranscriptText } from "../../../lib/transcripts";
-import type { QuestionBundleResponse } from "../../../lib/types";
-
-type QuestionDetailViewProps = {
-  bundle: QuestionBundleResponse;
-};
+import type { ForecastOverviewRow, QuestionBundleResponse } from "../../../lib/types";
+import { ratioLabel, windowLabel, withTest } from "../../_home/format";
+import { addMonths, forecastRunDate, longDate, monthLabel, shortMonth } from "../../interpreter/lib";
+import { VERDICT_WORDS } from "../filters";
+import {
+  RC_LEVEL_WORDS,
+  TIER_WORDS,
+  firstScoredMonth,
+  peakIndexFor,
+  publishedForecast,
+  statusText,
+} from "./question_view";
 
 type ModelRow = Record<string, unknown>;
 
@@ -52,15 +71,6 @@ const getTextList = (value: unknown): string[] => {
   return [];
 };
 
-const addMonths = (ym: string | null | undefined, months: number): string | null => {
-  if (!ym) return null;
-  const [year, month] = ym.split("-").map(Number);
-  if (!year || !month) return null;
-  const total = year * 12 + (month - 1) + months;
-  const nextYear = Math.floor(total / 12);
-  const nextMonth = (total % 12) + 1;
-  return `${nextYear}-${String(nextMonth).padStart(2, "0")}`;
-};
 
 const resolveLatestDate = (rows: ModelRow[]): string | null => {
   const dates = rows
@@ -352,9 +362,14 @@ const renderPromptBlock = (label: string, text: string) => (
 const PromptViewerSection = ({
   groupedLlmCalls,
   tracesByModel,
+  stageKeys,
+  heading = "Model prompts and responses",
 }: {
   groupedLlmCalls: Record<string, ModelRow[]>;
   tracesByModel: Map<string, ReasoningTrace>;
+  /** Only these stages (a step of the trail); all when absent. */
+  stageKeys?: string[];
+  heading?: string | null;
 }) => {
   const [texts, setTexts] = useState<Record<string, TranscriptText>>({});
   const [stageState, setStageState] = useState<Record<string, "loading" | "error" | "done">>({});
@@ -389,8 +404,8 @@ const PromptViewerSection = ({
 
   return (
   <section className="space-y-3">
-    <h2 className="text-lg font-semibold text-fred-text">Model Prompts & Responses</h2>
-    {PROMPT_STAGES.map((stage) => {
+    {heading ? <h3 className="text-base font-semibold text-fred-text">{heading}</h3> : null}
+    {PROMPT_STAGES.filter((stage) => !stageKeys || stageKeys.includes(stage.key)).map((stage) => {
       const rows = groupedLlmCalls[stage.key] ?? [];
       const status = stageState[stage.key];
       if (!rows.length) {
@@ -480,7 +495,81 @@ const PromptViewerSection = ({
   );
 };
 
-const QuestionDetailView = ({ bundle }: QuestionDetailViewProps) => {
+// ---------------------------------------------------------------------------
+// The page (Dec 2026 redesign): an answer first, then why, then how it was
+// made, with every detail the old page showed one click away.
+// ---------------------------------------------------------------------------
+
+export type EarlierForecast = {
+  question_id: string;
+  window_start?: string | null;
+  hs_run_id?: string | null;
+};
+
+type QuestionDetailViewProps = {
+  bundle: QuestionBundleResponse;
+  /** This forecast's row of /v1/forecasts/overview (ratio, peak, flag, verdict). */
+  overview?: ForecastOverviewRow | null;
+  earlier?: EarlierForecast[];
+  countryName?: string | null;
+  includeTest?: boolean;
+};
+
+const STEP_STAGES: Record<string, string[]> = {
+  scan: ["triage", "triage_grounding"],
+  break: ["regime_change", "rc_grounding", "adversarial_check"],
+  forecast: ["forecast", "scenario"],
+};
+
+const cardClass = "rounded-lg border border-fred-border bg-fred-surface p-4 text-fred-text";
+
+const fmt2 = (v: unknown): string | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
+  return Number.isFinite(n) ? n.toFixed(2) : null;
+};
+
+function OutcomeBars({
+  labels,
+  probs,
+  isBinary,
+  highlight,
+}: {
+  labels: string[];
+  probs: number[];
+  isBinary: boolean;
+  highlight: number | null;
+}) {
+  const rows = isBinary
+    ? [
+        { label: "Alert raised", p: probs[0] ?? 0 },
+        { label: "No alert", p: 1 - (probs[0] ?? 0) },
+      ]
+    : labels.map((label, i) => ({ label: bandLabelShort(label), p: probs[i] ?? 0 }));
+  return (
+    <ul className="space-y-1.5" data-testid="outcome-bars">
+      {rows.map((row, i) => (
+        <li key={row.label} className="grid grid-cols-[7.5rem_1fr_3rem] items-center gap-2 text-sm">
+          <span className={`truncate ${i === highlight ? "font-semibold text-fred-text" : "text-fred-muted"}`}>{row.label}</span>
+          <span className="h-3 rounded bg-[#EEF2F4]" aria-hidden="true">
+            <span
+              className={`block h-3 rounded ${i === highlight ? "bg-fred-primary" : "bg-[#9DB9C9]"}`}
+              style={{ width: `${Math.max(0, Math.min(100, row.p * 100))}%` }}
+            />
+          </span>
+          <span className="text-right tabular-nums">{percentLabel(row.p)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const QuestionDetailView = ({
+  bundle,
+  overview = null,
+  earlier = [],
+  countryName = null,
+  includeTest = false,
+}: QuestionDetailViewProps) => {
   const question = (bundle.question ?? {}) as Record<string, unknown>;
   const hs = (bundle.hs ?? {}) as Record<string, unknown>;
   const forecast = (bundle.forecast ?? {}) as Record<string, unknown>;
@@ -488,54 +577,101 @@ const QuestionDetailView = ({ bundle }: QuestionDetailViewProps) => {
   const llm = (bundle.llm_calls ?? {}) as Record<string, unknown>;
 
   const ensemble = (forecast.ensemble_spd ?? []) as ModelRow[];
-  const rawSpd = (forecast.raw_spd ?? []) as ModelRow[];
+  const rawSpd = useMemo(() => (forecast.raw_spd ?? []) as ModelRow[], [forecast.raw_spd]);
   const scenarioWriter = (forecast.scenario_writer ?? []) as ModelRow[];
   const triage = (hs.triage ?? {}) as Record<string, unknown>;
-  const resolutions = (context.resolutions ?? []) as ModelRow[];
-  const scores = (context.scores ?? []) as ModelRow[];
+  const resolutions = useMemo(() => (context.resolutions ?? []) as ModelRow[], [context.resolutions]);
   const byPhase = (llm.by_phase ?? {}) as Record<string, ModelRow[]>;
-  const forecastRationale = extractForecastRationale(bundle);
 
-  const [scenarioIndex, setScenarioIndex] = useState(0);
-  const selectedScenario = scenarioWriter[scenarioIndex] ?? scenarioWriter[0];
-
-  const forecastDate =
-    resolveLatestDate(ensemble) ?? resolveLatestDate(rawSpd) ?? "—";
-  const targetMonth = (question.target_month as string | undefined) ?? null;
+  const questionId = asString(question.question_id) ?? "";
+  const iso3 = (asString(question.iso3) ?? "").toUpperCase();
+  const hazard = asString(question.hazard_code) ?? "";
+  const metric = asString(question.metric) ?? "";
+  const country = countryName ?? overview?.country_name ?? iso3;
+  const targetMonth = asString(question.target_month) ?? null;
   const windowStart = question.window_start_date
     ? String(question.window_start_date).slice(0, 7)
     : addMonths(targetMonth, -5);
-  const status = (question.status as string | undefined) ?? "—";
+  const windowEnd = addMonths(windowStart, 5);
+  const windowText = windowLabel(windowStart, windowEnd);
+  const track = typeof question.track === "number" ? question.track : Number(question.track) || null;
+  const forecasterRunId = asString(forecast.forecaster_run_id);
+  const hsRunId = asString(question.hs_run_id);
+  const madeOn = forecastRunDate(forecasterRunId, hsRunId) ?? resolveLatestDate(ensemble);
 
-  const triageScore =
-    typeof triage.triage_score === "number"
-      ? triage.triage_score.toFixed(2)
-      : asString(triage.triage_score) ?? "—";
-  const triageTier = asString(triage.tier) ?? "—";
-  const rcProbability =
-    typeof triage.regime_change_likelihood === "number"
-      ? triage.regime_change_likelihood.toFixed(2)
-      : asString(triage.regime_change_likelihood) ?? "—";
-  const rcDirection = asString(triage.regime_change_direction) ?? "—";
-  const rcMagnitude =
-    typeof triage.regime_change_magnitude === "number"
-      ? triage.regime_change_magnitude.toFixed(2)
-      : asString(triage.regime_change_magnitude) ?? "—";
-  const rcScore =
-    typeof triage.regime_change_score === "number"
-      ? triage.regime_change_score.toFixed(2)
-      : asString(triage.regime_change_score) ?? "—";
-  const webSearchModels = getModelNamesForPhases(byPhase, [
-    "hs_web_research",
-    "research_web_research",
-    "forecast_web_research",
-  ]);
-  const hsTriageModels = getModelNamesForPhase(byPhase, "hs_triage");
-  const hasLlmPhases = Object.keys(byPhase).length > 0;
-  const hsTriageDisplay =
-    hsTriageModels === "—" && hasLlmPhases
-      ? "— (no hs_triage llm_calls found)"
-      : hsTriageModels;
+  const published = useMemo(() => publishedForecast(bundle), [bundle]);
+  const peakIndex = useMemo(
+    () => peakIndexFor(published, windowStart, overview?.peak_month),
+    [published, windowStart, overview?.peak_month]
+  );
+  const peakMonth = addMonths(windowStart, peakIndex);
+  const answer = useMemo(
+    () =>
+      published.months.length
+        ? answerSummary({
+            metric,
+            labels: published.labels,
+            months: published.months,
+            peakIndex,
+            peakMonthLabel: peakMonth ? monthLabel(peakMonth) : "the peak month",
+          })
+        : null,
+    [published, metric, peakIndex, peakMonth]
+  );
+  const peakExpected =
+    published.months.length && !published.isBinary
+      ? expectedValue(published.months[peakIndex] ?? [], published.centroids)
+      : null;
+  const [tab, setTab] = useState<number | "peak">("peak");
+  const tabIndex = tab === "peak" ? peakIndex : tab;
+  const [showCalc, setShowCalc] = useState(false);
+  const [openStep, setOpenStep] = useState<string | null>(null);
+  const [showAllPrompts, setShowAllPrompts] = useState(false);
+  const [scenarioIndex, setScenarioIndex] = useState(0);
+  const selectedScenario = scenarioWriter[scenarioIndex] ?? scenarioWriter[0];
+  const selectedScenarioText = asString(selectedScenario?.text);
+
+  const rationale = cleanRationale(extractForecastRationale(bundle));
+  const drivers = getTextList(triage.drivers_json);
+  const rcJson = (triage.regime_change_json ?? null) as Record<string, unknown> | null;
+  const rcRationaleBullets = getTextList(rcJson?.rationale_bullets);
+  const rcTriggerList = Array.isArray(rcJson?.trigger_signals) ? (rcJson?.trigger_signals as unknown[]) : [];
+  const rcTriggerSignals = getTextList(rcJson?.trigger_signals);
+  const rcConfidenceNote = asString(rcJson?.confidence_note);
+  const triageConfidenceNote = asString(triage.confidence_note);
+  const scenarioStubText = asString(triage.scenario_stub);
+  const dataQuality = (triage.data_quality_json ?? null) as Record<string, unknown> | null;
+  const dataQualityEntries = [
+    { label: "Source", value: asString(dataQuality?.resolution_source) },
+    { label: "Reliability", value: asString(dataQuality?.reliability) },
+    { label: "Notes", value: asString(dataQuality?.notes) },
+  ].filter((entry) => entry.value);
+
+  // An RC-promoted hazard was never triaged: its 0.0 score is a placeholder,
+  // and rows written before 2026-09-29 store the tier as "quiet" (the status
+  // in data_quality_json says rc_promoted).
+  const rcPromoted =
+    asString(triage.tier) === "rc_promoted" || asString(dataQuality?.status) === "rc_promoted";
+  const triageScore = rcPromoted ? null : fmt2(triage.triage_score);
+  const tier = rcPromoted ? "rc_promoted" : asString(triage.tier);
+  const rcLikelihood = fmt2(triage.regime_change_likelihood);
+  const rcMagnitude = fmt2(triage.regime_change_magnitude);
+  const rcScore = fmt2(triage.regime_change_score);
+  const rcLevelRaw = Number(asString(triage.regime_change_level) ?? triage.regime_change_level);
+  const rcLevel = Number.isFinite(rcLevelRaw) ? rcLevelRaw : null;
+  const rcDirection = asString(triage.regime_change_direction);
+  const rcWindow = asString(triage.regime_change_window);
+
+  const spdModels = getModelNamesForPhases(byPhase, ["spd_v2", "binary_v2"]);
+  const scenarioModels = getModelNamesForPhase(byPhase, "scenario_v2");
+  const sibylRan = ensemble.some((r) => String(r.model_name ?? "").toLowerCase() === "sibyl");
+  const score = overview?.score ?? null;
+  const scoredMonths = score?.months ?? [];
+  const flagged = Boolean(overview?.flagged);
+
+  const requestedHsRunId = asString(question.requested_hs_run_id);
+  const showRequestedRunBanner = Boolean(requestedHsRunId) && question.requested_hs_run_id_matched === false;
+
   const debugEnabled = useMemo(() => {
     if (typeof window === "undefined") return false;
     const params = new URLSearchParams(window.location.search);
@@ -547,43 +683,7 @@ const QuestionDetailView = ({ bundle }: QuestionDetailViewProps) => {
     }
   }, []);
 
-  const resolutionForTarget = resolutions.find(
-    (row) => row.observed_month === targetMonth
-  );
-  const resolutionSummary = resolutions.length
-    ? `${resolutions.length} row(s)${
-        resolutionForTarget?.value !== undefined
-          ? ` • target month: ${resolutionForTarget.value}`
-          : ""
-      }`
-    : "No resolutions yet";
-
-  const requestedHsRunId = asString(question.requested_hs_run_id);
-  const requestedHsRunIdMatched = question.requested_hs_run_id_matched;
-  const showRequestedRunBanner =
-    Boolean(requestedHsRunId) && requestedHsRunIdMatched === false;
-
-  const scenarioStubText = asString(triage.scenario_stub);
-  const dataQuality = (triage.data_quality_json ?? null) as Record<string, unknown> | null;
-  const dataQualityEntries = [
-    { label: "Source", value: asString(dataQuality?.resolution_source) },
-    { label: "Reliability", value: asString(dataQuality?.reliability) },
-    { label: "Notes", value: asString(dataQuality?.notes) },
-  ].filter((entry) => entry.value);
-  const selectedScenarioText = asString(selectedScenario?.text);
-
-  // Triage narrative
-  const triageConfidenceNote = asString(triage.confidence_note);
-
-  // Regime change detail from regime_change_json
-  const rcJson = (triage.regime_change_json ?? null) as Record<string, unknown> | null;
-  const rcRationaleBullets = getTextList(rcJson?.rationale_bullets);
-  const rcTriggerSignals = getTextList(rcJson?.trigger_signals);
-  const rcConfidenceNote = asString(rcJson?.confidence_note);
-
-  // Prompt viewer: group LLM call rows by pipeline stage
-  const llmRows = (llm.rows ?? []) as ModelRow[];
-
+  const llmRows = useMemo(() => (llm.rows ?? []) as ModelRow[], [llm.rows]);
   const groupedLlmCalls = useMemo(() => {
     const groups: Record<string, ModelRow[]> = {};
     PROMPT_STAGES.forEach((stage) => {
@@ -602,7 +702,7 @@ const QuestionDetailView = ({ bundle }: QuestionDetailViewProps) => {
         groups.triage_grounding.push(row);
       } else if (hz.includes("adversarial") || phase.includes("adversarial")) {
         groups.adversarial_check.push(row);
-      } else if (phase === "spd_v2") {
+      } else if (phase === "spd_v2" || phase === "binary_v2") {
         groups.forecast.push(row);
       } else if (phase === "scenario_v2") {
         groups.scenario.push(row);
@@ -611,9 +711,7 @@ const QuestionDetailView = ({ bundle }: QuestionDetailViewProps) => {
     return groups;
   }, [llmRows]);
 
-  // Build model_name → reasoning trace lookup from rawSpd rows.
-  // Each rawSpd row has model_name + reasoning_trace_json (TEXT).
-  // Multiple rows per model (one per month×bucket), so deduplicate by model.
+  // model_name -> reasoning trace (one per model; rows repeat per bucket).
   const tracesByModel = useMemo(() => {
     const map = new Map<string, ReasoningTrace>();
     rawSpd.forEach((row) => {
@@ -623,9 +721,7 @@ const QuestionDetailView = ({ bundle }: QuestionDetailViewProps) => {
       if (!traceRaw) return;
       try {
         const parsed = typeof traceRaw === "string" ? JSON.parse(traceRaw) : traceRaw;
-        if (parsed && typeof parsed === "object") {
-          map.set(modelName, parsed as ReasoningTrace);
-        }
+        if (parsed && typeof parsed === "object") map.set(modelName, parsed as ReasoningTrace);
       } catch {
         // Ignore malformed JSON
       }
@@ -633,317 +729,529 @@ const QuestionDetailView = ({ bundle }: QuestionDetailViewProps) => {
     return map;
   }, [rawSpd]);
 
-  const brierScores = useMemo(() => {
-    return scores.filter((row) => {
-      const scoreType = row.score_type as string | undefined;
-      const modelName = row.model_name as string | undefined;
-      return scoreType === "brier" && !modelName;
-    });
-  }, [scores]);
-
-  const brierAverage = useMemo(() => {
-    if (!brierScores.length) return null;
-    const values = brierScores
-      .map((row) => row.value)
-      .filter((value): value is number => typeof value === "number");
-    if (!values.length) return null;
-    const total = values.reduce((sum, value) => sum + value, 0);
-    return total / values.length;
-  }, [brierScores]);
-
-  const brierByHorizon = useMemo(() => {
-    const map = new Map<number, number>();
-    brierScores.forEach((row) => {
-      const horizon = row.horizon_m as number | undefined;
-      const value = row.value as number | undefined;
-      if (typeof horizon === "number" && typeof value === "number") {
-        map.set(horizon, value);
-      }
+  const outcomeByHorizon = useMemo(() => {
+    const map = new Map<number, ModelRow>();
+    resolutions.forEach((row) => {
+      const h = Number(row.horizon_m);
+      if (Number.isFinite(h)) map.set(h, row);
     });
     return map;
-  }, [brierScores]);
+  }, [resolutions]);
+
+  const modelsOf = (rows: ModelRow[] = []) =>
+    formatModelList(rows.map((r) => String(r.model_id ?? r.model_name ?? "")).filter(Boolean));
+
+  const downloadJson = () => {
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${questionId || "forecast"}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const trackTerm =
+    track === 1 ? (
+      <Term term="track1" />
+    ) : track === 2 ? (
+      <Term term="track2" />
+    ) : null;
+
+  const steps: Array<{
+    key: string;
+    title: string;
+    term?: GlossaryKey;
+    body: ReactNode;
+    dashed?: boolean;
+  }> = [
+    {
+      key: "scan",
+      title: "1. Scan",
+      term: "triage",
+      body: (
+        <>
+          <p>
+            {triageScore
+              ? `How serious now: ${triageScore} of 1.`
+              : rcPromoted
+                ? "Not scored: the break check flagged it first."
+                : "No triage score recorded."}
+            {tier ? ` ${TIER_WORDS[tier] ?? tier}.` : ""}
+          </p>
+          {modelsOf(groupedLlmCalls.triage) !== "—" ? (
+            <p className="text-xs text-fred-muted">
+              Run by {modelsOf(groupedLlmCalls.triage)}
+              {groupedLlmCalls.triage_grounding.length ? ", with a web search first" : ""}.
+            </p>
+          ) : null}
+          {triageConfidenceNote || scenarioStubText || dataQualityEntries.length ? (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer text-fred-primary">More from the scan</summary>
+              <div className="mt-2 space-y-2">
+                {triageConfidenceNote ? <p>{triageConfidenceNote}</p> : null}
+                {scenarioStubText ? (
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-fred-muted">Scenario sketch</div>
+                    {renderScenarioBlocks(scenarioStubText)}
+                  </div>
+                ) : null}
+                {dataQualityEntries.length ? (
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-fred-muted">Data quality</div>
+                    {dataQualityEntries.map((entry) => (
+                      <p key={entry.label}>
+                        <span className="text-fred-muted">{entry.label}:</span> {entry.value}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
+        </>
+      ),
+    },
+    {
+      key: "break",
+      title: "2. Break check",
+      term: "regime_change",
+      body: (
+        <>
+          <p>
+            {rcLikelihood ? `Chance of a break ${rcLikelihood}` : "No break check recorded"}
+            {rcMagnitude ? `, size ${rcMagnitude}` : ""}
+            {rcLevel != null ? `. Level ${rcLevel}: ${RC_LEVEL_WORDS[rcLevel] ?? ""}` : ""}.
+          </p>
+          {track ? <p className="mt-1">Sent to {trackTerm}</p> : null}
+          {modelsOf(groupedLlmCalls.regime_change) !== "—" ? (
+            <p className="text-xs text-fred-muted">Run by {modelsOf(groupedLlmCalls.regime_change)}.</p>
+          ) : null}
+          {rcScore || rcDirection || rcWindow || rcRationaleBullets.length || rcConfidenceNote ? (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer text-fred-primary">More from the break check</summary>
+              <div className="mt-2 space-y-2">
+                <p className="text-fred-muted">
+                  {[
+                    rcScore ? `Score ${rcScore}` : null,
+                    rcDirection ? `direction ${rcDirection}` : null,
+                    rcWindow ? `window ${rcWindow}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+                {rcRationaleBullets.length ? (
+                  <ul className="list-disc space-y-1 pl-5">
+                    {rcRationaleBullets.map((b, i) => (
+                      <li key={`rcb-${i}`}>{b}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {rcConfidenceNote ? <p>{rcConfidenceNote}</p> : null}
+              </div>
+            </details>
+          ) : null}
+        </>
+      ),
+    },
+    {
+      key: "forecast",
+      title: "3. Forecast",
+      term: "fred_forecast",
+      body: (
+        <>
+          <p>{spdModels !== "—" ? `Made by ${spdModels}.` : "No forecast call recorded."}</p>
+          {published.model ? (
+            <p className="text-xs text-fred-muted">Published as {formatModelName(published.model)}.</p>
+          ) : null}
+          {scenarioModels !== "—" ? <p className="text-xs text-fred-muted">Scenario written by {scenarioModels}.</p> : null}
+        </>
+      ),
+    },
+    {
+      key: "check",
+      title: "4. Check",
+      term: "usual_level",
+      dashed: scoredMonths.length === 0,
+      body:
+        scoredMonths.length === 0 ? (
+          <p>
+            Not scored yet · Scored against {resolutionSource(hazard, metric)}, month by month, from{" "}
+            {monthLabel(firstScoredMonth(windowStart))}.
+          </p>
+        ) : (
+          <>
+            <p className="font-semibold">
+              {score?.verdict ? `${VERDICT_WORDS[score.verdict]} than the country's usual level` : "Scored"}
+              {score?.model_error != null && score?.usual_error != null
+                ? ` (error ${score.model_error.toFixed(3)} against ${score.usual_error.toFixed(3)})`
+                : ""}
+            </p>
+            <ul className="mt-2 space-y-1 text-sm">
+              {scoredMonths.map((m) => {
+                const outcome = outcomeByHorizon.get(m.horizon_m);
+                const value = outcome?.value;
+                const ym = addMonths(windowStart, m.horizon_m - 1);
+                return (
+                  <li key={m.horizon_m} className="flex flex-wrap justify-between gap-2">
+                    <span>
+                      {ym ? monthLabel(ym) : `Month ${m.horizon_m}`}
+                      {typeof value === "number"
+                        ? `: ${published.isBinary ? (value >= 1 ? "alert raised" : "no alert") : compactFigure(value, true)}`
+                        : ""}
+                    </span>
+                    <span className="tabular-nums text-fred-muted">
+                      {m.model_error.toFixed(3)} vs {m.usual_error.toFixed(3)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        ),
+    },
+  ];
+
+  const earlierSorted = [...earlier]
+    .filter((e) => e.question_id !== questionId)
+    .sort((a, b) => String(b.window_start ?? "").localeCompare(String(a.window_start ?? "")));
+
+  const compareHref = withTest(
+    `/questions?run=all&q=${encodeURIComponent(country)}${
+      ["DR", "FL", "TC", "ACE"].includes(hazard.toUpperCase()) ? `&hazard=${hazard.toUpperCase()}` : ""
+    }&metric=${encodeURIComponent(metric.toUpperCase())}`,
+    includeTest
+  );
 
   return (
-    <div className="space-y-8">
-      <section className="space-y-2">
-        <h1 className="text-2xl font-semibold">
-          {(question.wording as string | undefined) ?? "Question detail"}
+    <div className="mx-auto max-w-[1240px] space-y-6">
+      <nav aria-label="Breadcrumb" className="text-sm text-fred-muted">
+        <Link className="text-fred-primary hover:underline" href={withTest("/questions", includeTest)}>
+          All forecasts
+        </Link>{" "}
+        /{" "}
+        <Link className="text-fred-primary hover:underline" href={withTest(`/countries/${iso3}`, includeTest)}>
+          {country}
+        </Link>{" "}
+        / <span className="text-fred-text">{plainTitle(hazard, metric)}</span>
+      </nav>
+
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="rounded bg-fred-primary px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-white">
+            Forecast
+          </span>
+          {flagged ? (
+            <span className="rounded-full border border-fred-secondary px-2 py-0.5 text-xs font-semibold text-fred-secondary">
+              Flagged for attention
+            </span>
+          ) : null}
+          {track ? (
+            <span className="rounded-full border border-fred-border px-2 py-0.5 text-xs text-fred-text">{trackTerm}</span>
+          ) : null}
+          <span className="rounded-full border border-fred-border px-2 py-0.5 text-xs text-fred-text" data-testid="status-tag">
+            {statusText(windowStart, scoredMonths.length)}
+          </span>
+        </div>
+        <h1 className="max-w-4xl text-2xl font-semibold leading-tight text-fred-primary sm:text-3xl">
+          {plainQuestion(country, hazard, metric, windowText)}
         </h1>
-        <p className="text-sm text-fred-text">
-          {(question.iso3 as string | undefined) ?? ""} •{" "}
-          {(question.hazard_code as string | undefined) ?? ""} •{" "}
-          {(question.metric as string | undefined) ?? ""} •{" "}
-          {(question.target_month as string | undefined) ?? ""}
+        <p className="max-w-4xl text-sm text-fred-muted">
+          Full wording: {asString(question.wording) ?? "—"}
+          <br />
+          <code className="font-mono text-xs">{questionId}</code>
         </p>
         {showRequestedRunBanner ? (
-          <div className="rounded border border-fred-secondary bg-fred-surface px-3 py-2 text-sm text-fred-text">
-            Requested HS run not available; showing latest run instead.
+          <div className="rounded border border-fred-border bg-fred-surface px-3 py-2 text-sm text-fred-text">
+            The requested scan run is not available; showing the latest run instead.
           </div>
         ) : null}
       </section>
 
-      <section className="rounded-lg border border-fred-secondary bg-fred-surface p-4 text-fred-text">
-        <h2 className="text-lg font-semibold">Summary</h2>
-        {question.track === 1 ? (
-          <p className="mt-2 text-sm text-fred-muted leading-relaxed">
-            This is a <span className="font-semibold text-fred-text">Track 1</span> forecast
-            because it has an elevated Regime Change (RC) score (perceived high probability of
-            impacts exceeding base rates). Track 1 forecasts are made by the whole Fred forecast
-            model ensemble, and receive scenarios.
-          </p>
-        ) : question.track === 2 ? (
-          <p className="mt-2 text-sm text-fred-muted leading-relaxed">
-            This is a <span className="font-semibold text-fred-text">Track 2</span> forecast
-            because it has a low Regime Change (RC) score (perceived low probability of impacts
-            exceeding base rates). Track 2 forecasts are made by a single AI model and do not
-            receive scenarios.
-          </p>
-        ) : null}
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          {[
-            { label: "Status", value: status },
-            { label: "Forecast date", value: forecastDate },
-            {
-              label: "Forecast window",
-              value: `${windowStart ?? "—"} → ${targetMonth ?? "—"}`,
-            },
-            { label: "Triage score", value: triageScore },
-            { label: "Triage tier", value: triageTier },
-            { label: "RC probability", value: rcProbability },
-            { label: "RC direction", value: rcDirection },
-            { label: "RC magnitude", value: rcMagnitude },
-            { label: "RC score", value: rcScore },
-            { label: "Web search", value: webSearchModels },
-            { label: "HS triage", value: hsTriageDisplay },
-            { label: "Research", value: getModelNamesForPhase(byPhase, "research_v2") },
-            { label: "SPD", value: getModelNamesForPhase(byPhase, "spd_v2") },
-            { label: "Scenario", value: getModelNamesForPhase(byPhase, "scenario_v2") },
-          ].map((item) => (
-            <div
-              key={item.label}
-              className="rounded border border-fred-secondary bg-fred-surface px-3 py-2"
-            >
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-fred-muted">
-                {item.label}
-              </div>
-              <div className="mt-1 text-sm text-fred-text">{item.value}</div>
-            </div>
-          ))}
-        </div>
-        {debugEnabled ? (
-          <details className="mt-4 rounded border border-fred-secondary bg-fred-surface px-3 py-2 text-xs text-fred-text">
-            <summary className="cursor-pointer text-fred-primary">
-              Question debug
-            </summary>
-            <div className="mt-2 space-y-2">
-              <div>
-                <div className="text-[11px] uppercase tracking-wide text-fred-muted">
-                  by_phase keys
-                </div>
-                <div className="text-sm text-fred-text">
-                  {Object.keys(byPhase).length ? Object.keys(byPhase).join(", ") : "—"}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] uppercase tracking-wide text-fred-muted">
-                  llm_calls.debug
-                </div>
-                <pre className="mt-1 whitespace-pre-wrap break-words text-xs text-fred-text">
-                  {JSON.stringify(llm.debug ?? null, null, 2)}
-                </pre>
-              </div>
-            </div>
-          </details>
-        ) : null}
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          <div className="rounded border border-fred-secondary bg-fred-surface px-3 py-3">
-            <div className="text-xs font-semibold uppercase tracking-wide text-fred-muted">
-              Resolutions
-            </div>
-            <div className="mt-2 text-sm text-fred-text">{resolutionSummary}</div>
-          </div>
-          <div className="rounded border border-fred-secondary bg-fred-surface px-3 py-3">
-            <div className="text-xs font-semibold uppercase tracking-wide text-fred-muted">
-              Brier
-            </div>
-            <div className="mt-2 space-y-2">
-              {brierAverage !== null ? (
-                <div className="text-sm text-fred-text">
-                  Avg Brier (resolved months): {brierAverage.toFixed(3)}
-                </div>
-              ) : (
-                <div className="text-sm text-fred-text">No Brier yet</div>
-              )}
-              <div className="grid grid-cols-3 gap-2 text-xs text-fred-text md:grid-cols-6">
-                {[1, 2, 3, 4, 5, 6].map((horizon) => (
-                  <div
-                    key={`brier-${horizon}`}
-                    className="rounded border border-fred-secondary bg-fred-surface px-2 py-1"
-                  >
-                    <div className="text-[11px] text-fred-muted">
-                      Month {horizon}
-                    </div>
-                    <div>
-                      {brierByHorizon.has(horizon)
-                        ? brierByHorizon.get(horizon)?.toFixed(3)
-                        : "—"}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {((question.metric as string) ?? "").toUpperCase() === "EVENT_OCCURRENCE" ? (
-        <BinaryPanel bundle={bundle} />
-      ) : (
-        <SpdPanel bundle={bundle} />
-      )}
-
-      <section className="space-y-4">
-        <div className="rounded-lg border border-fred-secondary bg-fred-surface p-4 text-fred-text">
-          <h2 className="text-lg font-semibold">Forecast Rationale</h2>
-          <div className="mt-3 space-y-2">
-            {forecastRationale ? (
-              renderParagraphs(forecastRationale)
-            ) : (
-              <p className="text-sm text-fred-text">
-                No forecast rationale available for this forecast.
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-fred-secondary bg-fred-surface p-4 text-fred-text">
-          <h2 className="text-lg font-semibold">Scenario</h2>
-          {scenarioWriter.length > 1 ? (
-            <div className="mt-3 flex flex-col gap-2 md:flex-row md:items-center">
-              <label className="text-sm text-fred-text">Scenario:</label>
-              <select
-                className="rounded border border-fred-secondary bg-fred-surface px-3 py-2 text-sm text-fred-text"
-                value={scenarioIndex}
-                onChange={(event) => setScenarioIndex(Number(event.target.value))}
-              >
-                {scenarioWriter.map((row, index) => (
-                  <option key={`scenario-${index}`} value={index}>
-                    {(row.scenario_type as string | undefined) ??
-                      `Scenario ${index + 1}`}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-          <div className="mt-4">{renderScenarioBlocks(selectedScenarioText)}</div>
-        </div>
-
-        <div className="rounded-lg border border-fred-secondary bg-fred-surface p-4 text-fred-text">
-          <h2 className="text-lg font-semibold">Horizon Scan Triage</h2>
-          <div className="mt-3 space-y-3">
-            {triageConfidenceNote ? (
-              <div>
-                <h3 className="text-sm font-semibold">Assessment</h3>
-                <p className="mt-2 text-sm text-fred-text leading-relaxed">
-                  {triageConfidenceNote}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
+        <div className="min-w-0 space-y-6">
+          {/* Answer */}
+          <section className={cardClass} aria-labelledby="answer-heading" data-testid="answer-card">
+            <h2 id="answer-heading" className="text-sm font-semibold uppercase tracking-wide text-fred-muted">
+              Fred&apos;s answer
+            </h2>
+            {answer ? (
+              <>
+                <p className="mt-2 text-2xl font-semibold leading-snug text-fred-text" data-testid="answer-headline">
+                  {answer.headline}
                 </p>
-              </div>
+                <p className="mt-1 text-sm text-fred-muted">
+                  {answer.chanceLine ? `${answer.chanceLine} ` : ""}
+                  {peakExpected != null ? `Expected figure in the peak month: ${compactFigure(peakExpected, true)}.` : ""}
+                </p>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-fred-muted">No published forecast is stored for this question.</p>
+            )}
+            {!published.isBinary ? (
+              <p className="mt-3 text-sm">
+                <Term term="usual_level">Compared with usual</Term>:{" "}
+                <span className="font-semibold">
+                  {overview?.usual_level_ratio != null
+                    ? `${ratioLabel(overview.usual_level_ratio)} the country's usual level`
+                    : "no usual level to compare with"}
+                </span>
+              </p>
             ) : null}
-            {scenarioStubText ? (
-              <div>
-                <h3 className="text-sm font-semibold">Scenario stub</h3>
-                <div className="mt-2">{renderScenarioBlocks(scenarioStubText)}</div>
-              </div>
-            ) : null}
-            <div>
-              <h3 className="text-sm font-semibold">Drivers</h3>
-              {getTextList(triage.drivers_json).length ? (
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fred-text">
-                  {getTextList(triage.drivers_json).map((item, index) => (
-                    <li key={`driver-${index}`}>{item}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-fred-text">No drivers captured.</p>
-              )}
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold">Data quality</h3>
-              {dataQualityEntries.length ? (
-                <div className="mt-2 rounded border border-fred-secondary bg-fred-surface p-3 text-sm text-fred-text">
-                  {dataQualityEntries.map((entry) => (
-                    <p key={entry.label}>
-                      <span className="text-fred-muted">{entry.label}:</span>{" "}
-                      {entry.value}
-                    </p>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-2 text-sm text-fred-text">No data quality notes.</p>
-              )}
-            </div>
-          </div>
-        </div>
 
-        <div className="rounded-lg border border-fred-secondary bg-fred-surface p-4 text-fred-text">
-          <h2 className="text-lg font-semibold">Regime Change</h2>
-          <div className="mt-3 space-y-3">
-            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              {[
-                { label: "Likelihood", value: rcProbability },
-                { label: "Magnitude", value: rcMagnitude },
-                { label: "Score", value: rcScore },
-                { label: "Direction", value: rcDirection },
-                { label: "Level", value: asString(triage.regime_change_level) ?? "—" },
-                { label: "Window", value: asString(triage.regime_change_window) ?? "—" },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="rounded border border-fred-secondary bg-fred-surface px-3 py-2"
-                >
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-fred-muted">
-                    {item.label}
-                  </div>
-                  <div className="mt-1 text-sm text-fred-text">{item.value}</div>
+            {published.months.length ? (
+              <div className="mt-4">
+                <h3 className="text-sm font-semibold text-fred-text">Chance of each outcome</h3>
+                <div className="mt-2 flex flex-wrap gap-1" role="tablist" aria-label="Month">
+                  {(["peak", 0, 1, 2, 3, 4, 5] as Array<number | "peak">).map((t) => {
+                    const ym = t === "peak" ? peakMonth : addMonths(windowStart, t);
+                    const label = t === "peak" ? `Peak month (${shortMonth(ym)})` : shortMonth(ym) || `Month ${Number(t) + 1}`;
+                    const active = tab === t;
+                    return (
+                      <button
+                        key={String(t)}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setTab(t)}
+                        className={`rounded-md border px-2 py-1 text-xs ${
+                          active ? "border-fred-primary bg-[#E8F1F5] text-fred-primary" : "border-fred-border text-fred-text"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
-              ))}
+                <div className="mt-3">
+                  <OutcomeBars
+                    labels={published.labels}
+                    probs={published.months[tabIndex] ?? []}
+                    isBinary={published.isBinary}
+                    highlight={published.isBinary ? null : argMax(published.months[tabIndex] ?? [])}
+                  />
+                </div>
+              </div>
+            ) : null}
+            <div className="mt-4" id="calculation">
+              <button
+                type="button"
+                aria-expanded={showCalc}
+                className="text-sm text-fred-primary underline"
+                onClick={() => setShowCalc((v) => !v)}
+              >
+                {showCalc ? "Hide the calculation" : "Show the calculation"}
+              </button>
+              {showCalc ? (
+                <div className="mt-3">
+                  {published.isBinary ? <BinaryPanel bundle={bundle} /> : <SpdPanel bundle={bundle} />}
+                </div>
+              ) : null}
             </div>
-            {rcRationaleBullets.length ? (
-              <div>
-                <h3 className="text-sm font-semibold">Rationale</h3>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fred-text">
-                  {rcRationaleBullets.map((bullet, index) => (
-                    <li key={`rc-rationale-${index}`}>{bullet}</li>
+          </section>
+
+          {/* Why */}
+          <section className={cardClass}>
+            <h2 className="text-lg font-semibold">Why Fred gave this answer</h2>
+            <div className="mt-2 space-y-2 text-sm leading-relaxed">
+              {rationale.length ? (
+                rationale.map((p, i) => <p key={`r-${i}`}>{p}</p>)
+              ) : (
+                <p className="text-fred-muted">No rationale was stored with this forecast.</p>
+              )}
+            </div>
+            {drivers.length ? (
+              <div className="mt-4">
+                <h3 className="text-sm font-semibold">Evidence it drew on</h3>
+                <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+                  {drivers.map((d, i) => (
+                    <li key={`d-${i}`}>{d}</li>
                   ))}
                 </ul>
               </div>
             ) : null}
             {rcTriggerSignals.length ? (
-              <div>
-                <h3 className="text-sm font-semibold">Trigger signals</h3>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fred-text">
-                  {rcTriggerSignals.map((signal, index) => (
-                    <li key={`rc-trigger-${index}`}>{signal}</li>
-                  ))}
+              <div className="mt-4">
+                <h3 className="text-sm font-semibold">What would change the forecast</h3>
+                <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+                  {rcTriggerSignals.map((signal, i) => {
+                    const item = rcTriggerList[i] as Record<string, unknown> | undefined;
+                    const timeframe =
+                      item && typeof item === "object" ? formatTimeframe(item.timeframe_months) : null;
+                    return (
+                      <li key={`t-${i}`}>
+                        {signal}
+                        {timeframe ? <span className="text-fred-muted"> (within {timeframe})</span> : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ) : null}
-            {rcConfidenceNote ? (
-              <div>
-                <h3 className="text-sm font-semibold">Confidence</h3>
-                <p className="mt-2 text-sm text-fred-text leading-relaxed">
-                  {rcConfidenceNote}
-                </p>
+            {selectedScenarioText ? (
+              <div className="mt-4">
+                <h3 className="text-sm font-semibold">Scenario</h3>
+                {scenarioWriter.length > 1 ? (
+                  <select
+                    className="mt-1 rounded border border-fred-border bg-white px-2 py-1 text-sm"
+                    value={scenarioIndex}
+                    onChange={(e) => setScenarioIndex(Number(e.target.value))}
+                    aria-label="Scenario"
+                  >
+                    {scenarioWriter.map((row, i) => (
+                      <option key={`s-${i}`} value={i}>
+                        {(row.scenario_type as string | undefined) ?? `Scenario ${i + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <div className="mt-2">{renderScenarioBlocks(selectedScenarioText)}</div>
               </div>
             ) : null}
-            {!rcRationaleBullets.length && !rcTriggerSignals.length && !rcConfidenceNote ? (
-              <p className="text-sm text-fred-text">No detailed regime change data available.</p>
-            ) : null}
-          </div>
-        </div>
-      </section>
+          </section>
 
-      <PromptViewerSection groupedLlmCalls={groupedLlmCalls} tracesByModel={tracesByModel} />
+          {/* How it was made */}
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold text-fred-text">How the forecast was made</h2>
+            <ol className="grid gap-3 sm:grid-cols-2">
+              {steps.map((step) => (
+                <li
+                  key={step.key}
+                  className={`rounded-lg border p-3 text-sm ${
+                    step.dashed ? "border-dashed border-fred-border bg-[#FAFAF8]" : "border-fred-border bg-fred-surface"
+                  }`}
+                  data-testid={`step-${step.key}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-fred-text">
+                      {step.term ? <Term term={step.term}>{step.title}</Term> : step.title}
+                    </span>
+                    {STEP_STAGES[step.key] ? (
+                      <button
+                        type="button"
+                        className="text-xs text-fred-primary underline"
+                        aria-expanded={openStep === step.key}
+                        onClick={() => setOpenStep((v) => (v === step.key ? null : step.key))}
+                      >
+                        Prompts
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="mt-2 space-y-1">{step.body}</div>
+                </li>
+              ))}
+            </ol>
+            {openStep && STEP_STAGES[openStep] ? (
+              <div className="rounded-lg border border-fred-border bg-fred-surface p-3" data-testid="step-prompts">
+                <PromptViewerSection
+                  groupedLlmCalls={groupedLlmCalls}
+                  tracesByModel={tracesByModel}
+                  stageKeys={STEP_STAGES[openStep]}
+                  heading={`Prompts: ${steps.find((s) => s.key === openStep)?.title.replace(/^\d+\.\s*/, "") ?? ""}`}
+                />
+              </div>
+            ) : null}
+          </section>
+
+          {showAllPrompts ? (
+            <section className={cardClass} id="all-prompts">
+              <PromptViewerSection groupedLlmCalls={groupedLlmCalls} tracesByModel={tracesByModel} />
+            </section>
+          ) : null}
+
+          {debugEnabled ? (
+            <details className="rounded border border-fred-border bg-fred-surface px-3 py-2 text-xs text-fred-text">
+              <summary className="cursor-pointer text-fred-primary">Question debug</summary>
+              <div className="mt-2 space-y-2">
+                <div>by_phase keys: {Object.keys(byPhase).length ? Object.keys(byPhase).join(", ") : "—"}</div>
+                <pre className="whitespace-pre-wrap break-words">{JSON.stringify(llm.debug ?? null, null, 2)}</pre>
+              </div>
+            </details>
+          ) : null}
+        </div>
+
+        {/* Side column */}
+        <aside className="space-y-4">
+          <section className={cardClass}>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-fred-muted">Details</h2>
+            <dl className="mt-2 space-y-2 text-sm">
+              {[
+                { term: "Forecast made", value: madeOn ? longDate(madeOn) ?? madeOn : "—" },
+                { term: "Window", value: windowText ?? "—" },
+                { term: "Hazard", value: hazardWord(hazard) },
+                { term: "Measure", value: plainTitle(hazard, metric) },
+                { term: "Resolves from", value: resolutionSource(hazard, metric) },
+                { term: "Deep research", value: sibylRan ? "Run" : "Not run" },
+              ].map((d) => (
+                <div key={d.term} className="grid grid-cols-[7.5rem_1fr] gap-2">
+                  <dt className="text-fred-muted">
+                    {d.term === "Deep research" ? <Term term="sibyl">Deep research</Term> : d.term}
+                  </dt>
+                  <dd className="text-fred-text first-letter:uppercase">{d.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <section className={cardClass}>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-fred-muted">Earlier forecasts</h2>
+            {earlierSorted.length ? (
+              <ul className="mt-2 space-y-1 text-sm">
+                {earlierSorted.slice(0, 12).map((e) => (
+                  <li key={e.question_id}>
+                    <Link
+                      className="text-fred-primary hover:underline"
+                      href={withTest(`/questions/${encodeURIComponent(e.question_id)}`, includeTest)}
+                    >
+                      {windowLabel(e.window_start, addMonths(e.window_start, 5)) ?? e.question_id}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-fred-muted">This is the first forecast of this question.</p>
+            )}
+            <Link className="mt-3 inline-block text-sm text-fred-primary underline" href={compareHref}>
+              Compare forecasts over time
+            </Link>
+          </section>
+
+          <section className={cardClass}>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-fred-muted">For researchers</h2>
+            <ul className="mt-2 space-y-2 text-sm">
+              <li>
+                <button
+                  type="button"
+                  className="text-fred-primary underline"
+                  onClick={() => {
+                    setShowCalc(true);
+                    document.getElementById("calculation")?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                >
+                  Full band table
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  className="text-fred-primary underline"
+                  aria-expanded={showAllPrompts}
+                  onClick={() => setShowAllPrompts((v) => !v)}
+                >
+                  {showAllPrompts ? "Hide all prompts and responses" : "All prompts and responses"}
+                </button>
+              </li>
+              <li>
+                <button type="button" className="text-fred-primary underline" onClick={downloadJson}>
+                  Download this forecast as JSON
+                </button>
+              </li>
+            </ul>
+          </section>
+        </aside>
+      </div>
     </div>
   );
 };

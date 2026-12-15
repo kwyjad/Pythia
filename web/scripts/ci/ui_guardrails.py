@@ -49,7 +49,7 @@ def main() -> None:
         Path("web/src/app/page.tsx"),
         Path("web/src/app/countries/page.tsx"),
         Path("web/src/app/questions/page.tsx"),
-        Path("web/src/app/questions/QuestionsTable.tsx"),
+        Path("web/src/app/questions/ForecastsView.tsx"),
         Path("web/src/app/questions/[questionId]/QuestionDetailView.tsx"),
         Path("web/src/app/questions/[questionId]/SpdPanel.tsx"),
         Path("web/src/components/SpdBarChart.tsx"),

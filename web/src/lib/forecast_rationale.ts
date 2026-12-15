@@ -146,3 +146,29 @@ export const extractForecastRationale = (bundle: any): string | null => {
 
   return null;
 };
+
+// A label the pipeline puts in front of a rationale: a model id
+// ("track2_flash:", "gemini-3.8-flash:", "ensemble_mean_v2:"), the generic
+// "Model:" fallback, or the forecaster's own "RC:" section marker.
+const RATIONALE_PREFIX = /^\s*(?:[a-z0-9][a-z0-9_.\-]*|Model|RC)\s*:\s+/;
+
+/**
+ * The rationale as paragraphs a reader can take in: model-name and "RC:"
+ * prefixes removed from the start of each paragraph, whitespace collapsed,
+ * blank and repeated paragraphs dropped. The words themselves are untouched.
+ */
+export const cleanRationale = (text?: string | null): string[] => {
+  if (!text) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const block of String(text).split(/\n\s*\n/)) {
+    let para = block.replace(/\s+/g, " ").trim();
+    for (let i = 0; i < 3 && RATIONALE_PREFIX.test(para); i += 1) {
+      para = para.replace(RATIONALE_PREFIX, "").trim();
+    }
+    if (!para || seen.has(para)) continue;
+    seen.add(para);
+    out.push(para);
+  }
+  return out;
+};
