@@ -9,14 +9,15 @@
 
 import Link from "next/link";
 
+import DecisionBox from "../../components/DecisionBox";
 import type { InterpreterCallEntry, InterpreterReport } from "../../lib/types";
 import {
   LEXICON_TABLE,
   REASON_LABELS,
   countryAnchorId,
   entryHeading,
+  forecastRunDate,
   groupAttention,
-  monthLabel,
 } from "./lib";
 
 const QuestionLinks = ({ ids }: { ids: string[] }) => (
@@ -72,6 +73,9 @@ export default function ReportView({
   }
   const sectionBreak = print ? "break-before-page" : "";
   const attention = content.attention ?? [];
+  // The month the report was issued: a decision point on or before it has
+  // passed, and reads "now" (decisionTiming, shared with the home page).
+  const issuedMonth = forecastRunDate(report.run_id, report.hs_run_id)?.slice(0, 7) ?? null;
   const performance = content.performance;
 
   return (
@@ -117,12 +121,15 @@ export default function ReportView({
                   </p>
                 ) : null}
                 {entry.decision_point?.action ? (
-                  <p className="mt-2 rounded border border-fred-border bg-fred-bg/60 p-2 text-sm text-fred-text">
-                    <span className="font-medium">
-                      Decision by {monthLabel(entry.decision_point.deadline_month)}:
-                    </span>{" "}
-                    {entry.decision_point.action}
-                  </p>
+                  <div className="mt-2">
+                    <DecisionBox
+                      action={entry.decision_point.action}
+                      deadlineMonth={entry.decision_point.deadline_month}
+                      leadTimeMonths={entry.lead_time_months}
+                      issuedMonth={issuedMonth}
+                      hazardCode={entry.hazard_code}
+                    />
+                  </div>
                 ) : null}
                 {entry.spd_shape ? (
                   <p className="mt-2 text-sm text-fred-text">

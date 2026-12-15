@@ -32,6 +32,9 @@ from fastapi import APIRouter, HTTPException, Query
 from pythia.api.core import (
     _con,
     _execute,
+    _heavy,
+    _table_has_columns,
+    _validate_iso3_param,
     _rows_from_cursor,
     _table_exists,
     _test_filter,
@@ -132,6 +135,42 @@ def _stamp_scoring_notes(content: Any, figures: Dict[str, Any]) -> None:
                 break
 
 
+def _stamp_lead_times(content: Any, figures: Dict[str, Any]) -> None:
+    """Give each entry the lead time its decision date was derived with, and
+    the generated planning sentence where the entry carries none.
+
+    The model may leave ``lead_time_months`` out; the pack's decision calendar
+    (``extras.decision_calendar.lead_time_months``, per hazard) holds the value
+    the deadline was computed from, so the dashboard can say when the peak is
+    (deadline + lead) without a second copy of the config. An entry that
+    already carries a value keeps it; no value is invented where neither has
+    one.
+    """
+    extras = (figures or {}).get("extras") or {}
+    sentences = extras.get("planning_sentences") or {}
+    if isinstance(content, dict) and isinstance(sentences, dict):
+        # The generated planning sentence (interpreter/panels.py), as the PDF
+        # prints it: a frame with two numbers, never written by the model.
+        for entry in content.get("attention") or []:
+            if not isinstance(entry, dict) or entry.get("planning_sentence"):
+                continue
+            for qid in entry.get("question_ids") or []:
+                if sentences.get(str(qid)):
+                    entry["planning_sentence"] = str(sentences[str(qid)])
+                    break
+    leads = (extras.get("decision_calendar") or {}).get(
+        "lead_time_months"
+    ) or {}
+    if not (leads and isinstance(content, dict)):
+        return
+    for entry in content.get("attention") or []:
+        if not isinstance(entry, dict) or entry.get("lead_time_months") is not None:
+            continue
+        lead = leads.get(str(entry.get("hazard_code") or "").upper())
+        if isinstance(lead, (int, float)) and not isinstance(lead, bool):
+            entry["lead_time_months"] = int(lead)
+
+
 def _shape_full(row: Dict[str, Any]) -> Dict[str, Any]:
     """One interpretation row -> API shape (content resolved server-side)."""
     content = _maybe_json(row.pop("content_json", None))
@@ -152,6 +191,7 @@ def _shape_full(row: Dict[str, Any]) -> Dict[str, Any]:
             unresolved = resolver.misses
             _name_attention_entries(content_resolved)
             _stamp_scoring_notes(content_resolved, figures)
+            _stamp_lead_times(content_resolved, figures)
         except Exception:  # noqa: BLE001 - serve the raw content over a 500
             logger.exception("interpreter content resolution failed")
             content_resolved = content
@@ -372,6 +412,173 @@ def interpreter_attention_map(
         "run_id": run_id,
         "rows": rows,
     }
+
+
+#: A usual level below this expected impact is too small to divide by: the
+#: ratio is left out rather than shown as a huge multiple (compute_deviation's
+#: own EV_FLOOR, restated so this process need not import the tool).
+_RATIO_MIN_BASERATE = 1.0
+#: How many recent reports the country page's "flagged in" strip looks back.
+_FLAG_HISTORY_RUNS = 6
+#: The outlook rows are one per question of one run; a country holds a dozen.
+_OUTLOOK_MAX_ROWS = 200
+#: Every country of one run (about 200 questions a run).
+_OUTLOOK_MAX_ROWS_ALL = 2000
+
+
+def outlook_direction(delta_p50: Optional[float], delta_p90: Optional[float],
+                      threshold: Optional[float]) -> Optional[str]:
+    """``worsen`` / ``level`` / ``ease`` from the movement the report's gate
+    reads (interpreter/gating.material_movement), or None when it cannot be
+    computed. Worsen: the larger of the two movements clears the threshold.
+    Ease: both fell by at least the threshold."""
+    moves = [float(v) for v in (delta_p50, delta_p90) if v is not None]
+    if not moves or threshold is None or float(threshold) <= 0:
+        return None
+    thr = float(threshold)
+    if max(moves) >= thr:
+        return "worsen"
+    if max(moves) <= -thr:
+        return "ease"
+    return "level"
+
+
+def _add_months(ym: str, n: int) -> Optional[str]:
+    try:
+        y, m = int(ym[:4]), int(ym[5:7])
+    except (TypeError, ValueError):
+        return None
+    total = y * 12 + (m - 1) + n
+    return f"{total // 12:04d}-{total % 12 + 1:02d}"
+
+
+@router.get("/v1/interpreter/country_outlook")
+@_heavy
+def interpreter_country_outlook(
+    iso3: Optional[str] = Query(None),
+    include_test: bool = Query(False),
+):
+    """One country's forecasts in the newest run, for the country page.
+    With no ``iso3``, every country's (no flag history), for the home page.
+
+    Per question (the published aggregate, as the attention map chooses it):
+    the multiple of the usual level (``exp(log_ev_ratio)``, range forecasts
+    only, and only where the usual level is large enough to divide by), the
+    direction of the movement the report's gate reads, the peak month, and
+    the two planning figures. Plus, per (hazard, metric), which of the last
+    few stored reports listed it. Every table is test-filtered; a value that
+    cannot be read is null, never estimated.
+    """
+    iso = _validate_iso3_param(iso3)
+    out: Dict[str, Any] = {"iso3": iso, "run_id": None, "rows": [], "flag_history": []}
+    con = _con()
+    if not _table_exists(con, "forecast_deviation") or not _table_exists(con, "questions"):
+        return out
+
+    run = _execute(
+        con,
+        f"""
+        SELECT MAX(fd.run_id) FROM forecast_deviation fd
+        JOIN questions q ON q.question_id = fd.question_id
+        WHERE fd.run_id IS NOT NULL AND fd.run_id <> ''
+          {_test_filter(include_test, "fd")}{_test_filter(include_test, "q")}
+        """,
+    ).fetchall()
+    run_id = run[0][0] if run and run[0] and run[0][0] else None
+    if not run_id:
+        return out
+    out["run_id"] = run_id
+
+    want = ["log_ev_ratio", "eiv_baserate", "peak_horizon", "p50_peak", "p90_peak",
+            "baserate_p50_peak", "delta_p50", "delta_p90", "movement_threshold"]
+    have = {c for c in want if _table_has_columns(con, "forecast_deviation", [c])}
+    cols = ", ".join(f"r.{c}" if c in have else f"CAST(NULL AS DOUBLE) AS {c}" for c in want)
+    window_col = (
+        "CAST(q.window_start_date AS VARCHAR)"
+        if _table_has_columns(con, "questions", ["window_start_date"]) else "NULL"
+    )
+    rows = _rows_from_cursor(
+        _execute(
+            con,
+            f"""
+            WITH preferred AS (
+                SELECT fd.*, ROW_NUMBER() OVER (
+                    PARTITION BY fd.question_id
+                    ORDER BY CASE {_pref_cases("fd")} ELSE 99 END
+                ) AS rn
+                FROM forecast_deviation fd
+                JOIN questions q ON q.question_id = fd.question_id
+                WHERE fd.run_id = ? {"AND UPPER(fd.iso3) = ?" if iso else ""}
+                  {_test_filter(include_test, "fd")}{_test_filter(include_test, "q")}
+            )
+            SELECT r.question_id, UPPER(r.iso3) AS iso3, r.hazard_code, r.metric, r.score_family,
+                   {window_col} AS window_start, {cols}
+            FROM preferred r JOIN questions q ON q.question_id = r.question_id
+            WHERE r.rn = 1
+            ORDER BY r.hazard_code, r.metric
+            LIMIT {_OUTLOOK_MAX_ROWS if iso else _OUTLOOK_MAX_ROWS_ALL}
+            """,
+            [run_id, iso] if iso else [run_id],
+        )
+    )
+    shaped = []
+    for r in rows:
+        ratio = None
+        ler, base = r.get("log_ev_ratio"), r.get("eiv_baserate")
+        if (r.get("score_family") or "spd") == "spd" and ler is not None and base is not None \
+                and float(base) >= _RATIO_MIN_BASERATE:
+            ratio = math.exp(float(ler))
+        start = str(r.get("window_start") or "")[:7] or None
+        peak_h = r.get("peak_horizon")
+        peak_month = _add_months(start, int(peak_h) - 1) if start and peak_h else None
+        shaped.append({
+            "question_id": r.get("question_id"),
+            "iso3": r.get("iso3"),
+            "hazard_code": r.get("hazard_code"),
+            "metric": r.get("metric"),
+            "score_family": r.get("score_family"),
+            "window_start": start,
+            "window_end": _add_months(start, 5) if start else None,
+            "usual_level_ratio": ratio,
+            "direction": outlook_direction(r.get("delta_p50"), r.get("delta_p90"),
+                                           r.get("movement_threshold")),
+            "peak_month": peak_month,
+            "p50_peak": r.get("p50_peak"),
+            "p90_peak": r.get("p90_peak"),
+            "baserate_p50_peak": r.get("baserate_p50_peak"),
+        })
+    out["rows"] = shaped
+
+    # Which recent reports listed each (hazard, metric) for this country.
+    if iso and _table_exists(con, "interpretations"):
+        reports = _rows_from_cursor(
+            _execute(
+                con,
+                f"""
+                SELECT run_id, hs_run_id, content_json FROM (
+                    SELECT run_id, hs_run_id, content_json, ROW_NUMBER() OVER (
+                        PARTITION BY run_id ORDER BY version DESC) AS rn
+                    FROM interpretations
+                    WHERE kind = 'combined' AND status = 'ok' AND run_id IS NOT NULL
+                      {_test_filter(include_test)}
+                ) WHERE rn = 1
+                ORDER BY run_id DESC
+                LIMIT {_FLAG_HISTORY_RUNS}
+                """,
+            )
+        )
+        history = []
+        for rep in reversed(reports):
+            content = _maybe_json(rep.get("content_json")) or {}
+            flagged = sorted({
+                f"{str(e.get('hazard_code') or '').upper()}/{str(e.get('metric') or '').upper()}"
+                for e in (content.get("attention") or [])
+                if isinstance(e, dict) and str(e.get("iso3") or "").upper() == iso
+            })
+            history.append({"run_id": rep.get("run_id"), "hs_run_id": rep.get("hs_run_id"),
+                            "flagged": flagged})
+        out["flag_history"] = history
+    return out
 
 
 # The dynamic path is declared LAST so the literal routes above always win.

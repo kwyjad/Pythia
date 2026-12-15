@@ -1,5 +1,9 @@
 [
   {
+    "date": "2026-12-15-2",
+    "label": "Home page becomes the monthly forecast; country pages redone"
+  },
+  {
     "date": "2026-12-15",
     "label": "Dashboard shell renamed: top bar, plain page names, banner and footer"
   },

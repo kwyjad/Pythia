@@ -1,12 +1,18 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import Link from "next/link";
-
 import { apiGet } from "../../../lib/api";
-import type { QuestionsResponse } from "../../../lib/types";
+import type {
+  CountryOutlookResponse,
+  InterpreterLatestResponse,
+  InterpreterReport,
+  QuestionsResponse,
+} from "../../../lib/types";
 import { displacementNotForecastWindows } from "../../../lib/conflict_displacement";
-import CountryQuestionsTable from "./CountryQuestionsTable";
+import CountryView from "./CountryView";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 type CountryPageProps = {
   params: { iso3: string };
@@ -96,16 +102,19 @@ function addMonthsYYYYMM(value: string, months: number): string | null {
 
 const CountryPage = async ({ params, searchParams }: CountryPageProps) => {
   const includeTest = searchParams?.include_test === "true";
+  const test = includeTest || undefined;
+  const iso3 = params.iso3.toUpperCase();
+  const degraded: string[] = [];
+
+  const [questionsResult, latestResult, outlookResult] = await Promise.allSettled([
+    apiGet<QuestionsResponse>("/questions", { iso3, include_test: test }),
+    apiGet<InterpreterLatestResponse>("/interpreter/latest", { kind: "combined", include_test: test }),
+    apiGet<CountryOutlookResponse>("/interpreter/country_outlook", { iso3, include_test: test }),
+  ]);
 
   let questions: CountryQuestionRow[] = [];
-  let loadError: string | null = null;
-  const iso3 = params.iso3.toUpperCase();
-  try {
-    const response = await apiGet<QuestionsResponse>("/questions", {
-      iso3,
-      include_test: includeTest || undefined,
-    });
-    questions = response.rows.map((row) => {
+  if (questionsResult.status === "fulfilled") {
+    questions = questionsResult.value.rows.map((row) => {
       const lastForecastMonth = row.target_month ?? null;
       const firstForecastMonth = row.window_start_date
         ? String(row.window_start_date).slice(0, 7)
@@ -118,48 +127,38 @@ const CountryPage = async ({ params, searchParams }: CountryPageProps) => {
         last_forecast_month: lastForecastMonth,
       };
     });
-  } catch (error) {
-    loadError = "Unable to load questions right now.";
-    console.warn("Failed to load questions:", error);
+  } else {
+    degraded.push("the question list");
+    console.warn("Failed to load questions:", questionsResult.reason);
   }
+  let report: InterpreterReport | null = null;
+  if (latestResult.status === "fulfilled") {
+    report = latestResult.value.has_interpretation ? latestResult.value.interpretation ?? null : null;
+  } else {
+    degraded.push("the forecast report");
+  }
+  if (outlookResult.status === "rejected") degraded.push("the country outlook");
 
   const nameMap = await loadCountryNameMap();
   const countryName = nameMap.get(iso3) ?? iso3;
+  const notForecast = displacementNotForecastWindows(questions);
+  const displacementNote = notForecast.length
+    ? `Conflict displacement is not forecast for ${countryName} in the window${
+        notForecast.length > 1 ? "s" : ""
+      } ending ${notForecast.join(", ")}: it is asked only for countries IDMC reports regularly. The conflict-deaths forecast still covers the conflict; the missing question is not a forecast of no displacement.`
+    : null;
 
   return (
-    <div className="space-y-6">
-      <section>
-        <Link
-          className="text-sm text-fred-primary underline underline-offset-2 hover:text-fred-secondary"
-          href="/countries"
-        >
-          ← Back to Countries
-        </Link>
-        <h1 className="text-3xl font-semibold text-fred-primary">{countryName}</h1>
-        <p className="text-sm text-fred-text">
-          All questions for {countryName} ({iso3})
-        </p>
-      </section>
-
-      {loadError || questions.length === 0 ? (
-        <div className="rounded-lg border border-slate-800 bg-slate-900/40 px-4 py-6 text-center text-slate-300">
-          {loadError ?? `No questions available for ${iso3} in this DB snapshot.`}
-        </div>
-      ) : (
-        <div className="overflow-x-auto rounded-lg border border-slate-800">
-          <CountryQuestionsTable rows={questions} />
-          {displacementNotForecastWindows(questions).length > 0 ? (
-            <p className="mt-2 text-xs text-fred-muted" data-testid="displacement-not-forecast">
-              Conflict displacement is not forecast for {countryName} in the window
-              {displacementNotForecastWindows(questions).length > 1 ? "s" : ""} ending{" "}
-              {displacementNotForecastWindows(questions).join(", ")}: it is asked only for
-              countries IDMC reports regularly. The conflict-deaths forecast still covers the
-              conflict; the missing question is not a forecast of no displacement.
-            </p>
-          ) : null}
-        </div>
-      )}
-    </div>
+    <CountryView
+      iso3={iso3}
+      countryName={countryName}
+      report={report}
+      outlook={outlookResult.status === "fulfilled" ? outlookResult.value : null}
+      questions={questions}
+      degraded={degraded}
+      displacementNote={displacementNote}
+      includeTest={includeTest}
+    />
   );
 };
 
