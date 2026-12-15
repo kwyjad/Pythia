@@ -20,7 +20,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-import Nav, { MORE_LINKS, NAV_LINKS, isActivePath } from "../Nav";
+import Nav, { NAV_LINKS, isActivePath } from "../Nav";
 
 const mainNav = () => screen.getByRole("navigation", { name: "Main" });
 
@@ -64,34 +64,30 @@ describe("Nav", () => {
     expect(isActivePath("/countries", "/")).toBe(false);
   });
 
-  it("keeps the system pages in the More menu", () => {
+  it("has no More menu and no test toggle in the header", () => {
     render(<Nav />);
-    fireEvent.click(within(mainNav()).getByRole("button", { name: /More/ }));
-    const menu = screen.getByRole("menu", { name: "More pages" });
-    for (const link of MORE_LINKS) {
-      expect(within(menu).getByRole("menuitem", { name: link.label })).toHaveAttribute(
-        "href",
-        link.href
-      );
-    }
+    expect(within(mainNav()).queryByRole("button", { name: /More/ })).toBeNull();
+    expect(within(mainNav()).getAllByRole("link")).toHaveLength(5);
+    expect(screen.queryByText(/Test runs/)).toBeNull();
+    expect(within(mainNav()).getByRole("link", { name: "How it works" })).toHaveAttribute(
+      "href",
+      "/how-it-works"
+    );
   });
 
-  it("the Test toggle still sets include_test", () => {
+  it("marks How it works active on its system pages", () => {
+    pathname = "/how-it-works/costs";
     render(<Nav />);
-    fireEvent.click(within(mainNav()).getByRole("button", { name: /More/ }));
-    const menu = screen.getByRole("menu", { name: "More pages" });
-    fireEvent.click(within(menu).getByRole("menuitem", { name: /Test runs/ }));
-    expect(push).toHaveBeenCalledWith("/questions?include_test=true");
+    expect(within(mainNav()).getByRole("link", { name: "How it works" })).toHaveAttribute(
+      "aria-current",
+      "page"
+    );
   });
 
-  it("shows the test strip and turns include_test off", () => {
+  it("still shows the test strip when include_test is on", () => {
     search = "include_test=true&x=1";
     render(<Nav />);
     expect(screen.getByText(/Showing test run data/)).toBeInTheDocument();
-    fireEvent.click(within(mainNav()).getByRole("button", { name: /More/ }));
-    const menu = screen.getByRole("menu", { name: "More pages" });
-    fireEvent.click(within(menu).getByRole("menuitem", { name: /Test ON/ }));
-    expect(push).toHaveBeenCalledWith("/questions?x=1");
   });
 
   it("shows the forecast banner and no Substack link", () => {
@@ -99,7 +95,7 @@ describe("Nav", () => {
     expect(screen.getByText(/Experimental system\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "What this means" })).toHaveAttribute(
       "href",
-      "/about#limits"
+      "/how-it-works#limits"
     );
     expect(screen.queryByText(/Substack/)).toBeNull();
   });

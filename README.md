@@ -411,15 +411,21 @@ npm install
 NEXT_PUBLIC_PYTHIA_API_BASE=http://localhost:8000/v1 npm run dev
 ```
 
-### Pages and RC visibility
-- **Forecast Index (Overview)**: shows the Humanitarian Impact Forecast Index, with RC KPI counts and RC map markers (highest RC level per country).
-- **Forecasts** (`/questions`): latest forecasts table includes RC score, triage fields, and track assignment when `latest_only=true`.
-- **HS Triage** (`/hs-triage`): displays per-run triage with RC likelihood/direction/magnitude/score and tier (quiet/priority).
-- **Question detail** (`/questions/[questionId]`): RC fields appear alongside research and SPD outputs.
-- **Countries** (`/countries`): includes highest RC level/score per country from the latest HS run.
-- **Performance** (`/performance`): forecast evaluation with KPI cards, ensemble selector dropdown (compare ensemble_mean vs. ensemble_bayesmc), median and average scores (Brier, Log, CRPS), and views by Total, Hazard, Run, and Model.
-- **Downloads** (`/downloads`): forecast/triage exports with RC fields, plus per-question score CSVs, model-level summary CSVs, and rationale exports.
-- **About** (`/about`): versioned prompt snapshots and system overview history.
+### Pages
+The top bar holds five pages; the system pages sit under How it works. Old addresses redirect permanently (`web/next.config.js`).
+- **This month's forecast** (`/`): the forecasts that need attention, with decision points.
+- **Countries** (`/countries`, `/countries/[iso3]`): every country, its outlook per forecast and its questions.
+- **All forecasts** (`/questions`) and each forecast (`/questions/[questionId]`).
+- **Track record** (`/track-record`, analysis reports at `/track-record/reports`).
+- **How it works** (`/how-it-works`): plain-language explanation, slide decks, and the system pages:
+  - **Latest run** (`/how-it-works/latest-run`, was `/run-summary`), with the Test ON/OFF switch
+  - **Scan and break check** (`/how-it-works/scan`, was `/hs-triage`): per-run triage and regime-change (RC) likelihood/direction/magnitude/score
+  - **Data sources** (`/how-it-works/data-sources`, was `/resolver`)
+  - **Deep research (Sibyl)** (`/how-it-works/deep-research`, was `/sibyl`)
+  - **Experiments** (`/how-it-works/experiments`): `docs/experiments_register.yml` as a page
+  - **Costs** (`/how-it-works/costs`) and **Downloads** (`/how-it-works/downloads`)
+  - **Technical description** (`/how-it-works/technical`) and **AI prompts** (`/how-it-works/prompts`), each with past versions (was `/about`)
+- **Full forecast report** (`/interpreter`), linked from the home page and How it works.
 
 ## Downloads / exports
 - **Forecast SPD & EIV export**: `/v1/downloads/forecasts.csv` and `/v1/downloads/forecasts.xlsx` include RC probability/direction/magnitude/score columns and track assignment per row.

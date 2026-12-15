@@ -29,11 +29,11 @@ describe("InfoTooltip", () => {
   });
 
   it("opens on keyboard focus and closes on Escape", () => {
-    render(<InfoTooltip term="brier" href="/about#scores" />);
+    render(<InfoTooltip term="brier" href="/how-it-works#scores" />);
     const trigger = screen.getByRole("button", { name: /What is Error/ });
     fireEvent.focus(trigger);
     expect(screen.getByRole("tooltip")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "More" })).toHaveAttribute("href", "/about#scores");
+    expect(screen.getByRole("link", { name: "More" })).toHaveAttribute("href", "/how-it-works#scores");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).toBeNull();
   });

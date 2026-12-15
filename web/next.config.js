@@ -51,6 +51,27 @@ export const TRACK_RECORD_REDIRECTS = [
   },
 ];
 
+// How it works (prompt 5) replaced /about and took in the system pages.
+export const HOW_IT_WORKS_REDIRECTS = [
+  { source: "/about", destination: "/how-it-works", permanent: true },
+  {
+    source: "/about/overview/:version",
+    destination: "/how-it-works/technical/:version",
+    permanent: true,
+  },
+  {
+    source: "/about/prompts/:version",
+    destination: "/how-it-works/prompts/:version",
+    permanent: true,
+  },
+  { source: "/run-summary", destination: "/how-it-works/latest-run", permanent: true },
+  { source: "/hs-triage", destination: "/how-it-works/scan", permanent: true },
+  { source: "/resolver", destination: "/how-it-works/data-sources", permanent: true },
+  { source: "/sibyl", destination: "/how-it-works/deep-research", permanent: true },
+  { source: "/costs", destination: "/how-it-works/costs", permanent: true },
+  { source: "/downloads", destination: "/how-it-works/downloads", permanent: true },
+];
+
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -59,7 +80,7 @@ const nextConfig = {
   // against Next 14 goes through (14.2.35 is the last 14.x release).
   images: { unoptimized: true },
   async redirects() {
-    return TRACK_RECORD_REDIRECTS;
+    return [...TRACK_RECORD_REDIRECTS, ...HOW_IT_WORKS_REDIRECTS];
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

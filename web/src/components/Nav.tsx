@@ -2,45 +2,26 @@
 
 // Pythia / Copyright (c) 2025 Kevin Wyjad
 //
-// The site header (Dec 2026 redesign, prompt 1). NAV_LINKS is the single
-// list of primary destinations: it is rendered as a visible top bar at md
-// and up, and inside the dropdown below md, so the two can never drift.
-// MORE_LINKS holds the system pages until prompt 5 folds them under
-// "How it works"; the Test ON/OFF toggle is the last entry of that menu.
+// The site header (Dec 2026 redesign). NAV_LINKS is the single list of
+// primary destinations: it is rendered as a visible top bar at md and up,
+// and inside the dropdown below md, so the two can never drift. Since
+// prompt 5 there is no "More" menu: every system page lives under
+// /how-it-works and is linked from that page, and the Test ON/OFF toggle
+// sits on /how-it-works/latest-run (TestToggle.tsx).
 
 import Link from "next/link";
-import { useRouter, useSearchParams, usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export type NavLink = { href: string; label: string };
 
-// Track record (/track-record) merged the two performance pages in prompt 4;
-// the analysis reports are one of its tabs. Prompt 5 replaces
-// /about. "This month's forecast" is the home page; the full report it links
-// to (/interpreter) stays in the More menu.
 export const NAV_LINKS: NavLink[] = [
   { href: "/", label: "This month's forecast" },
   { href: "/countries", label: "Countries" },
   { href: "/questions", label: "All forecasts" },
   { href: "/track-record", label: "Track record" },
-  { href: "/about", label: "How it works" },
+  { href: "/how-it-works", label: "How it works" },
 ];
-
-export const MORE_LINKS: NavLink[] = [
-  { href: "/interpreter", label: "Full forecast report" },
-  { href: "/run-summary", label: "Run summary" },
-  { href: "/hs-triage", label: "Scan and break check" },
-  { href: "/resolver", label: "Data sources" },
-  { href: "/sibyl", label: "Deep research" },
-  { href: "/costs", label: "Costs" },
-  { href: "/downloads", label: "Downloads" },
-];
-
-export const DEBUG_LINK: NavLink = { href: "/debug", label: "Debug" };
-
-export function moreLinks(showDebug: boolean): NavLink[] {
-  return showDebug ? [...MORE_LINKS, DEBUG_LINK] : MORE_LINKS;
-}
 
 /** Exact match, or a sub-path: "/track-record" is active on "/track-record/reports"
  *  but "/performance" is not active on "/performance-analysis". */
@@ -52,6 +33,8 @@ export function isActivePath(pathname: string | null, href: string): boolean {
 
 export const FORECAST_BANNER_TEXT =
   "Experimental system. These are machine forecasts under evaluation, not reports of current conditions.";
+
+export const LIMITS_HREF = "/how-it-works#limits";
 
 function useDismissable<T extends HTMLElement>(open: boolean, close: () => void) {
   const ref = useRef<T | null>(null);
@@ -79,58 +62,18 @@ const menuItemClass = (active: boolean) =>
   }`;
 
 const Nav = () => {
-  const showDebug = process.env.NEXT_PUBLIC_FRED_DEBUG_UI === "1";
-  const [moreOpen, setMoreOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const includeTest = searchParams.get("include_test") === "true";
 
-  const moreRef = useDismissable<HTMLLIElement>(moreOpen, () => setMoreOpen(false));
   const mobileRef = useDismissable<HTMLDivElement>(mobileOpen, () => setMobileOpen(false));
 
   // Close menus on navigation, or they stay open over the new page.
   useEffect(() => {
-    setMoreOpen(false);
     setMobileOpen(false);
   }, [pathname]);
-
-  const toggleTest = () => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (includeTest) {
-      params.delete("include_test");
-    } else {
-      params.set("include_test", "true");
-    }
-    const qs = params.toString();
-    router.push(qs ? `${pathname}?${qs}` : pathname);
-  };
-
-  const more = moreLinks(showDebug);
-  const moreActive = more.some((l) => isActivePath(pathname, l.href));
-
-  const testToggle = (
-    <button
-      type="button"
-      role="menuitem"
-      onClick={toggleTest}
-      className="flex min-h-[44px] w-full items-center justify-between gap-3 px-4 text-left text-[15px] font-medium text-fred-text hover:bg-fred-bg"
-      title={includeTest ? "Test data included. Click to hide." : "Test data hidden. Click to show."}
-    >
-      <span>Test runs</span>
-      <span
-        className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-          includeTest
-            ? "border border-amber-300 bg-amber-100 text-amber-800"
-            : "border border-fred-border bg-fred-surface text-fred-muted"
-        }`}
-      >
-        {includeTest ? "Test ON" : "Test OFF"}
-      </span>
-    </button>
-  );
 
   const renderMenuLinks = (links: NavLink[], onPick: () => void) =>
     links.map((link) => {
@@ -200,12 +143,6 @@ const Nav = () => {
                   className="absolute right-0 z-50 mt-2 max-h-[80vh] w-72 overflow-y-auto rounded-md border border-fred-border bg-fred-surface py-2 shadow-lg"
                 >
                   {renderMenuLinks(NAV_LINKS, () => setMobileOpen(false))}
-                  <div className="mx-4 my-2 border-t border-fred-border" />
-                  <p className="px-4 pb-1 text-xs font-semibold uppercase tracking-wide text-fred-muted">
-                    More
-                  </p>
-                  {renderMenuLinks(more, () => setMobileOpen(false))}
-                  {testToggle}
                 </div>
               ) : null}
             </div>
@@ -232,35 +169,6 @@ const Nav = () => {
                   </li>
                 );
               })}
-              <li className="relative" ref={moreRef}>
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={moreOpen}
-                  onClick={() => setMoreOpen((o) => !o)}
-                  className={`flex min-h-[44px] items-center gap-1 border-b-2 px-3 text-[15px] font-medium transition-colors ${
-                    moreActive
-                      ? "border-fred-primary text-fred-primary"
-                      : "border-transparent text-fred-text hover:text-fred-primary"
-                  }`}
-                >
-                  More
-                  <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                    <path d="M5.5 7.5 10 12l4.5-4.5z" />
-                  </svg>
-                </button>
-                {moreOpen ? (
-                  <div
-                    role="menu"
-                    aria-label="More pages"
-                    className="absolute right-0 z-50 mt-1 w-64 rounded-md border border-fred-border bg-fred-surface py-2 shadow-lg"
-                  >
-                    {renderMenuLinks(more, () => setMoreOpen(false))}
-                    <div className="mx-4 my-2 border-t border-fred-border" />
-                    {testToggle}
-                  </div>
-                ) : null}
-              </li>
             </ul>
           </nav>
         </div>
@@ -268,7 +176,7 @@ const Nav = () => {
 
       <div className="border-b border-fred-border bg-[#EEF4F7] px-4 py-2 text-center text-[13px] text-fred-text">
         {FORECAST_BANNER_TEXT}{" "}
-        <Link href="/about#limits" className="font-medium text-fred-primary underline">
+        <Link href={LIMITS_HREF} className="font-medium text-fred-primary underline">
           What this means
         </Link>
       </div>

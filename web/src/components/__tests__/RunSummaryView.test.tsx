@@ -143,7 +143,7 @@ describe("RunSummaryView", () => {
     expect(screen.getByText("Phase 3+ population")).toBeDefined();
 
     // Section 4: RC assessment
-    expect(screen.getByText(/Regime change assessment/i)).toBeDefined();
+    expect(screen.getByText("Break check")).toBeDefined();
     // Hazard table should have ACE row
     expect(
       screen.getByText((_content, element) => {
@@ -155,7 +155,7 @@ describe("RunSummaryView", () => {
     ).toBeDefined();
 
     // Section 5: Track split
-    expect(screen.getByText(/Track split/i)).toBeDefined();
+    expect(screen.getByText(/Full panel and single model/i)).toBeDefined();
     expect(screen.getByText(/103 questions/)).toBeDefined();
     expect(screen.getByText(/126 questions/)).toBeDefined();
 

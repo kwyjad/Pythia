@@ -51,6 +51,25 @@ export function parseDecks(raw: unknown): Deck[] {
   return out.sort((a, b) => a.number - b.number);
 }
 
+/** The public title of each deck on How it works (Dec 2026 redesign, prompt
+ *  5). decks.json carries the file's own title ("Forecast: Tracks 1 and 2");
+ *  the page shows these plain ones, falling back to the file's title for a
+ *  deck number not listed here. */
+export const DECK_PLAIN_TITLES: Record<number, string> = {
+  0: "Overview",
+  1: "Data and the resolver",
+  2: "Horizon scan",
+  3: "Forecast tracks",
+  4: "Deep research (Sibyl)",
+  5: "Scoring and calibration",
+  6: "Scenarios",
+  7: "The monthly report",
+};
+
+export function plainDeckTitle(deck: Pick<Deck, "number" | "title">): string {
+  return DECK_PLAIN_TITLES[deck.number] ?? deck.title;
+}
+
 /** "2.3 MB" from a byte count. */
 export function formatSize(bytes: number | null): string | null {
   if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;

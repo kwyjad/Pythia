@@ -5,7 +5,7 @@
 // The site's one tooltip. Three ways to give it content:
 //   <InfoTooltip text="..." />              one paragraph (back-compatible)
 //   <InfoTooltip term="track2" />           a GLOSSARY entry (plain + technical)
-//   <InfoTooltip plain="..." technical="..." href="/about#x" label="..." />
+//   <InfoTooltip plain="..." technical="..." href="/how-it-works#x" label="..." />
 // With both a plain and a technical part it renders them as two labelled
 // sections, "In plain words" and "Technical". It opens on hover, focus and
 // click or tap, closes on Escape and outside click, and is kept inside the
