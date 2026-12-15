@@ -335,7 +335,7 @@ export default function ForecastsView({
               <InfoTooltip
                 label="Track"
                 plain="Questions where a break from the usual pattern looks possible go to a panel of five AI models (Track 1); the rest go to one model (Track 2)."
-                technical="Track 1: RC level 1 or above, full ensemble. Track 2: priority-tier questions at RC level 0, one model (track2_flash)."
+                technical="Track 1: break-check level 1 or above, the full panel of five models. Track 2: questions rated serious by triage at break-check level 0, one model."
               />
             </span>
             <select className={selectClass} value={filters.track} onChange={(e) => update({ track: e.target.value as Filters["track"] })}>
@@ -474,7 +474,7 @@ export default function ForecastsView({
                     <InfoTooltip
                       label="Expected, peak month"
                       plain="The figure Fred expects in the month it sees as the peak, weighting every possible outcome by its chance. For a yes/no question, the chance of an alert in the riskiest month."
-                      technical="Expected value Σ p(band) × band centroid in the peak horizon (forecast_deviation.peak_horizon, else the month with the largest expected value) of the published aggregate (pythia/primary_aggregate.py)."
+                      technical="Expected value: the sum over ranges of each range's chance times a typical figure for it, in the peak month (else the month with the largest expected value), from the forecast the pipeline publishes."
                     />
                   </span>
                 </th>
@@ -490,7 +490,7 @@ export default function ForecastsView({
                     <InfoTooltip
                       label="Change since last run"
                       plain="How much the most likely figure moved since the previous run that forecast the same question, each at its own peak month."
-                      technical="p50_peak of this run minus p50_peak of the latest earlier run with a forecast_deviation row for the same (country, hazard, measure). Not shown for yes/no questions."
+                      technical="This run's most likely figure in its peak month minus the same figure from the latest earlier run for the same country, hazard and measure. Not shown for yes-or-no questions."
                     />
                   </span>
                 </th>
@@ -502,7 +502,7 @@ export default function ForecastsView({
                       <InfoTooltip
                         label="How it did"
                         plain="Whether this forecast was closer to what happened than the country's usual level, over the months scored so far."
-                        technical="Mean Brier score of the published aggregate over resolved horizons, against __ext_climatology on the same horizons; better or worse when the skill is at least 5% either way, else close. Indicative months are left out."
+                        technical="Mean Brier score of the published forecast over the months already checked, against the country's usual level on the same months; better or worse when the skill is at least 5% either way, else close. Months that cannot be marked are left out."
                       />
                     </span>
                   </th>
@@ -535,7 +535,18 @@ export default function ForecastsView({
                       ) : null}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{expectedCell(row)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{ratioLabel(row.usual_level_ratio) ?? "—"}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {ratioLabel(row.usual_level_ratio) ?? "—"}
+                      {row.usual_level_small && ratioLabel(row.usual_level_ratio) ? (
+                        <span
+                          className="ml-1 text-xs text-fred-muted"
+                          title="The usual level here is near zero, so the multiple is large and says little. Sort by people above usual instead."
+                          data-testid="small-usual-level"
+                        >
+                          (usual near zero)
+                        </span>
+                      ) : null}
+                    </td>
                     <td
                       className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${
                         change.direction === "up" ? "text-fred-secondary" : change.direction === "down" ? "text-fred-primary" : ""

@@ -155,6 +155,29 @@ const SvgMarkup = memo(function SvgMarkup({ svgText }: { svgText: string }) {
   );
 });
 
+export type TooltipStyle = {
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+};
+
+/**
+ * Where the hover box goes for a pointer at (x, y) in a w x h map. It opens
+ * away from the nearest edges: to the left of the pointer in the right half,
+ * above it in the lower half. The legend sits in the bottom-right corner, so
+ * a box opening down and right from there covered it (Dec 2026 review); now a
+ * box near the legend always opens up and to the left, clear of it.
+ */
+export function tooltipPlacement(x: number, y: number, w: number, h: number, gap = 12): TooltipStyle {
+  const style: TooltipStyle = {};
+  if (x > w / 2) style.right = Math.max(0, w - x + gap);
+  else style.left = Math.max(0, x + gap);
+  if (y > h / 2) style.bottom = Math.max(0, h - y + gap);
+  else style.top = Math.max(0, y + gap);
+  return style;
+}
+
 export default function RiskIndexMap({
   riskRows,
   countriesRows,
@@ -180,8 +203,7 @@ export default function RiskIndexMap({
     fetchError: null,
   });
   const [tooltip, setTooltip] = useState<{
-    x: number;
-    y: number;
+    style: TooltipStyle;
     title: string;
     value: string;
   } | null>(null);
@@ -664,8 +686,12 @@ export default function RiskIndexMap({
         valueLabel = withDisplacementNote(valueLabel, iso3, displacementNotForecast);
         const rect = container.getBoundingClientRect();
         setTooltip({
-          x: event.clientX - rect.left + 12,
-          y: event.clientY - rect.top + 12,
+          style: tooltipPlacement(
+            event.clientX - rect.left,
+            event.clientY - rect.top,
+            rect.width,
+            rect.height
+          ),
           title: name,
           value: valueLabel,
         });
@@ -1056,8 +1082,9 @@ export default function RiskIndexMap({
         </div>
         {tooltip ? (
           <div
-            className="pointer-events-none absolute z-10 rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 shadow-lg"
-            style={{ left: tooltip.x, top: tooltip.y }}
+            className="pointer-events-none absolute z-30 max-w-[240px] rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 shadow-lg"
+            style={tooltip.style}
+            data-testid="risk-map-tooltip"
           >
             <div className="font-semibold">{tooltip.title}</div>
             <div className="text-slate-300">{tooltip.value}</div>

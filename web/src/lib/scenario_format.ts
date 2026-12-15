@@ -11,6 +11,9 @@ const H3_HEADINGS = [
   "FoodSecurity",
 ];
 
+/** How a heading reads on the page; the model writes "FoodSecurity". */
+const H3_LABELS: Record<string, string> = { FoodSecurity: "Food security" };
+
 const normalizeHeading = (value: string): string => value.trim();
 
 export const formatScenario = (text: string): ScenarioBlock[] => {
@@ -42,7 +45,7 @@ export const formatScenario = (text: string): ScenarioBlock[] => {
       stripped.toLowerCase().startsWith(`${heading.toLowerCase()}:`)
     );
     if (h3Match) {
-      blocks.push({ type: "h3", text: h3Match });
+      blocks.push({ type: "h3", text: H3_LABELS[h3Match] ?? h3Match });
       const remainder = stripped.slice(h3Match.length + 1).trim();
       if (remainder) {
         blocks.push({ type: "p", text: remainder });

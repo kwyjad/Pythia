@@ -25,10 +25,16 @@ describe("decisionTiming", () => {
     );
   });
 
-  it("a deadline on or before the issued month reads 'now'", () => {
+  it("a passed deadline reads 'overdue since', one in the issue month 'this month'", () => {
     const t = decisionTiming("2026-10", 3, "2026-12");
     expect(t.overdue).toBe(true);
     expect(t.peakMonth).toBe("2027-01");
+    // Dec 2026 review: "now" beside a month that had passed hid how late it was.
+    expect(decisionLabel(t, "2026-12")).toBe("Decision point: overdue since October 2026");
+    expect(decisionLabel(decisionTiming("2026-12", 1, "2026-12"), "2026-12")).toBe(
+      "Decision point: this month"
+    );
+    // With no issue month to compare, it still reads as immediate.
     expect(decisionLabel(t)).toBe("Decision point: now");
     expect(decisionExplanation(t, "drought")).toBe(
       "Peak expected January 2027. With 3 months needed to prepare, preparation should already be under way."
@@ -61,7 +67,10 @@ describe("decisionTiming", () => {
     expect(issued).toBe("2026-12");
     // Sudan / Afghanistan / South Sudan: peak January 2027 behind a passed deadline.
     const sdn = decisionTiming("2026-10", 3, issued);
-    expect([decisionLabel(sdn), sdn.peakMonth]).toEqual(["Decision point: now", "2027-01"]);
+    expect([decisionLabel(sdn, issued), sdn.peakMonth]).toEqual([
+      "Decision point: overdue since October 2026",
+      "2027-01",
+    ]);
     // Pakistan: decide March 2027 for a June 2027 peak.
     const pak = decisionTiming("2027-03", 3, issued);
     expect([decisionLabel(pak), pak.peakMonth]).toEqual(["Decision point: March 2027", "2027-06"]);

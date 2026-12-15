@@ -30,6 +30,8 @@ import ResearchPanel from "./_components/ResearchPanel";
 import TrackRecordTop from "./_components/TrackRecordTop";
 import PerformanceAnalysisClient from "./reports/PerformanceAnalysisClient";
 
+export const metadata = { title: "Track record" };
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
@@ -104,7 +106,7 @@ export default async function TrackRecordPage({
   );
 
   return (
-    <div className="space-y-10">
+    <div className="mx-auto max-w-[1240px] space-y-10">
       <TrackRecordTop
         data={data}
         performance={performance}

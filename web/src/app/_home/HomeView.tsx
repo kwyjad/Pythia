@@ -15,6 +15,7 @@ import { HAZARD_FILTER_LABELS, plainTitle } from "../../lib/plain_titles";
 import { safeHref } from "../../lib/safe_href";
 import type {
   CountryOutlookRow,
+  EntryChanges,
   HazardVerdictsResponse,
   InterpreterAttentionEntry,
   InterpreterAttentionMapResponse,
@@ -28,12 +29,15 @@ import {
   forecastWindow,
   longDate,
   monthLabel,
+  againstUsualLevel,
 } from "../interpreter/lib";
 import HomeMap from "./HomeMap";
-import { ratioLabel, windowLabel, withTest } from "./format";
+import { entryChangeLines, ratioLabel, windowLabel, withTest } from "./format";
 
 export type HomeViewProps = {
   report: InterpreterReport | null;
+  /** The list's own changes since the previous report (API, generated). */
+  entryChanges?: EntryChanges | null;
   attentionMap: InterpreterAttentionMapResponse | null;
   outlookRows: CountryOutlookRow[];
   verdicts: HazardVerdictsResponse | null;
@@ -93,7 +97,7 @@ function WorseningCard({
     entry.lead_time_months,
     issuedMonth
   );
-  const forecastText = entry.planning_sentence || entry.why_it_stands_out || "";
+  const forecastText = entry.planning_sentence || againstUsualLevel(entry.why_it_stands_out) || "";
   const evidence = firstSentences(entry.what_the_model_was_reacting_to, 2);
   const chip = ratioLabel(ratio);
   return (
@@ -151,7 +155,7 @@ function StableCard({
   issuedMonth: string | null;
   includeTest: boolean;
 }) {
-  const sentence = firstSentences(entry.planning_sentence || entry.why_it_stands_out, 1);
+  const sentence = firstSentences(entry.planning_sentence || againstUsualLevel(entry.why_it_stands_out), 1);
   return (
     <article
       className="space-y-1 rounded-lg border border-fred-border bg-fred-surface p-3"
@@ -189,6 +193,7 @@ export function DegradedBanner({ items }: { items: string[] }) {
 
 export default function HomeView({
   report,
+  entryChanges = null,
   attentionMap,
   outlookRows,
   verdicts,
@@ -199,6 +204,15 @@ export default function HomeView({
   todayMonth = null,
 }: HomeViewProps) {
   const content = report ? report.content_resolved ?? report.content : null;
+  // Generated from the list beside it when the API supplies the changes; the
+  // model's prose only for an older API that does not.
+  const generatedChanges = entryChangeLines(entryChanges);
+  const previousHs = entryChanges?.previous_hs_run_id ?? "";
+  const prevMatch = /^hs_(\d{4})(\d{2})/.exec(previousHs);
+  const previousReportMonth = prevMatch ? monthLabel(`${prevMatch[1]}-${prevMatch[2]}`) : null;
+  const changeLines = entryChanges
+    ? generatedChanges
+    : content?.changes_since_last_run ?? [];
   const attention = content?.attention ?? [];
   const runDate = report ? forecastRunDate(report.run_id, report.hs_run_id) : null;
   const issuedMonth = runDate ? runDate.slice(0, 7) : null;
@@ -214,7 +228,12 @@ export default function HomeView({
   const worsening = attention.filter((e) => e.category === "worsening");
   const stable = attention.filter((e) => e.category === "stable_major");
   const mapRows = attentionMap?.has_data ? attentionMap.rows : [];
-  const totalForecasts = mapRows.reduce((n, r) => n + (r.n_questions || 0), 0);
+  // Every question the run forecast: the count All forecasts and Latest run
+  // show. Summing the map rows counts only questions with a usual-level
+  // anchor (126 against 132 on 13 Dec 2026), so it is the fallback only.
+  const totalForecasts =
+    attentionMap?.n_forecasts ?? mapRows.reduce((n, r) => n + (r.n_questions || 0), 0);
+  const totalCountries = attentionMap?.n_countries_forecast ?? mapRows.length;
   const pdfHref = safeHref(reportPdfUrl);
   const byRank = (a: InterpreterAttentionEntry, b: InterpreterAttentionEntry) =>
     (a.rank ?? 99) - (b.rank ?? 99);
@@ -309,7 +328,7 @@ export default function HomeView({
                 </h2>
                 {totalForecasts > 0 ? (
                   <p className="text-sm text-fred-muted" data-testid="attention-subline">
-                    {attention.length} of {totalForecasts} forecasts, from {mapRows.length} countries
+                    {attention.length} of {totalForecasts} forecasts, from {totalCountries} countries
                   </p>
                 ) : null}
               </div>
@@ -373,7 +392,10 @@ export default function HomeView({
                       <span className="text-2xl font-semibold text-fred-primary">
                         {verdicts.n_checked.toLocaleString("en-GB")}
                       </span>{" "}
-                      forecasts checked against what happened. Compared with each country&apos;s{" "}
+                      {verdicts.n_checkable
+                        ? `of ${verdicts.n_checkable.toLocaleString("en-GB")} forecasts whose first month has ended have been checked against what happened.`
+                        : "forecasts checked against what happened."}{" "}
+                      Compared with each country&apos;s{" "}
                       <Term term="usual_level">usual level</Term>:
                     </p>
                     <ul className="space-y-1 text-sm">
@@ -397,14 +419,15 @@ export default function HomeView({
                 </Link>
               </section>
 
-              {content.changes_since_last_run?.length ? (
+              {changeLines.length ? (
                 <section className="space-y-2" data-testid="changes">
                   <h2 className="text-base font-semibold text-fred-primary">
-                    How the forecast changed since{" "}
-                    {issuedMonth ? monthLabel(addMonths(issuedMonth, -1)) : "last month"}
+                    {entryChanges
+                      ? `How this list changed since the ${previousReportMonth ? `${previousReportMonth} ` : "last "}report`
+                      : `How the forecast changed since ${issuedMonth ? monthLabel(addMonths(issuedMonth, -1)) : "last month"}`}
                   </h2>
                   <ul className="list-disc space-y-1 pl-5 text-sm text-fred-text">
-                    {content.changes_since_last_run.map((c, i) => (
+                    {changeLines.map((c, i) => (
                       <li key={i}>{c}</li>
                     ))}
                   </ul>

@@ -58,7 +58,23 @@ _RATIO_MIN_BASERATE = 1.0
 #: better or worse than the usual level; between them it is close.
 VERDICT_MARGIN = 0.05
 _CLIMATOLOGY = "__ext_climatology"
-_PREFERENCE = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+
+def _dashboard_preference() -> tuple:
+    """The order the home page, the report and the map use: the simple
+    average first, then BayesMC, then the single model (interpreter/names.py
+    AGGREGATE_PREFERENCE, owner decision 2026-08-10, kept in the Dec 2026
+    review). A map override (the anchored blend for conflict deaths) still
+    comes first through primary_for. Until Dec 2026 this page took BayesMC
+    first, so Pakistan hunger read 1.85x here and 2.0x on the home page."""
+    try:
+        from interpreter.names import AGGREGATE_PREFERENCE  # noqa: PLC0415
+
+        return tuple(AGGREGATE_PREFERENCE)
+    except Exception:  # noqa: BLE001
+        return ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
+
+
+_PREFERENCE = _dashboard_preference()
 
 
 def question_verdict(model_error: Optional[float], usual_error: Optional[float]) -> Optional[str]:
@@ -222,7 +238,7 @@ def _choose_model(stamps, run_id, qid, meta, available) -> Optional[str]:
 
         window = str(meta.get("window_start_date") or "")[:7] or _window_from_qid(qid)
         chosen = primary_for(stamps, run_id, qid, meta.get("hazard_code"), meta.get("metric"),
-                             meta.get("track"), available, window=window)
+                             meta.get("track"), available, base=_PREFERENCE, window=window)
         if chosen:
             return chosen
     except Exception:  # noqa: BLE001 - fall back to the default chain
@@ -272,7 +288,8 @@ def _deviation(con, runs: List[str], include_test: bool):
     """{(run, qid): {model: row}} plus a concept index for previous runs."""
     if not _table_exists(con, "forecast_deviation"):
         return {}
-    want = ["log_ev_ratio", "eiv_baserate", "p50_peak", "score_family", "peak_horizon"]
+    want = ["log_ev_ratio", "eiv_baserate", "p50_peak", "score_family", "peak_horizon",
+            "excess_nominal", "movement_threshold"]
     have = [c for c in want if _has_col(con, "forecast_deviation", c)]
     cols = ", ".join(f"fd.{c}" for c in have)
     test = _test_filter(include_test, "fd") if _has_col(con, "forecast_deviation", "is_test") else ""
@@ -312,6 +329,23 @@ def _ratio(dev: Optional[Dict[str, Any]]) -> Optional[float]:
     if float(base) < _RATIO_MIN_BASERATE:
         return None
     return math.exp(float(ler))
+
+
+#: A usual level below this share of the size worth planning for (the
+#: metric's movement threshold: 50,000 people, 100 deaths) is "near zero":
+#: a multiple of it is large and says little. Ecuador floods read 52 times
+#: usual on a usual level of 7,560 people (Dec 2026 review).
+_SMALL_USUAL_SHARE = 0.2
+
+
+def _usual_level_small(dev: Optional[Dict[str, Any]]) -> Optional[bool]:
+    """True when the ratio rests on a usual level near zero; None when unknown."""
+    if not dev or (dev.get("score_family") or "spd") != "spd":
+        return None
+    base, thr = dev.get("eiv_baserate"), dev.get("movement_threshold")
+    if base is None or thr is None or float(thr) <= 0:
+        return None
+    return float(base) < _SMALL_USUAL_SHARE * float(thr)
 
 
 def _flagged(con, runs: List[str], include_test: bool) -> Dict[str, Tuple[set, set]]:
@@ -526,6 +560,12 @@ def forecasts_overview(
             "peak_month": _add_months(window, int(peak_idx) - 1) if window and peak_idx else None,
             "per_1000": (expected / pop * 1000.0) if (expected is not None and pop and not binary) else None,
             "usual_level_ratio": _ratio(dev),
+            # The report's ordering: expected people (or deaths) above the
+            # usual level, in the published forecast (All forecasts sorts on
+            # this by default since Dec 2026).
+            "expected_excess": (dev.get("excess_nominal") if dev and not binary else None),
+            "usual_level": (dev.get("eiv_baserate") if dev and not binary else None),
+            "usual_level_small": _usual_level_small(dev) if not binary else None,
             "p50_peak": dev.get("p50_peak") if dev else None,
             "flagged": qid in qset or concept in cset,
         })

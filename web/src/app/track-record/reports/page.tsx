@@ -10,6 +10,8 @@ import type { AnalysisReportsResponse } from "../../../lib/analysis_reports";
 import { filtersFromParams } from "../../../lib/analysis_reports";
 import PerformanceAnalysisClient from "./PerformanceAnalysisClient";
 
+export const metadata = { title: "Analysis reports" };
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
@@ -29,7 +31,7 @@ export default async function AnalysisReportsPage({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-[1240px] space-y-6">
       <section className="space-y-3">
         <Link href="/track-record" className="text-sm text-fred-primary underline underline-offset-2">
           ← Track record

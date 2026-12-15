@@ -131,8 +131,12 @@ def test_hazard_verdicts_endpoint_pairs_the_primary_with_climatology(tmp_path, m
     finally:
         _app_mod._READ_CON = None
         pythia_config.load.cache_clear()
-    # Blocked hazard, indicative ACE/PA and the test question are not counted.
-    assert body["n_checked"] == 6
+    # One definition of "checked" (Dec 2026 review): questions with a
+    # resolved month, the resolution_rates sums Track record prints. The
+    # blocked hazard and the test question are not counted; the indicative
+    # ACE/PA question was checked, though it is not marked, so it is.
+    assert body["n_checked"] == 7
+    assert body["n_checkable"] >= body["n_checked"]
     by = {h["hazard_code"]: h for h in body["hazards"]}
     assert [h["hazard_code"] for h in body["hazards"]] == ["DR", "ACE", "FL", "TC"]
     ace = by["ACE"]

@@ -13,6 +13,8 @@ import type {
 } from "../../lib/types";
 import InterpreterClient from "./InterpreterClient";
 
+export const metadata = { title: "This month's report" };
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
@@ -94,7 +96,7 @@ export default async function InterpreterPage({
   const reportPublishedButMissing = Boolean(reportPdfUrl) && report === null;
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-[1240px] space-y-6">
       <section className="space-y-2">
         <h1 className="text-3xl font-semibold">This month, in plain language</h1>
         <p className="text-sm text-fred-text">

@@ -50,6 +50,7 @@ export default async function HomePage({
 
   return (
     <HomeView
+      entryChanges={latest.status === "fulfilled" ? latest.value.entry_changes ?? null : null}
       report={report}
       attentionMap={map.status === "fulfilled" ? map.value : null}
       outlookRows={outlook.status === "fulfilled" ? outlook.value.rows ?? [] : []}

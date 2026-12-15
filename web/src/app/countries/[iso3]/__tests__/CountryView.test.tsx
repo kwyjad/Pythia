@@ -62,7 +62,7 @@ describe("CountryView", () => {
     expect(flagged).toHaveTextContent("Conditions reported up to December 2026");
     expect(flagged).toHaveTextContent("Likely impact if the forecast holds");
     expect(flagged).toHaveTextContent("What makes response hard");
-    expect(within(flagged).getByTestId("decision-box")).toHaveTextContent("Decision point: now");
+    expect(within(flagged).getByTestId("decision-box")).toHaveTextContent("Decision point: overdue since October 2026");
   });
 
   it("says nothing is flagged when the country has no attention entry", () => {

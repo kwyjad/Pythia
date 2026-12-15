@@ -303,24 +303,31 @@ def movement_shape(
 ) -> str | None:
     """Which of the two figures moved, in the words the report prints.
 
-    Returned so the entry can say "the contingency figure has risen while the
-    planning figure has not" instead of asserting a rise the p50 does not
-    support. None when there is nothing to describe.
+    Returned so the entry can say "the contingency figure is well above the
+    usual level while the planning figure is close to it" instead of
+    asserting a rise the p50 does not support. Both figures are measured
+    against the country's USUAL LEVEL (the base-rate anchor), never against
+    the previous run, so the words say "above the usual level" and never "has
+    risen", which a reader takes as a change since last month (Dec 2026
+    dashboard review). None when there is nothing to describe.
     """
     if threshold is None or (delta_p50 is None and delta_p90 is None):
         return None
     p50_moved = delta_p50 is not None and delta_p50 >= threshold
     p90_moved = delta_p90 is not None and delta_p90 >= threshold
     if p50_moved and p90_moved:
-        return "both the planning figure and the contingency figure have risen"
+        return (
+            "both the planning figure and the contingency figure are well above "
+            "the country's usual level"
+        )
     if p50_moved:
-        return "the planning figure has risen"
+        return "the planning figure is well above the country's usual level"
     if p90_moved:
         return (
-            "the contingency figure has risen while the planning figure has "
-            "barely moved"
+            "the contingency figure is well above the country's usual level "
+            "while the planning figure is close to it"
         )
-    return "neither figure has moved by enough to act on"
+    return "neither figure is far enough above the country's usual level to act on"
 
 
 def percentile(values: Iterable[float], q: float) -> float | None:

@@ -93,10 +93,22 @@ def _country_map() -> dict[str, str]:
     return out
 
 
+# Names the country table holds in a short form that is ambiguous in prose:
+# "Congo" was printed for the Republic of the Congo beside "Democratic
+# Republic of Congo" (Dec 2026 dashboard review). The full name is used
+# wherever a reader sees it.
+_FULL_NAME_OVERRIDES = {
+    "COG": "Republic of the Congo",
+    "COD": "Democratic Republic of the Congo",
+}
+
+
 def country_name(iso3: str | None) -> str:
     code = (iso3 or "").strip().upper()
     if not code:
         return "Unknown country"
+    if code in _FULL_NAME_OVERRIDES:
+        return _FULL_NAME_OVERRIDES[code]
     return _country_map().get(code, code)
 
 

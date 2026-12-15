@@ -123,7 +123,7 @@ def selection_panel(counts: dict[str, Any]) -> dict[str, Any]:
         "ordering": (
             "The two sections are ordered differently, and each heading says "
             "how. Worsening situations are ordered by how far the planning "
-            "figures have risen. Heavy burdens are ordered by the expected "
+            "figures sit above the usual level. Heavy burdens are ordered by the expected "
             "number of people affected. A forecast can be many times its "
             "usual level and still concern very few people, which is why "
             "neither section is ordered by a multiple."

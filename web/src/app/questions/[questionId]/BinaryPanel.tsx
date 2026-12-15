@@ -78,8 +78,8 @@ export default function BinaryPanel({ bundle }: BinaryPanelProps) {
   const monthlyProbs = useMemo(() => {
     const map = new Map<number, number>();
     // The published forecast (the API's primary_model), with the simple
-    // average shown in place of BayesMC (lib/track_record.dashboardModel,
-    // Dec 2026), then the dashboard chain.
+    // average shown in place of BayesMC (lib/track_record.dashboardModel),
+    // then the dashboard chain: the home page's and the report's order.
     const primary = (forecast as { primary_model?: string | null }).primary_model;
     const names = ensembleRows.map((row) => String(row.model_name ?? ""));
     const picked = dashboardModel(primary, names);

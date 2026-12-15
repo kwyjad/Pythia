@@ -208,9 +208,12 @@ describe("by run", () => {
 describe("labels and tabs", () => {
   it("labels a call in caps from its question id", () => {
     expect(callLabel("best", "SDN_DR_PHASE3PLUS_IN_NEED_2026-10", { SDN: "Sudan" })).toBe(
-      "BEST · SUDAN HUNGER, FROM OCT 2026",
+      "BEST · SUDAN HUNGER, WINDOW OCT 2026 – MAR 2027",
     );
-    expect(callLabel("worst", "YEM_ACE_FATALITIES_2026-09")).toBe("WORST · YEM CONFLICT DEATHS, FROM SEP 2026");
+    // The window, named as such, never "from" a month read as a run month.
+    expect(callLabel("worst", "YEM_ACE_FATALITIES_2026-09")).toBe(
+      "WORST · YEM CONFLICT DEATHS, WINDOW SEP 2026 – FEB 2027",
+    );
   });
 
   it("knows the researcher tabs", () => {

@@ -3,6 +3,8 @@
 // Small pure formatters for the home and country pages (unit-tested).
 
 import { monthLabel } from "../interpreter/lib";
+import { plainTitle } from "../../lib/plain_titles";
+import type { EntryChangeRow, EntryChanges } from "../../lib/types";
 
 /** "2027-01".."2027-06" -> "January – June 2027"; across a year boundary both years. */
 export function windowLabel(first?: string | null, last?: string | null): string | null {
@@ -43,3 +45,38 @@ export const DIRECTION_WORDS: Record<string, string> = {
   level: "forecast to stay level",
   ease: "forecast to ease",
 };
+
+/** "A", "A and B", "A, B and C". */
+export function joinWords(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** "people in crisis-level hunger in Chad and South Sudan; conflict deaths in Yemen" */
+function describeRows(rows: EntryChangeRow[]): string {
+  const groups = new Map<string, string[]>();
+  rows.forEach((r) => {
+    const title = plainTitle(r.hazard_code, r.metric);
+    const what = title.charAt(0).toLowerCase() + title.slice(1);
+    const list = groups.get(what) ?? [];
+    list.push(r.country_name || r.iso3);
+    groups.set(what, list);
+  });
+  return Array.from(groups.entries())
+    .map(([what, countries]) => `${what} in ${joinWords(countries)}`)
+    .join("; ");
+}
+
+/**
+ * The "How the forecast changed" lines, generated from the list's own
+ * entries against the previous report's (Dec 2026 review: the model's prose
+ * there described the whole run, naming flood alerts the list did not show).
+ */
+export function entryChangeLines(changes?: EntryChanges | null): string[] {
+  if (!changes) return [];
+  const lines: string[] = [];
+  if (changes.entered.length) lines.push(`New on this list: ${describeRows(changes.entered)}.`);
+  if (changes.stayed.length) lines.push(`Still on it: ${describeRows(changes.stayed)}.`);
+  if (changes.left.length) lines.push(`No longer on it: ${describeRows(changes.left)}.`);
+  return lines;
+}

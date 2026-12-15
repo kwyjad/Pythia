@@ -269,7 +269,7 @@ export default function ProgressCharts({
         </p>
       ) : null}
       {loading ? (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Skeleton className="h-72" />
           <Skeleton className="h-72" />
         </div>

@@ -16,7 +16,11 @@ export const HAZARD_OPTIONS = [
 ] as const;
 
 export const SORT_OPTIONS = [
-  { value: "above_usual", label: "Furthest above usual" },
+  // The default is the report's own ordering: how many more people (or
+  // deaths) than usual. Sorting by the multiple put Ecuador floods (52 times
+  // a usual level of 7,560 people) at the top (Dec 2026 review).
+  { value: "excess", label: "Most above usual, in people" },
+  { value: "above_usual", label: "Furthest above usual, as a multiple" },
   { value: "expected", label: "Largest expected figure" },
   { value: "change", label: "Biggest change since last run" },
   { value: "country", label: "Country A–Z" },
@@ -73,7 +77,7 @@ export const DEFAULT_FILTERS: Filters = {
   q: "",
   hazard: "all",
   track: "both",
-  sort: "above_usual",
+  sort: "excess",
   flagged: false,
   country: "",
   measure: "hunger",
@@ -138,7 +142,7 @@ export function parseFilters(source: ParamSource): Filters {
     q: read(source, PARAM.q).slice(0, 100),
     hazard: oneOf(read(source, PARAM.hazard), HAZARD_OPTIONS, "all"),
     track: track === "1" || track === "2" ? track : "both",
-    sort: oneOf(read(source, PARAM.sort), SORT_OPTIONS, "above_usual"),
+    sort: oneOf(read(source, PARAM.sort), SORT_OPTIONS, "excess"),
     flagged: read(source, PARAM.flagged) === "1",
     country: /^[A-Z]{3}$/.test(country) ? country : "",
     measure: oneOf(read(source, PARAM.measure), MEASURES, "hunger"),
@@ -235,7 +239,11 @@ export function sortRows(rows: ForecastOverviewRow[], sort: SortValue): Forecast
   const out = [...rows];
   out.sort((a, b) => {
     let c = 0;
-    if (sort === "above_usual") c = desc(a.usual_level_ratio, b.usual_level_ratio);
+    if (sort === "excess") {
+      // Range forecasts by expected excess; yes/no questions after them.
+      if (a.is_binary !== b.is_binary) return a.is_binary ? 1 : -1;
+      c = desc(a.expected_excess, b.expected_excess);
+    } else if (sort === "above_usual") c = desc(a.usual_level_ratio, b.usual_level_ratio);
     else if (sort === "expected") {
       // Range forecasts first (people and deaths), then yes/no chances.
       if (a.is_binary !== b.is_binary) return a.is_binary ? 1 : -1;

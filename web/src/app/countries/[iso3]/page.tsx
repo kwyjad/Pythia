@@ -8,11 +8,17 @@ import type {
   InterpreterReport,
   QuestionsResponse,
 } from "../../../lib/types";
-import { displacementNotForecastWindows } from "../../../lib/conflict_displacement";
+import { displacementNotForecastNote, displacementNotForecastWindows } from "../../../lib/conflict_displacement";
 import CountryView from "./CountryView";
+import { countryName as lookupCountryName } from "../../../lib/country_names_server";
+import { countryPageTitle } from "../../../lib/page_titles";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+export async function generateMetadata({ params }: { params: { iso3: string } }) {
+  return { title: countryPageTitle(params.iso3, await lookupCountryName(params.iso3)) };
+}
 
 type CountryPageProps = {
   params: { iso3: string };
@@ -142,11 +148,7 @@ const CountryPage = async ({ params, searchParams }: CountryPageProps) => {
   const nameMap = await loadCountryNameMap();
   const countryName = nameMap.get(iso3) ?? iso3;
   const notForecast = displacementNotForecastWindows(questions);
-  const displacementNote = notForecast.length
-    ? `Conflict displacement is not forecast for ${countryName} in the window${
-        notForecast.length > 1 ? "s" : ""
-      } ending ${notForecast.join(", ")}: it is asked only for countries IDMC reports regularly. The conflict-deaths forecast still covers the conflict; the missing question is not a forecast of no displacement.`
-    : null;
+  const displacementNote = displacementNotForecastNote(countryName, notForecast);
 
   return (
     <CountryView

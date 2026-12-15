@@ -87,8 +87,8 @@ def _extras(**overrides) -> dict:
                  "Hold contingency for about 14 million people.",
         },
         "movement_notes": {
-            QID: "the contingency figure has risen while the planning figure "
-                 "has barely moved",
+            QID: "the contingency figure is well above the country's usual level "
+                 "while the planning figure is close to it",
         },
         "question_table": [],
         "watchlist": [],
@@ -187,15 +187,15 @@ class TestWhatWasTakenOff:
         # "+5 people more deaths" was published. The model wrote "more
         # deaths"; the FORMATTER wrote "people", because it had no idea what
         # metric the figure belonged to and assumed one.
-        assert format_figure("excess_nominal", 5, "FATALITIES") == "5 more deaths"
-        assert format_figure("excess_nominal", 5, "PA") == "5 more people"
+        assert format_figure("excess_nominal", 5, "FATALITIES") == "5 more deaths than usual"
+        assert format_figure("excess_nominal", 5, "PA") == "5 more people than usual"
         assert format_figure("p50_peak", 120, "FATALITIES") == "120 deaths"
         # And it rounds by magnitude rather than printing an interpolation.
         assert format_figure("excess_nominal", 9_577_500, "PHASE3PLUS_IN_NEED") == (
-            "9.6 million more people"
+            "9.6 million more people than usual"
         )
         # A fall reads as a fall, not as a minus sign a reader has to parse.
-        assert format_figure("material_movement", -4_200, "PA") == "4,200 fewer people"
+        assert format_figure("material_movement", -4_200, "PA") == "4,200 fewer people than usual"
 
     def test_the_metric_reaches_the_formatter_through_the_figure_map(self):
         from interpreter.render import METRIC_KEY, FigureResolver
@@ -205,11 +205,14 @@ class TestWhatWasTakenOff:
         )
         assert resolver.resolve_text(
             "about {{fig:excess_nominal}}", [QID]
-        ) == "about 5 more deaths"
+        ) == "about 5 more deaths than usual"
 
     def test_the_entry_says_which_figure_moved(self):
         md = _md()
-        assert "*What moved:* The contingency figure has risen" in md
+        assert "*Against the usual level:* The contingency figure is well above" in md
+        # Measured against the usual level, so it never says "has risen",
+        # which reads as a change since last month (Dec 2026 review).
+        assert "has risen" not in md
 
 
 class TestTheWatchlistIsCapped:

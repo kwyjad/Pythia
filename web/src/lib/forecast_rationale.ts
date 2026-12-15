@@ -172,3 +172,70 @@ export const cleanRationale = (text?: string | null): string[] => {
   }
   return out;
 };
+
+export type ModelRationale = { model: string; text: string };
+
+const NOT_A_MEMBER = /(__|^ensemble_|^sibyl$|_backfill$|_anchored_)/i;
+
+/**
+ * Each model's own explanation, one per model, in stored order. Aggregates,
+ * Sibyl and derived copies (`<model>__raw`) are left out: they repeat a
+ * member's words or carry none. Track 2 has one model, so one entry.
+ */
+export const extractModelRationales = (bundle: any): ModelRationale[] => {
+  const forecast = bundle?.forecast;
+  if (!forecast || typeof forecast !== "object") return [];
+  const out: ModelRationale[] = [];
+  const seen = new Set<string>();
+  for (const arr of [forecast?.raw_spd, forecast?.ensemble_spd]) {
+    if (!Array.isArray(arr)) continue;
+    for (const row of arr) {
+      const model = String(row?.model_name ?? "");
+      const he = row?.human_explanation;
+      if (!model || typeof he !== "string" || !isUsefulRationale(he)) continue;
+      // track2_flash is the Track 2 model's own answer, so it is kept.
+      if (NOT_A_MEMBER.test(model) && model !== "track2_flash") continue;
+      if (seen.has(model)) continue;
+      seen.add(model);
+      out.push({ model, text: he.trim() });
+    }
+  }
+  return out;
+};
+
+/**
+ * A plain summary the pipeline stored for the whole forecast, if any (never
+ * one member's words dressed as the panel's).
+ */
+export const extractForecastSummary = (bundle: any): string | null => {
+  const forecast = bundle?.forecast;
+  const candidates = [
+    forecast?.forecast_json?.rationale,
+    forecast?.forecast_json?.short_rationale,
+    forecast?.forecast_output?.rationale,
+    forecast?.raw_forecast?.rationale,
+  ];
+  for (const c of candidates) {
+    if (typeof c === "string" && isUsefulRationale(c)) return c.trim();
+  }
+  return null;
+};
+
+/**
+ * Pipeline jargon in a model's text, put into words (Dec 2026 review):
+ * "RC" and "HS" are the break check and the horizon scan, the "resolver" is
+ * the source that grades the forecast, and ">=15M" is "15 million or more".
+ * Only these stock terms change; the model's reasoning is left as written.
+ */
+export const plainJargon = (text: string): string =>
+  text
+    .replace(/\bHS RC (flag|level|assessment)\b/g, "break-check $1")
+    .replace(/\bRC (flag|level|assessment|score)\b/g, "break-check $1")
+    .replace(/\bRC\b/g, "break check")
+    .replace(/\bHS\b/g, "horizon scan")
+    .replace(/\bresolver\b/g, "grading source")
+    .replace(/>=\s?(\d[\d.,]*)\s?M\b/g, "$1 million or more")
+    .replace(/<\s?(\d[\d.,]*)\s?M\b/g, "under $1 million")
+    .replace(/\b(\d[\d.,]*)\s?M\b/g, "$1 million")
+    .replace(/>=\s?(\d[\d.,]*)\s?[kK]\b/g, "$1 thousand or more")
+    .replace(/\b(\d[\d.,]*)\s?[kK]\b/g, "$1 thousand");

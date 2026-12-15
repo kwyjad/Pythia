@@ -107,7 +107,7 @@ export default function OverviewSection({
       <div className="flex flex-wrap items-center gap-4">
         <h2 className="text-2xl font-semibold">The full description</h2>
         {hasVersions && (
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 max-w-full items-center gap-2">
             <label
               htmlFor="overview-version"
               className="text-sm font-medium text-fred-secondary"
@@ -118,7 +118,7 @@ export default function OverviewSection({
               id="overview-version"
               value={selectedVersion}
               onChange={(e) => setSelectedVersion(e.target.value)}
-              className="rounded-md border border-fred-secondary bg-fred-surface px-3 py-1.5 text-sm text-fred-text"
+              className="min-w-0 max-w-full rounded-md border border-fred-secondary bg-fred-surface px-3 py-1.5 text-sm text-fred-text"
             >
               <option value={CURRENT_KEY}>Current (live)</option>
               {versions.map((v) => (

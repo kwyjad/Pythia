@@ -218,9 +218,10 @@ const SpdPanel = ({ bundle }: SpdPanelProps) => {
 
   const defaultSourceKey = useMemo(() => {
     if (!sources.length) return "";
-    // The API names the published aggregate; the dashboard shows the simple
-    // average in place of BayesMC (lib/track_record.dashboardModel, Dec 2026)
-    // and keeps any other published choice (the anchored blend, Track 2).
+    // The API names the published aggregate; the page starts on the simple
+    // average in place of BayesMC (lib/track_record.dashboardModel), the
+    // order the home page and the report use, and keeps any other published
+    // choice (the anchored blend, Track 2). Other aggregates stay in the selector.
     const primary = (forecast as { primary_model?: string | null }).primary_model;
     const chosen = dashboardModel(primary, sources.map((source) => source.key));
     const chosenSource = chosen

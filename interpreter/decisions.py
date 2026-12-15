@@ -109,7 +109,23 @@ def deadline_for(peak_ym: Any, lead_months: int) -> str | None:
 # written, and the first live report duly printed "By June 2026" against three
 # of its five entries. A date in the past is not a deadline; it is a statement
 # that the run-up has already begun, and that is what the calendar should say.
+#
+# Dec 2026 review: "now" beside a month that has gone by hid how late it was,
+# so a deadline before the issue month reads "overdue since <month>" and one
+# in the issue month itself reads "this month". OVERDUE_LABEL stays for a
+# deadline whose month cannot be named.
 OVERDUE_LABEL = "as soon as possible"
+CURRENT_MONTH_LABEL = "this month"
+
+
+def overdue_label(deadline: Any, issued: Any) -> str:
+    """The calendar's words for a deadline on or before the issue month."""
+    d, i = parse_ym(deadline), parse_ym(issued)
+    if d is None or i is None:
+        return OVERDUE_LABEL
+    if d == i:
+        return CURRENT_MONTH_LABEL
+    return f"overdue since {month_label(deadline)}"
 
 
 def decision_point(
@@ -144,7 +160,7 @@ def decision_point(
         "peak_month_label": month_label(peak_ym),
         "deadline_month": deadline,
         "deadline_month_label": (
-            OVERDUE_LABEL if overdue else month_label(deadline)
+            overdue_label(deadline, issued_month) if overdue else month_label(deadline)
         ),
         "derived_deadline_month_label": month_label(deadline),
         "overdue": overdue,

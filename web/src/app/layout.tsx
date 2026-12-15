@@ -5,9 +5,11 @@ import type { Metadata } from "next";
 
 import Footer from "../components/Footer";
 import Nav from "../components/Nav";
+import { HOME_TITLE, TITLE_TEMPLATE } from "../lib/page_titles";
 
 export const metadata: Metadata = {
-  title: "Fred: Humanitarian Forecasting System",
+  // Every page states only what it is about; " | Fred" is appended here.
+  title: { default: HOME_TITLE, template: TITLE_TEMPLATE },
   description: "An AI-driven end-to-end humanitarian impact forecasting system"
 };
 

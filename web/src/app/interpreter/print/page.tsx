@@ -14,6 +14,8 @@ import type {
 } from "../../../lib/types";
 import ReportView from "../ReportView";
 
+export const metadata = { title: "This month's report (print)" };
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 

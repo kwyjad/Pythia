@@ -11,8 +11,10 @@ import { useMemo, useState } from "react";
 import { Term } from "../../../components/InfoTooltip";
 import SortableTable, { SortableColumn } from "../../../components/SortableTable";
 import {
-  HAZARD_FILTER_LABELS,
-  HAZARD_FILTER_ORDER,
+  HAZARD_GROUP_LABELS,
+  HAZARD_GROUP_ORDER,
+  hazardGroup,
+  hazardLabel,
   plainTitle,
 } from "../../../lib/plain_titles";
 import { windowLabel } from "../../_home/format";
@@ -58,9 +60,9 @@ const COLUMNS: Array<SortableColumn<CountryQuestionRow>> = [
   {
     key: "hazard_code",
     label: "Hazard",
-    sortValue: (row) => HAZARD_FILTER_LABELS[row.hazard_code] ?? row.hazard_code ?? "",
+    sortValue: (row) => hazardLabel(row.hazard_code, row.metric),
     defaultSortDirection: "asc",
-    render: (row) => HAZARD_FILTER_LABELS[row.hazard_code] ?? row.hazard_code ?? "—",
+    render: (row) => hazardLabel(row.hazard_code, row.metric),
   },
   {
     key: "window",
@@ -101,22 +103,30 @@ export default function CountryQuestionsTable({ rows }: { rows: CountryQuestionR
   const [hazard, setHazard] = useState<string>("ALL");
   const [showPast, setShowPast] = useState(false);
   const latest = useMemo(() => latestWindowStart(rows), [rows]);
-  const present = useMemo(() => new Set(rows.map((r) => r.hazard_code)), [rows]);
+  const inView = useMemo(
+    () => rows.filter((r) => showPast || latest == null || r.first_forecast_month === latest),
+    [rows, showPast, latest]
+  );
+  // A chip only for a group that has questions in the rows on show (Dec 2026
+  // review: Pakistan showed a Floods chip with no flood question).
+  const present = useMemo(
+    () => new Set(inView.map((r) => hazardGroup(r.hazard_code, r.metric))),
+    [inView]
+  );
+  const activeHazard = hazard === "ALL" || present.has(hazard) ? hazard : "ALL";
   const visible = useMemo(
     () =>
-      rows.filter(
-        (r) =>
-          (hazard === "ALL" || r.hazard_code === hazard) &&
-          (showPast || latest == null || r.first_forecast_month === latest)
+      inView.filter(
+        (r) => activeHazard === "ALL" || hazardGroup(r.hazard_code, r.metric) === activeHazard
       ),
-    [rows, hazard, showPast, latest]
+    [inView, activeHazard]
   );
-  const chips = ["ALL", ...HAZARD_FILTER_ORDER.filter((h) => present.has(h))];
+  const chips = ["ALL", ...HAZARD_GROUP_ORDER.filter((h) => present.has(h))];
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {chips.map((h) => {
-          const active = hazard === h;
+          const active = activeHazard === h;
           return (
             <button
               key={h}
@@ -129,7 +139,7 @@ export default function CountryQuestionsTable({ rows }: { rows: CountryQuestionR
                   : "border-fred-border bg-fred-surface text-fred-text hover:border-fred-primary"
               }`}
             >
-              {h === "ALL" ? "All" : HAZARD_FILTER_LABELS[h]}
+              {h === "ALL" ? "All" : HAZARD_GROUP_LABELS[h]}
             </button>
           );
         })}

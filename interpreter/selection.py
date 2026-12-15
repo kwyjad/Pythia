@@ -67,7 +67,7 @@ CATEGORY_LABELS = {
 # can see the ordering can check it; a reader who cannot has to take the
 # sequence on trust.
 CATEGORY_ORDERINGS = {
-    CATEGORY_WORSENING: "ranked by how far the planning figures have risen",
+    CATEGORY_WORSENING: "ranked by how far the planning figures sit above the usual level",
     CATEGORY_STABLE_MAJOR: "ranked by the expected number of people affected",
 }
 

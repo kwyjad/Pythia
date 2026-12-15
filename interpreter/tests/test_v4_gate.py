@@ -86,8 +86,8 @@ class TestTheKeyItself:
         )
         assert row["gate"] == gating.GATE_WORSENING
         assert row["movement_shape"] == (
-            "the contingency figure has risen while the planning figure has "
-            "barely moved"
+            "the contingency figure is well above the country's usual level "
+            "while the planning figure is close to it"
         )
 
     def test_a_forecast_below_its_anchor_can_never_be_worsening(self):

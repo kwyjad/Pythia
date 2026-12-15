@@ -661,6 +661,35 @@ def _skill(model: Optional[float], ref: Optional[float]) -> Optional[float]:
     return 1.0 - float(model) / float(ref)
 
 
+def checked_counts(include_test: bool = False) -> tuple[int, int]:
+    """(checked, checkable): the one definition of "forecasts checked".
+
+    A forecast is a question; it is checked once at least one of its months
+    has been resolved against what happened, and checkable once its first
+    month has ended. Retired questions and blocked hazards are left out. These
+    are exactly the sums of ``/v1/diagnostics/resolution_rates``, which the
+    Track record page reads, so the home page and Track record print the same
+    two numbers (Dec 2026 review: 639 on one, "658 of 841" on the other,
+    because the home page counted questions with a score, a narrower set).
+    """
+    from pythia.api.routes.diagnostics import resolution_rates  # noqa: PLC0415
+
+    try:
+        rows = resolution_rates(
+            forecaster_run_id=None, hazard_code=None,
+            include_test=include_test, include_blocked=False,
+        ).get("rows") or []
+    except Exception:  # noqa: BLE001
+        logger.debug("checked counts failed", exc_info=True)
+        return 0, 0
+    checked = sum(int(r.get("resolved_questions") or 0) for r in rows)
+    checkable = sum(
+        max(0, int(r.get("total_questions") or 0) - int(r.get("pending_too_new") or 0))
+        for r in rows
+    )
+    return checked, checkable
+
+
 @router.get("/v1/performance/hazard_verdicts")
 @_heavy
 def performance_hazard_verdicts(include_test: bool = Query(False)):
@@ -672,23 +701,15 @@ def performance_hazard_verdicts(include_test: bool = Query(False)):
     ``__ext_climatology`` on the (question, horizon) cells both scored, range
     forecasts only (SPD Brier; never blended with the yes/no family). The
     trend compares the newest ``VERDICT_RECENT_MONTHS`` forecast months with
-    the earlier ones. ``n_checked`` is every scored question, all families.
+    the earlier ones. ``n_checked`` / ``n_checkable`` are ``checked_counts``:
+    the one definition the home page and Track record both print.
     """
-    empty = {"n_checked": 0, "hazards": [], "score_type": "brier", "score_family": "spd"}
+    empty = {"n_checked": 0, "n_checkable": 0, "hazards": [], "score_type": "brier", "score_family": "spd"}
     con = _con()
     if not _table_exists(con, "scores") or not _table_exists(con, "questions"):
         return empty
     f = _score_filters(con, metric=None, track=None, include_test=include_test)
-    try:
-        total = _execute(con, f"""
-            SELECT COUNT(DISTINCT s.question_id) FROM scores s
-            JOIN questions q ON q.question_id = s.question_id
-            WHERE s.value IS NOT NULL {f["metric_filter"]}{f["test_filter"]}{f["scored"]}{f["record"]}
-        """, f["params"] or None).fetchone()
-        n_checked = int(total[0] or 0) if total else 0
-    except Exception:  # noqa: BLE001
-        logger.debug("verdict total failed", exc_info=True)
-        n_checked = 0
+    n_checked, n_checkable = checked_counts(include_test)
 
     month_sql = _forecast_month_sql(con, include_test) or "NULL"
     try:
@@ -750,7 +771,8 @@ def performance_hazard_verdicts(include_test: bool = Query(False)):
             "earlier_skill": earlier_skill,
             "verdict": hazard_verdict(nq, skill, recent_skill, earlier_skill, rn),
         })
-    return {"n_checked": n_checked, "hazards": hazards, "score_type": "brier",
+    return {"n_checked": n_checked, "n_checkable": n_checkable,
+            "hazards": hazards, "score_type": "brier",
             "score_family": "spd", "min_questions": VERDICT_MIN_QUESTIONS}
 
 
@@ -1196,7 +1218,35 @@ SIBYL_REARRANGED_MODELS = tuple(
 )
 
 
+#: The variant comparison, cached per served DB version (Dec 2026 review):
+#: it rebuilds every Sibyl forecast's pooled vectors from the stored trials
+#: (sibyl.score_variants.variant_comparison), 2 s on a laptop and about 7 s
+#: on the Render instance, which was most of the Track record page's wait.
+#: The data changes only when a new release is swapped in, which moves
+#: core._READ_CON_MTIME. Keyed on include_test alone, so at most two entries.
+_VARIANT_CACHE: Dict[bool, tuple] = {}
+_VARIANT_LOCK = __import__("threading").Lock()
+
+
 def _sibyl_variant_comparison(con, include_test: bool) -> Dict[str, Any]:
+    from pythia.api import core as _core_mod  # noqa: PLC0415
+
+    mtime = getattr(_core_mod, "_READ_CON_MTIME", None)
+    key = bool(include_test)
+    hit = _VARIANT_CACHE.get(key)
+    if mtime is not None and hit is not None and hit[0] == mtime:
+        return hit[1]
+    with _VARIANT_LOCK:
+        hit = _VARIANT_CACHE.get(key)
+        if mtime is not None and hit is not None and hit[0] == mtime:
+            return hit[1]
+        out = _sibyl_variant_comparison_uncached(con, include_test)
+        if mtime is not None:
+            _VARIANT_CACHE[key] = (mtime, out)
+        return out
+
+
+def _sibyl_variant_comparison_uncached(con, include_test: bool) -> Dict[str, Any]:
     """Sibyl against its own reference, the 12-month conflictology and its raw pool.
 
     Paired on (question, horizon, score_type), on the questions whose latest

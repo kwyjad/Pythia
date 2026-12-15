@@ -5,6 +5,8 @@ import { apiGet } from "../../lib/api";
 import type { CountriesResponse, CountriesRow } from "../../lib/types";
 import CountriesTable from "./CountriesTable";
 
+export const metadata = { title: "Countries" };
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
@@ -102,7 +104,7 @@ const CountriesPage = async ({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-[1240px] space-y-6">
       <section>
         <h1 className="text-3xl font-semibold">Countries</h1>
         <p className="text-sm text-fred-text">

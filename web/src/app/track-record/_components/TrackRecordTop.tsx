@@ -249,7 +249,7 @@ export default function TrackRecordTop({
         </p>
         <p className="text-sm text-fred-muted">
           {resolved != null && eligible != null
-            ? `${resolved.toLocaleString()} of ${eligible.toLocaleString()} forecasts that could be checked have been checked.`
+            ? `${resolved.toLocaleString("en-GB")} of ${eligible.toLocaleString("en-GB")} forecasts whose first month has ended have been checked against what happened.`
             : "The count of checked forecasts could not be loaded."}
           {lastRound ? ` Last scoring round: ${lastRound}.` : ""}
         </p>
@@ -268,7 +268,7 @@ export default function TrackRecordTop({
 
       <ProgressCharts initial={data} includeTest={includeTest} />
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <AverageError data={data} />
         <Calls performance={performance} names={data?.country_names ?? {}} includeTest={includeTest} />
       </div>

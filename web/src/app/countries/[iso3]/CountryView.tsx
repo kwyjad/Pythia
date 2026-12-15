@@ -22,6 +22,7 @@ import {
   forecastRunDate,
   longDate,
   monthLabel,
+  againstUsualLevel,
 } from "../../interpreter/lib";
 import CountryQuestionsTable, { type CountryQuestionRow } from "./CountryQuestionsTable";
 
@@ -72,7 +73,7 @@ export default function CountryView({
 
   let summary: string | null = null;
   if (entries.length) {
-    summary = firstSentences(entries[0].why_it_stands_out || entries[0].planning_sentence, 1) || null;
+    summary = firstSentences(againstUsualLevel(entries[0].why_it_stands_out) || entries[0].planning_sentence, 1) || null;
   } else if (hazardCount > 0) {
     summary = `Fred forecasts ${hazardCount} hazard${hazardCount === 1 ? "" : "s"} for ${countryName} this month; none is flagged for attention.`;
   }
@@ -147,7 +148,9 @@ export default function CountryView({
                       Fred&apos;s outlook: {DIRECTION_WORDS[row.direction]}
                     </p>
                   ) : null}
-                  {row.peak_month ? (
+                  {/* A yes-or-no alert question has a chance each month, not a
+                      size, so it has no peak to name (Dec 2026 review). */}
+                  {row.peak_month && String(row.metric).toUpperCase() !== "EVENT_OCCURRENCE" ? (
                     <p className="text-sm text-fred-muted">Expected peak: {monthLabel(row.peak_month)}</p>
                   ) : null}
                   {p50 || p90 ? (
