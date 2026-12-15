@@ -923,7 +923,7 @@ export default function CostsClient({
             attributed to a known phase.
           </p>
         </div>
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">By model</h3>
             <CostsTable
@@ -974,7 +974,7 @@ export default function CostsClient({
           <summary className="cursor-pointer text-sm font-semibold text-fred-secondary">
             View monthly breakdowns by model and phase
           </summary>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">By model</h3>
               <CostsTable
@@ -1017,7 +1017,7 @@ export default function CostsClient({
             showPhase: false,
           }}
         />
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">By model</h3>
             <CostsTable

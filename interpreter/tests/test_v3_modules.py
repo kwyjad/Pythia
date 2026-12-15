@@ -53,7 +53,16 @@ class TestDecisions:
         assert point["deadline_month"] == "2026-06"       # the arithmetic stands
         assert point["derived_deadline_month_label"] == "June 2026"
         assert point["overdue"] is True
-        assert point["deadline_month_label"] == decisions.OVERDUE_LABEL
+        assert point["deadline_month_label"] == "overdue since June 2026"
+
+    def test_a_deadline_in_the_issue_month_reads_this_month(self):
+        point = decisions.decision_point(
+            window_start="2026-09-01", peak_horizon=3, lead_months=3,
+            issued_month="2026-08",
+        )
+        assert point["deadline_month"] == "2026-08"
+        assert point["overdue"] is True
+        assert point["deadline_month_label"] == decisions.CURRENT_MONTH_LABEL
 
     def test_a_future_deadline_keeps_its_month(self):
         point = decisions.decision_point(
@@ -293,3 +302,14 @@ class TestPersistence:
         assert persistence.drop_reason(
             {"gate": "heavy burden", "question_id": "q"},
         ) == persistence.DROP_NOT_SHOWN
+
+
+def test_the_public_base_url_defaults_to_the_live_dashboard(monkeypatch):
+    # fredforecaster.org has no DNS record (Dec 2026 review): every question
+    # link in a published PDF led nowhere.
+    from interpreter import config
+
+    monkeypatch.delenv("PYTHIA_PUBLIC_BASE_URL", raising=False)
+    assert config.public_base_url() == "https://forecaster-fred.onrender.com"
+    monkeypatch.setenv("PYTHIA_PUBLIC_BASE_URL", "https://example.org/")
+    assert config.public_base_url() == "https://example.org"

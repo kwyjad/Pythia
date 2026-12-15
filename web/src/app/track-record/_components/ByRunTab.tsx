@@ -165,7 +165,7 @@ export default function ByRunTab({
                   <InfoTooltip
                     label={`Fred, counts (${scoreLabel})`}
                     plain="Fred's average error on forecasts of how many people, for this run. Lower is better."
-                    technical={`Mean ${scoreLabel} of the dashboard's forecast (ensemble_mean_v2, else track2_flash) over every scored (question, month) cell of the run's SPD questions, forecast of record only.`}
+                    technical={`Mean ${scoreLabel} of the simple average of the panel (the single model on Track 2) over every checked month of the run's range questions, counting each question's latest forecast only.`}
                   />
                 </span>
               </th>
@@ -175,7 +175,7 @@ export default function ByRunTab({
                   <InfoTooltip
                     label="History-based reference, counts"
                     plain="The statistical forecast built from past data, on the same run's questions where it exists (conflict deaths)."
-                    technical={`Mean ${scoreLabel} of __ext_ref_pool_v2 on the run's questions it scored. Fred is bold where its mean on those same cells is lower.`}
+                    technical={`Mean ${scoreLabel} of the history-based reference on the run's questions it scored. Fred is bold where its mean on those same months is lower.`}
                   />
                 </span>
               </th>
@@ -185,7 +185,7 @@ export default function ByRunTab({
                   <InfoTooltip
                     label="Fred, alerts"
                     plain="Fred's average error on the yes-or-no alert forecasts of this run. Lower is better."
-                    technical="Mean binary Brier of the dashboard's forecast over every scored (question, month) cell of the run's EVENT_OCCURRENCE questions."
+                    technical="Mean yes-or-no Brier score of Fred's forecast over every checked month of the run's alert questions."
                   />
                 </span>
               </th>
@@ -195,7 +195,7 @@ export default function ByRunTab({
                   <InfoTooltip
                     label="Usual level, alerts"
                     plain="What the country's own alert history would have scored on the same questions."
-                    technical="Mean binary Brier of __ext_climatology on the run's alert questions. Fred is bold where its mean on the same cells is lower."
+                    technical="Mean yes-or-no Brier score of the country's usual level on the run's alert questions. Fred is bold where its mean on the same months is lower."
                   />
                 </span>
               </th>

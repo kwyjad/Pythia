@@ -45,3 +45,37 @@ export function displacementNotForecastWindows(rows: QuestionLike[]): string[] {
   }
   return Array.from(fat).filter((tm) => !pa.has(tm)).sort();
 }
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** "2027-06" (a window's last month) -> "January – June 2027". */
+function windowFromEnd(end: string): string | null {
+  const m = /^(\d{4})-(\d{2})/.exec(end);
+  if (!m) return null;
+  const endIdx = Number(m[1]) * 12 + Number(m[2]) - 1;
+  const startIdx = endIdx - 5;
+  const sy = Math.floor(startIdx / 12);
+  const ey = Math.floor(endIdx / 12);
+  const s = MONTHS[startIdx % 12];
+  const e = MONTHS[endIdx % 12];
+  return sy === ey ? `${s} – ${e} ${ey}` : `${s} ${sy} – ${e} ${ey}`;
+}
+
+/**
+ * The country page's footnote where conflict deaths are forecast and
+ * displacement is not: plain dates and words, no source names or codes
+ * (Dec 2026 review: "IDMC" and "windows ending 2027-05").
+ */
+export function displacementNotForecastNote(country: string, windowEnds: string[]): string | null {
+  const windows = windowEnds.map(windowFromEnd).filter((w): w is string => Boolean(w));
+  if (!windows.length) return null;
+  const when = windows.length === 1 ? windows[0] : `${windows.slice(0, -1).join(", ")} and ${windows[windows.length - 1]}`;
+  return (
+    `Fred does not forecast how many people conflict will force from their homes in ${country} ` +
+    `for ${when}, because no source reports displacement there month by month. ` +
+    `The forecast of conflict deaths still covers the conflict. A missing forecast does not mean no one will be displaced.`
+  );
+}

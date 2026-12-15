@@ -134,7 +134,7 @@ be inspected; the dashboard (Phase 5) renders them behind a warning banner.
 | `PYTHIA_INTERPRETER_MAX_PACK_TOKENS` | `250000` | model-input hard cap |
 | `PYTHIA_INTERPRETER_TOP_N` | `8` | attention list length |
 | `PYTHIA_INTERPRETER_PER_CAPITA_FLOOR` | `10000` | per-capita ranking floor |
-| `PYTHIA_PUBLIC_BASE_URL` | `https://fredforecaster.org` | absolute question links in the PDF |
+| `PYTHIA_PUBLIC_BASE_URL` | `https://forecaster-fred.onrender.com` | absolute question links in the PDF |
 | `PYTHIA_INTERPRETER_THINKING` | `high` | output_config.effort level |
 | `PYTHIA_INTERPRETER_MAX_OUTPUT_TOKENS` | `32768` | shared with thinking |
 | `PYTHIA_INTERPRETER_TIMEOUT_SEC` | `900` | call timeout |

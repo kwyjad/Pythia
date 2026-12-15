@@ -1,5 +1,7 @@
 import DebugClient from "./DebugClient";
 
+export const metadata = { title: "Debug" };
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 

@@ -66,7 +66,7 @@ describe("HomeView", () => {
     expect(within(sudan).getByText("Based on conditions now").parentElement).toHaveTextContent(
       "Fighting around El Fasher continues. Markets are closed."
     );
-    expect(within(sudan).getByTestId("decision-box")).toHaveTextContent("Decision point: now");
+    expect(within(sudan).getByTestId("decision-box")).toHaveTextContent("Decision point: overdue since October 2026");
     expect(within(sudan).getByTestId("decision-box")).toHaveTextContent("Should responders preposition food stocks?");
     expect(within(sudan).getByTestId("decision-box")).toHaveTextContent("Peak expected January 2027");
     const timeline = within(sudan).getByTestId("mini-timeline");

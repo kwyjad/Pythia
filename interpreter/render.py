@@ -179,7 +179,11 @@ def format_figure(key: str, value: Any, metric: str | None = None) -> str:
         # tells the model to write the placeholder as it stands: adding "more
         # people" beside it is what produced "nine and a half million people
         # more people in crisis-level hunger".
-        return f"{_signed_magnitude(v)} {unit}"
+        # Every one of these is measured against the country's usual level
+        # (the base-rate anchor), not against the last run, so the phrase says
+        # so: "12.7 million more people than usual" (Dec 2026 review, when
+        # "has risen, by 12.7 million" read as a change since last month).
+        return f"{_signed_magnitude(v)} {unit} than usual"
     if key == "excess_per_100k":
         return f"{v:+,.0f} per 100,000"
     if key == "baserate_n_obs":
@@ -398,7 +402,7 @@ def _render_entry(
     note = _first_for(qids, extras.get("movement_notes"))
     if note:
         lines.append("")
-        lines.append(f"*What moved:* {str(note)[0].upper()}{str(note)[1:]}.")
+        lines.append(f"*Against the usual level:* {str(note)[0].upper()}{str(note)[1:]}.")
     # The planning sentence is GENERATED from the pack, never written: it is a
     # frame with two numbers in it and no judgement. The model's own version
     # is used only when the pack has none, and it is the one that produced
@@ -476,8 +480,12 @@ def _render_entry(
             },
         ) or decisions.month_label(decision.get("deadline_month")) or "no dated deadline"
         lines.append("")
+        lead = (
+            f"Decision {deadline}" if str(deadline).startswith("overdue")
+            else f"Decision by {deadline}"
+        )
         lines.append(
-            f"**Decision by {deadline}:** "
+            f"**{lead}:** "
             f"{resolver.resolve_text(str(decision['action']), qids)}"
         )
     # The bucket chart moved to the appendix (v3): a picture of uncertainty

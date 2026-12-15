@@ -41,7 +41,7 @@ export default function DecisionBox({
   compact?: boolean;
 }) {
   const timing = decisionTiming(deadlineMonth, leadTimeMonths, issuedMonth);
-  const label = decisionLabel(timing);
+  const label = decisionLabel(timing, issuedMonth);
   const explanation = decisionExplanation(timing, hazardWord(hazardCode));
   const question = actionAsQuestion(action);
   if (!label && !question) return null;

@@ -494,10 +494,20 @@ export function parseQuestionId(qid: string): { iso3: string | null; type: Forec
 
 /** A short caps label for a best or worst call:
  *  "BEST · SUDAN HUNGER, FROM OCT 2026". */
+/** "2026-11" + 5 -> "2027-04". */
+function addYm(ym: string, n: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const idx = y * 12 + (m - 1) + n;
+  return `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, "0")}`;
+}
+
 export function callLabel(side: "best" | "worst", qid: string, names: Record<string, string> = {}): string {
   const { iso3, type, window } = parseQuestionId(qid);
   const country = iso3 ? names[iso3] ?? iso3 : qid;
   const what = type ? ` ${type.short}` : "";
-  const when = window ? `, from ${shortMonth(window)}` : "";
+  // The question id carries the forecast WINDOW, not the run: a call is
+  // labelled as such, because the By run table beside it dates rows by the
+  // run (Dec 2026 review: "from Nov 2026" read as a run month).
+  const when = window ? `, window ${shortMonth(window)} – ${shortMonth(addYm(window, 5))}` : "";
   return `${side === "best" ? "Best" : "Worst"} · ${country}${what}${when}`.toUpperCase();
 }

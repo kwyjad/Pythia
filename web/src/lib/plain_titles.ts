@@ -24,6 +24,34 @@ export const HAZARD_FILTER_LABELS: Record<string, string> = {
 export const HAZARD_FILTER_ORDER = ["DR", "ACE", "FL", "TC"] as const;
 
 /**
+ * The one hazard name a QUESTION carries, everywhere it is shown (details,
+ * country table, filter chips). Drought questions split by what they ask: a
+ * count of people in crisis-level hunger is "Hunger"; a drought alert is
+ * "Drought", never filed under Hunger (Dec 2026 review: one question read
+ * "Drought" on its page and "Hunger" on its country's).
+ */
+export const HAZARD_GROUP_LABELS: Record<string, string> = {
+  HUNGER: "Hunger",
+  DROUGHT: "Drought",
+  ACE: "Conflict",
+  FL: "Floods",
+  TC: "Cyclones",
+};
+export const HAZARD_GROUP_ORDER = ["HUNGER", "DROUGHT", "ACE", "FL", "TC"] as const;
+
+export function hazardGroup(hazard?: string | null, metric?: string | null): string {
+  const hz = String(hazard ?? "").toUpperCase();
+  const m = String(metric ?? "").toUpperCase();
+  if (hz === "DR") return m === "PHASE3PLUS_IN_NEED" ? "HUNGER" : "DROUGHT";
+  return hz;
+}
+
+export function hazardLabel(hazard?: string | null, metric?: string | null): string {
+  const g = hazardGroup(hazard, metric);
+  return HAZARD_GROUP_LABELS[g] ?? (String(hazard ?? "") || "—");
+}
+
+/**
  * Plain title for a (hazard, metric) pair, e.g. DR/PHASE3PLUS_IN_NEED ->
  * "People in crisis-level hunger". Unknown pairs fall back to the codes,
  * never to an invented name.

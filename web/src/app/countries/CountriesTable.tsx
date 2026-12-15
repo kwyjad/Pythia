@@ -23,7 +23,7 @@ type CountriesTableProps = {
 
 export default function CountriesTable({ rows }: CountriesTableProps) {
   const rcTooltip =
-    "Highest RC score (probability × magnitude) across hazards for the latest HS run.";
+    "Highest break-check score (likelihood × magnitude) across this country's hazards in the latest scan.";
   const columns = useMemo<Array<SortableColumn<CountriesRow>>>(
     () => [
       {
@@ -35,7 +35,7 @@ export default function CountriesTable({ rows }: CountriesTableProps) {
         render: (row) => (
           <Link
             href={`/countries/${row.iso3}`}
-            className="block w-full px-0 py-0 text-sky-300 underline underline-offset-2 hover:text-sky-200"
+            className="font-medium text-fred-primary underline underline-offset-2 hover:text-fred-secondary"
           >
             {row.iso3}
           </Link>
@@ -87,8 +87,8 @@ export default function CountriesTable({ rows }: CountriesTableProps) {
       {
         key: "n_questions",
         label: "Questions",
-        headerClassName: "text-right",
-        cellClassName: "text-right tabular-nums",
+        headerClassName: "hidden text-right md:table-cell",
+        cellClassName: "hidden text-right tabular-nums md:table-cell",
         sortValue: (row) => row.n_questions,
         render: (row) => row.n_questions.toLocaleString(),
         defaultSortDirection: "desc",
@@ -104,7 +104,7 @@ export default function CountriesTable({ rows }: CountriesTableProps) {
       },
       {
         key: "last_forecasted",
-        label: "Last Forecasted",
+        label: "Last forecasted",
         headerClassName: "text-right",
         cellClassName: "text-right tabular-nums",
         sortValue: (row) =>
@@ -114,9 +114,9 @@ export default function CountriesTable({ rows }: CountriesTableProps) {
       },
       {
         key: "last_triaged",
-        label: "Last Triaged",
-        headerClassName: "text-right",
-        cellClassName: "text-right tabular-nums",
+        label: "Last scanned",
+        headerClassName: "hidden text-right md:table-cell",
+        cellClassName: "hidden text-right tabular-nums md:table-cell",
         sortValue: (row) => (row.last_triaged ? Date.parse(row.last_triaged) : null),
         render: (row) => row.last_triaged ?? "",
         defaultSortDirection: "desc",
@@ -131,6 +131,9 @@ export default function CountriesTable({ rows }: CountriesTableProps) {
       emptyMessage="No countries available. No data in DB snapshot."
       rowKey={(row) => row.iso3}
       rows={rows}
+      tableLayout="auto"
+      nowrap
+      minWidthClassName="min-w-[560px] md:min-w-0"
     />
   );
 }

@@ -385,9 +385,20 @@ export const decisionTiming = (
   };
 };
 
-/** The decision box's label: "Decision point: now" or "Decision point: March 2027". */
-export const decisionLabel = (t: DecisionTiming): string | null => {
-  if (t.overdue) return "Decision point: now";
+/** The decision box's label: "Decision point: March 2027", "Decision point:
+ *  this month" when the deadline is the issue month, and "Decision point:
+ *  overdue since October 2026" when it has gone by (Dec 2026 review: "now"
+ *  beside a month that had passed hid how late it was). */
+export const decisionLabel = (t: DecisionTiming, issuedMonth?: string | null): string | null => {
+  if (t.overdue) {
+    const d = ymIndex(t.deadlineMonth);
+    const i = ymIndex(issuedMonth);
+    if (d != null && i != null && d < i) {
+      return `Decision point: overdue since ${monthLabel(t.deadlineMonth)}`;
+    }
+    if (d != null && i != null && d === i) return "Decision point: this month";
+    return "Decision point: now";
+  }
   if (!t.deadlineMonth) return null;
   return `Decision point: ${monthLabel(t.deadlineMonth)}`;
 };
@@ -402,6 +413,44 @@ export const decisionExplanation = (t: DecisionTiming, hazardWord: string): stri
   }
   const hazard = hazardWord.charAt(0).toUpperCase() + hazardWord.slice(1);
   return `Peak expected ${peak}. ${hazard} responses need about ${months} to prepare, so ${monthLabel(t.deadlineMonth)} is the last month to decide.`;
+};
+
+/**
+ * Stored reports written before template v6 say "the planning figure has
+ * risen, by 12.7 million more people". That figure is measured against the
+ * country's usual level, not against the last forecast, and "has risen" reads
+ * as a change since last month (All forecasts then showed "No change"). This
+ * rewrites the stock phrases into the v6 wording so the country page, the
+ * home page and the report say the same thing whichever template wrote them.
+ */
+export const againstUsualLevel = (text?: string | null): string => {
+  let s = String(text ?? "");
+  if (!s) return s;
+  s = s.replace(
+    /\b([Tt])he (planning|contingency) figure has (?:risen|gone up|increased),? by ([^;:]*?\bmore (?:people|deaths))(?: than usual)?/g,
+    (_m, t, which, amount) => `${t}he ${which} figure is ${amount} than usual`
+  );
+  s = s.replace(
+    /\bboth the planning figure and the contingency figure have risen\b/gi,
+    "both the planning figure and the contingency figure are well above the country's usual level"
+  );
+  s = s.replace(
+    /\b([Tt])he contingency figure has risen while the planning figure has barely moved\b/g,
+    (_m, t) => `${t}he contingency figure is well above the country's usual level while the planning figure is close to it`
+  );
+  s = s.replace(
+    /\b([Tt])he (planning|contingency) figure has risen\b/g,
+    (_m, t, which) => `${t}he ${which} figure is well above the country's usual level`
+  );
+  s = s.replace(
+    /\b([Tt])he (planning|contingency) figure has barely moved\b/g,
+    (_m, t, which) => `${t}he ${which} figure is close to the country's usual level`
+  );
+  s = s.replace(
+    /\bplanning figures have risen\b/g,
+    "planning figures sit above the usual level"
+  );
+  return s;
 };
 
 /** Up to `n` sentences of a paragraph (a sentence ends ". " / "! " / "? "). */

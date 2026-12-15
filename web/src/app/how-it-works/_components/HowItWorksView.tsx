@@ -380,7 +380,7 @@ export default function HowItWorksView({
       </section>
 
       {/* 6. Slides, researchers, limits */}
-      <section className="grid gap-6 lg:grid-cols-2">
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <DecksPanel decks={decks} />
         <div className="space-y-6">
           <section aria-labelledby="for-researchers" className={CARD}>

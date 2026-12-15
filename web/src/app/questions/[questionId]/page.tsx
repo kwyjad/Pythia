@@ -8,6 +8,13 @@ import type {
   QuestionsResponse,
 } from "../../../lib/types";
 import QuestionDetailView, { type EarlierForecast } from "./QuestionDetailView";
+import { countryName as lookupCountryName } from "../../../lib/country_names_server";
+import { parseQuestionId, questionPageTitle } from "../../../lib/page_titles";
+
+export async function generateMetadata({ params }: { params: { questionId: string } }) {
+  const iso3 = parseQuestionId(params.questionId)?.iso3 ?? "";
+  return { title: questionPageTitle(params.questionId, iso3 ? await lookupCountryName(iso3) : null) };
+}
 
 type QuestionPageProps = {
   params: { questionId: string };

@@ -9,7 +9,13 @@ import { Term } from "../../../components/InfoTooltip";
 import BinaryPanel from "./BinaryPanel";
 import SpdPanel from "./SpdPanel";
 import { asString } from "../../../lib/excerpts";
-import { cleanRationale, extractForecastRationale } from "../../../lib/forecast_rationale";
+import {
+  cleanRationale,
+  extractForecastRationale,
+  extractForecastSummary,
+  extractModelRationales,
+  plainJargon,
+} from "../../../lib/forecast_rationale";
 import {
   answerSummary,
   argMax,
@@ -19,7 +25,7 @@ import {
   percentLabel,
 } from "../../../lib/forecast_format";
 import { formatModelList, formatModelName } from "../../../lib/model_names";
-import { hazardWord, plainQuestion, plainTitle, resolutionSource } from "../../../lib/plain_titles";
+import { hazardLabel, plainQuestion, plainTitle, resolutionSource } from "../../../lib/plain_titles";
 import type { GlossaryKey } from "../../../lib/public_names";
 import { formatScenario } from "../../../lib/scenario_format";
 import { apiGet } from "../../../lib/api";
@@ -631,7 +637,22 @@ const QuestionDetailView = ({
   const selectedScenario = scenarioWriter[scenarioIndex] ?? scenarioWriter[0];
   const selectedScenarioText = asString(selectedScenario?.text);
 
-  const rationale = cleanRationale(extractForecastRationale(bundle));
+  // One plain summary when the pipeline stored one; each model's own words
+  // labelled with the model and folded away (Dec 2026 review: five
+  // unlabelled first-person rationales full of pipeline jargon).
+  const forecastSummary = useMemo(() => {
+    const s = extractForecastSummary(bundle);
+    return s ? plainJargon(cleanRationale(s).join(" ")) : null;
+  }, [bundle]);
+  const modelRationales = useMemo(
+    () =>
+      extractModelRationales(bundle).map((r) => ({
+        model: r.model,
+        paragraphs: cleanRationale(r.text).map(plainJargon),
+      })),
+    [bundle]
+  );
+  const rationale = modelRationales.length ? [] : cleanRationale(extractForecastRationale(bundle)).map(plainJargon);
   const drivers = getTextList(triage.drivers_json);
   const rcJson = (triage.regime_change_json ?? null) as Record<string, unknown> | null;
   const rcRationaleBullets = getTextList(rcJson?.rationale_bullets);
@@ -1056,11 +1077,49 @@ const QuestionDetailView = ({
           <section className={cardClass}>
             <h2 className="text-lg font-semibold">Why Fred gave this answer</h2>
             <div className="mt-2 space-y-2 text-sm leading-relaxed">
-              {rationale.length ? (
+              {forecastSummary ? <p data-testid="forecast-summary">{forecastSummary}</p> : null}
+              {modelRationales.length === 1 ? (
+                <>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-fred-muted">
+                    {formatModelName(modelRationales[0].model)}, the single model behind this forecast
+                  </p>
+                  {modelRationales[0].paragraphs.map((p, i) => (
+                    <p key={`r1-${i}`}>{p}</p>
+                  ))}
+                </>
+              ) : modelRationales.length > 1 ? (
+                <>
+                  {!forecastSummary ? (
+                    <p>
+                      {modelRationales.length} AI models each made a forecast, and Fred combined them. Each one&apos;s
+                      reasoning is below, in its own words.
+                    </p>
+                  ) : null}
+                  <details className="rounded-md border border-fred-border" data-testid="model-rationales">
+                    <summary className="cursor-pointer px-3 py-2 font-medium text-fred-primary">
+                      What each model said ({modelRationales.length})
+                    </summary>
+                    <div className="space-y-3 border-t border-fred-border px-3 py-3">
+                      {modelRationales.map((r) => (
+                        <div key={r.model}>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-fred-muted">
+                            {formatModelName(r.model)}
+                          </p>
+                          {r.paragraphs.map((p, i) => (
+                            <p key={`${r.model}-${i}`} className="mt-1">
+                              {p}
+                            </p>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                </>
+              ) : rationale.length ? (
                 rationale.map((p, i) => <p key={`r-${i}`}>{p}</p>)
-              ) : (
+              ) : !forecastSummary ? (
                 <p className="text-fred-muted">No rationale was stored with this forecast.</p>
-              )}
+              ) : null}
             </div>
             {drivers.length ? (
               <div className="mt-4">
@@ -1092,7 +1151,6 @@ const QuestionDetailView = ({
             ) : null}
             {selectedScenarioText ? (
               <div className="mt-4">
-                <h3 className="text-sm font-semibold">Scenario</h3>
                 {scenarioWriter.length > 1 ? (
                   <select
                     className="mt-1 rounded border border-fred-border bg-white px-2 py-1 text-sm"
@@ -1180,7 +1238,7 @@ const QuestionDetailView = ({
               {[
                 { term: "Forecast made", value: madeOn ? longDate(madeOn) ?? madeOn : "—" },
                 { term: "Window", value: windowText ?? "—" },
-                { term: "Hazard", value: hazardWord(hazard) },
+                { term: "Hazard", value: hazardLabel(hazard, metric) },
                 { term: "Measure", value: plainTitle(hazard, metric) },
                 { term: "Resolves from", value: resolutionSource(hazard, metric) },
                 { term: "Deep research", value: sibylRan ? "Run" : "Not run" },

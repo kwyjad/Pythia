@@ -19,7 +19,7 @@ const POPULATION_TOOLTIP = "Population missing for this country in the current s
 const RC_SCORE_PLAIN =
   "The strongest break-check result across this country's hazards in the latest scan: how likely and how large a break from the usual pattern looks.";
 const RC_SCORE_TOOLTIP =
-  "Highest RC score (probability × magnitude) across hazards for the latest HS run.";
+  "Highest break-check score (likelihood × magnitude) across this country's hazards in the latest scan.";
 
 const formatNumber = (value: number | null | undefined) =>
   typeof value === "number" ? Math.round(value).toLocaleString() : null;
@@ -139,7 +139,7 @@ export default function RiskIndexTable({
         key: "m1",
         label: renderEivHeader(`${monthLabel(1)} ${eivColLabel}`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m1 ?? null,
         render: (row) => formatValue(row.m1) ?? "-",
         defaultSortDirection: "desc",
@@ -148,7 +148,7 @@ export default function RiskIndexTable({
         key: "m2",
         label: renderEivHeader(`${monthLabel(2)} ${eivColLabel}`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m2 ?? null,
         render: (row) => formatValue(row.m2) ?? "-",
         defaultSortDirection: "desc",
@@ -157,7 +157,7 @@ export default function RiskIndexTable({
         key: "m3",
         label: renderEivHeader(`${monthLabel(3)} ${eivColLabel}`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m3 ?? null,
         render: (row) => formatValue(row.m3) ?? "-",
         defaultSortDirection: "desc",
@@ -166,7 +166,7 @@ export default function RiskIndexTable({
         key: "m4",
         label: renderEivHeader(`${monthLabel(4)} ${eivColLabel}`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m4 ?? null,
         render: (row) => formatValue(row.m4) ?? "-",
         defaultSortDirection: "desc",
@@ -175,7 +175,7 @@ export default function RiskIndexTable({
         key: "m5",
         label: renderEivHeader(`${monthLabel(5)} ${eivColLabel}`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m5 ?? null,
         render: (row) => formatValue(row.m5) ?? "-",
         defaultSortDirection: "desc",
@@ -184,7 +184,7 @@ export default function RiskIndexTable({
         key: "m6",
         label: renderEivHeader(`${monthLabel(6)} ${eivColLabel}`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m6 ?? null,
         render: (row) => formatValue(row.m6) ?? "-",
         defaultSortDirection: "desc",
@@ -193,7 +193,7 @@ export default function RiskIndexTable({
         key: "total",
         label: renderEivHeader(totalLabel),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.total ?? null,
         render: (row) => formatValue(row.total) ?? "-",
         defaultSortDirection: "desc",
@@ -205,7 +205,7 @@ export default function RiskIndexTable({
         key: "m1_pc",
         label: renderPerCapitaHeader(`${monthLabel(1)} % pop`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m1_pc ?? null,
         render: (row) => perCapitaCell(row.m1_pc, row.population),
         defaultSortDirection: "desc",
@@ -214,7 +214,7 @@ export default function RiskIndexTable({
         key: "m2_pc",
         label: renderPerCapitaHeader(`${monthLabel(2)} % pop`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m2_pc ?? null,
         render: (row) => perCapitaCell(row.m2_pc, row.population),
         defaultSortDirection: "desc",
@@ -223,7 +223,7 @@ export default function RiskIndexTable({
         key: "m3_pc",
         label: renderPerCapitaHeader(`${monthLabel(3)} % pop`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m3_pc ?? null,
         render: (row) => perCapitaCell(row.m3_pc, row.population),
         defaultSortDirection: "desc",
@@ -232,7 +232,7 @@ export default function RiskIndexTable({
         key: "m4_pc",
         label: renderPerCapitaHeader(`${monthLabel(4)} % pop`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m4_pc ?? null,
         render: (row) => perCapitaCell(row.m4_pc, row.population),
         defaultSortDirection: "desc",
@@ -241,7 +241,7 @@ export default function RiskIndexTable({
         key: "m5_pc",
         label: renderPerCapitaHeader(`${monthLabel(5)} % pop`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m5_pc ?? null,
         render: (row) => perCapitaCell(row.m5_pc, row.population),
         defaultSortDirection: "desc",
@@ -250,7 +250,7 @@ export default function RiskIndexTable({
         key: "m6_pc",
         label: renderPerCapitaHeader(`${monthLabel(6)} % pop`),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.m6_pc ?? null,
         render: (row) => perCapitaCell(row.m6_pc, row.population),
         defaultSortDirection: "desc",
@@ -259,7 +259,7 @@ export default function RiskIndexTable({
         key: "total_pc",
         label: renderPerCapitaHeader("Total % pop"),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.total_pc ?? null,
         render: (row) => perCapitaCell(row.total_pc, row.population),
         defaultSortDirection: "desc",
@@ -273,10 +273,10 @@ export default function RiskIndexTable({
         key: "iso3",
         label: "ISO3",
         headerClassName: "w-16",
-        cellClassName: "w-16",
+        cellClassName: "w-16 whitespace-nowrap",
         sortValue: (row) => row.iso3,
         render: (row) => (
-          <Link className="underline underline-offset-2" href={`/countries/${row.iso3}`}>
+          <Link className="font-medium text-fred-primary underline underline-offset-2" href={`/countries/${row.iso3}`}>
             {row.iso3}
           </Link>
         ),
@@ -286,7 +286,7 @@ export default function RiskIndexTable({
         key: "country_name",
         label: "Country",
         headerClassName: "w-56",
-        cellClassName: "w-56",
+        cellClassName: "w-56 whitespace-nowrap",
         sortValue: (row) => row.country_name ?? "",
         render: (row) => row.country_name || "-",
         defaultSortDirection: "asc",
@@ -300,7 +300,7 @@ export default function RiskIndexTable({
           </span>
         ),
         headerClassName: "w-32 text-right",
-        cellClassName: "w-32 text-right tabular-nums",
+        cellClassName: "w-32 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => {
           const rcRow = rcByIso3.get(row.iso3.toUpperCase());
           const score = rcRow?.highest_rc_score;
@@ -326,7 +326,7 @@ export default function RiskIndexTable({
         key: "n_hazards_forecasted",
         label: "Hazards forecasted",
         headerClassName: "w-24 text-right",
-        cellClassName: "w-24 text-right tabular-nums",
+        cellClassName: "w-24 text-right tabular-nums whitespace-nowrap",
         sortValue: (row) => row.n_hazards_forecasted ?? null,
         render: (row) =>
           row.n_hazards_forecasted != null
@@ -351,6 +351,8 @@ export default function RiskIndexTable({
       rowKey={(row) => row.iso3}
       rows={rows}
       stickyHeader={stickyHeader}
+      tableLayout="auto"
+      minWidthClassName="min-w-[1100px]"
     />
   );
 }

@@ -8,6 +8,8 @@ import type { ForecastOverviewResponse } from "../../lib/types";
 import ForecastsView from "./ForecastsView";
 import { parseFilters } from "./filters";
 
+export const metadata = { title: "All forecasts" };
+
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 

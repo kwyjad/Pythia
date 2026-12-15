@@ -229,11 +229,93 @@ def interpreter_latest(
     )
     if not rows:
         return {"has_interpretation": False, "kind": kind}
-    return {
+    shaped = _shape_full(rows[0])
+    out = {
         "has_interpretation": True,
         "kind": kind,
-        "interpretation": _shape_full(rows[0]),
+        "interpretation": shaped,
     }
+    if kind == "combined":
+        out["entry_changes"] = _entry_changes(con, shaped, include_test)
+    return out
+
+
+def _entry_key(e: Dict[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(e.get("iso3") or "").upper(),
+        str(e.get("hazard_code") or "").upper(),
+        str(e.get("metric") or "").upper(),
+    )
+
+
+def entry_changes(current: List[Dict[str, Any]], previous: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Which of this report's entries are new, kept or gone since the last.
+
+    Generated from the two lists, never written by the model, so the home
+    page's "How the forecast changed" box describes the list it sits beside
+    (Dec 2026 review: the model's prose there described the run's whole
+    attention index, so it named flood alerts that were not on the list).
+    Matched on (country, hazard, measure), since question ids carry the
+    epoch and never match across runs. Names come from ``interpreter.names``.
+    """
+    try:
+        from interpreter import names as _names
+    except Exception:  # noqa: BLE001
+        _names = None
+
+    def _shape(key: tuple[str, str, str]) -> Dict[str, Any]:
+        iso3, hz, metric = key
+        return {
+            "iso3": iso3,
+            "hazard_code": hz,
+            "metric": metric,
+            "country_name": _names.country_name(iso3) if _names else iso3,
+        }
+
+    cur = [_entry_key(e) for e in current if isinstance(e, dict)]
+    prev = {_entry_key(e) for e in previous if isinstance(e, dict)}
+    cur_set = set(cur)
+    seen: set = set()
+    ordered = [k for k in cur if not (k in seen or seen.add(k))]
+    return {
+        "entered": [_shape(k) for k in ordered if k not in prev],
+        "stayed": [_shape(k) for k in ordered if k in prev],
+        "left": [_shape(k) for k in sorted(prev - cur_set)],
+    }
+
+
+def _entry_changes(con, shaped: Dict[str, Any], include_test: bool) -> Optional[Dict[str, Any]]:
+    """``entry_changes`` against the newest ok combined report of an earlier
+    run; None when there is no earlier report or the read fails."""
+    run_id = shaped.get("run_id")
+    content = shaped.get("content") or {}
+    if not run_id or not isinstance(content, dict):
+        return None
+    try:
+        prev_rows = _rows_from_cursor(
+            _execute(
+                con,
+                f"""
+                SELECT run_id, hs_run_id, content_json FROM interpretations
+                WHERE kind = 'combined' AND status = 'ok'
+                  AND run_id IS NOT NULL AND run_id < ?
+                  {_test_filter(include_test)}
+                ORDER BY run_id DESC, version DESC
+                LIMIT 1
+                """,
+                [run_id],
+            )
+        )
+    except Exception:  # noqa: BLE001 - a nicety, never a 500
+        logger.debug("previous report lookup failed", exc_info=True)
+        return None
+    if not prev_rows:
+        return None
+    prev = _maybe_json(prev_rows[0].get("content_json")) or {}
+    out = entry_changes(content.get("attention") or [], prev.get("attention") or [])
+    out["previous_run_id"] = prev_rows[0].get("run_id")
+    out["previous_hs_run_id"] = prev_rows[0].get("hs_run_id")
+    return out
 
 
 @router.get("/v1/interpreter/versions")
@@ -405,13 +487,48 @@ def interpreter_attention_map(
     # legend promising colours. That is a soft-fail wearing the empty state's
     # clothes, and the dashboard is not allowed to do that, so the frontend is
     # told which case it is in and says so.
+    n_forecasts, n_countries = _run_forecast_counts(con, run_id, include_test)
     return {
         "has_data": bool(rows),
         "has_movement": any(r.get("movement") is not None for r in rows),
         "movement_columns_present": has_movement,
         "run_id": run_id,
         "rows": rows,
+        # Every question the run forecast, the definition All forecasts and
+        # Latest run use. The map's own rows cover only questions with a
+        # usual-level anchor, so summing their n_questions undercounted the
+        # run (126 against 132 on 13 Dec 2026, Dec 2026 dashboard review).
+        "n_forecasts": n_forecasts,
+        "n_countries_forecast": n_countries,
     }
+
+
+def _run_forecast_counts(con, run_id: str, include_test: bool) -> tuple[int | None, int | None]:
+    """(questions, countries) the run wrote a pooled forecast for.
+
+    One definition for "forecasts in a run": distinct questions with a row in
+    forecasts_ensemble under the run id, test-filtered like the rest of the
+    route. None when the table is absent or the query fails.
+    """
+    if not _table_exists(con, "forecasts_ensemble"):
+        return None, None
+    try:
+        row = _execute(
+            con,
+            f"""
+            SELECT COUNT(DISTINCT fe.question_id), COUNT(DISTINCT q.iso3)
+            FROM forecasts_ensemble fe
+            JOIN questions q ON q.question_id = fe.question_id
+            WHERE fe.run_id = ?
+              {_test_filter(include_test, "fe")}{_test_filter(include_test, "q")}
+            """,
+            [run_id],
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - a count must never break the map
+        return None, None
+    if not row:
+        return None, None
+    return int(row[0] or 0), int(row[1] or 0)
 
 
 #: A usual level below this expected impact is too small to divide by: the

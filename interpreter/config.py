@@ -50,7 +50,7 @@ from __future__ import annotations
 import os
 
 ROLE = "interpreter"
-DEFAULT_TEMPLATE_VERSION = "v5"
+DEFAULT_TEMPLATE_VERSION = "v6"
 SCHEMA_VERSION = "1"
 
 # --- Attention selection (report sections) ---------------------------------
@@ -389,9 +389,17 @@ def sector_min_rank_gap() -> int:
 
 def public_base_url() -> str:
     """Site root for absolute question links in the PDF (relative hrefs in a
-    downloaded PDF resolve against nothing)."""
+    downloaded PDF resolve against nothing).
+
+    The default is the live dashboard. fredforecaster.org was the default
+    until Dec 2026 and does not resolve (no public DNS record, checked
+    2026-12-15), so every question link in a published PDF led nowhere.
+    """
     return (os.getenv("PYTHIA_PUBLIC_BASE_URL")
-            or "https://fredforecaster.org").rstrip("/")
+            or DEFAULT_PUBLIC_BASE_URL).rstrip("/")
+
+
+DEFAULT_PUBLIC_BASE_URL = "https://forecaster-fred.onrender.com"
 
 
 def thinking_level() -> str:

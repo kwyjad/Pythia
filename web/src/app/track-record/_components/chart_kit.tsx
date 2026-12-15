@@ -240,14 +240,14 @@ export function HeaderSelect({
   disabled?: boolean;
 }) {
   return (
-    <label htmlFor={id} className="flex items-center gap-1 text-xs text-fred-muted">
+    <label htmlFor={id} className="flex min-w-0 max-w-full items-center gap-1 text-xs text-fred-muted">
       {label}
       <select
         id={id}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded-md border border-fred-border bg-fred-surface px-2 py-1 text-xs text-fred-text focus:outline-none focus:ring-2 focus:ring-fred-primary"
+        className="min-w-0 max-w-[55vw] rounded-md border border-fred-border bg-fred-surface px-2 py-1 text-xs text-fred-text focus:outline-none sm:max-w-none focus:ring-2 focus:ring-fred-primary"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value} disabled={o.disabled}>

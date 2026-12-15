@@ -18,6 +18,7 @@ import {
   entryHeading,
   forecastRunDate,
   groupAttention,
+  againstUsualLevel,
 } from "./lib";
 
 const QuestionLinks = ({ ids }: { ids: string[] }) => (
@@ -112,7 +113,7 @@ export default function ReportView({
                   <p className="mt-2 text-xs italic text-fred-muted">{entry.scoring_note}</p>
                 ) : null}
                 {entry.why_it_stands_out ? (
-                  <p className="mt-2 text-sm text-fred-text">{entry.why_it_stands_out}</p>
+                  <p className="mt-2 text-sm text-fred-text">{againstUsualLevel(entry.why_it_stands_out)}</p>
                 ) : null}
                 {entry.planning_sentence ? (
                   <p className="mt-2 text-sm text-fred-text">

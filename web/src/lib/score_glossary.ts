@@ -10,11 +10,11 @@
 // web/src/app/performance/AboutScores.tsx's long-form copy.
 
 export const TOOLTIP_BRIER_SPD =
-  "Multiclass Brier score for SPD questions (PA, FATALITIES, PHASE3PLUS_IN_NEED). " +
+  "Multiclass Brier score for range forecasts (people affected, deaths, people in crisis-level hunger). " +
   "Lower is better. Range: 0 (perfect) to 2. Not comparable to Binary Brier.";
 
 export const TOOLTIP_BRIER_BINARY =
-  "Brier score for binary EVENT_OCCURRENCE questions: (forecast_p − outcome)². " +
+  "Brier score for yes-or-no alert questions: (forecast probability − outcome)². " +
   "Lower is better. Range: 0 (perfect) to 1. Structurally near-zero for rare events " +
   "correctly forecast as unlikely. Not comparable to SPD Brier — the two families " +
   "are never averaged together.";
@@ -75,7 +75,7 @@ export const TOOLTIP_ATTENTION =
 
 export const TOOLTIP_SKILL =
   "skill = 1 − (model score ÷ climatology score), computed per score family " +
-  "and score type against the __ext_climatology reference (the base-rate " +
+  "and score type against the country's usual level (the climatology " +
   "forecast). Positive = beat the base rate; zero = matched it; negative = " +
   "lost to it. Track 1 and Track 2 are disjoint populations — compare each " +
   "track against its own climatology, never raw scores across tracks.";
@@ -212,12 +212,12 @@ export const TOOLTIP_ACTIVE_MODEL =
 
 export const TOOLTIP_TRACK2_NAME =
   "Track 2: one fast model forecasts each question with no regime-change flag. " +
-  "Its rows are stored as track2_flash whichever model backs the role, so the " +
-  "name stays the same across model swaps and the record spans them.";
+  "Its forecasts keep one name whichever model backs the role, so the record " +
+  "spans model swaps.";
 
 export const TOOLTIP_TRACK_SPLIT =
   "Breakdown of scored questions by track. Track 1 = full ensemble; Track 2 = " +
-  "a single fast model (currently gemini-3.6-flash). The Track 2 rows are stored " +
-  "as track2_flash whichever model backs it, so the name is stable across model " +
-  "swaps. Older questions predate this split and are counted only in Scored " +
+  "a single fast model. The Track 2 forecasts keep one name whichever model " +
+  "backs it, so the record spans model swaps. Older questions predate this " +
+  "split and are counted only in Scored " +
   "Questions above.";

@@ -677,7 +677,7 @@ class TestPanels:
         # It has to state the ordering rule, because that is the single thing
         # about this report a reader is most likely to get wrong.
         # Each section states its own ordering, because the two differ.
-        assert "planning figures have risen" in panel["ordering"]
+        assert "planning figures sit above the usual level" in panel["ordering"]
         assert "expected number of people affected" in panel["ordering"]
 
     def test_thresholds_never_hardcode_a_number_in_prose(self):

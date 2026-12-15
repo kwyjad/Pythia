@@ -247,6 +247,22 @@ def _update_last_triaged(
             base[key]["last_triaged"] = last_triaged
 
 
+def forecast_run_row_sql(alias: str = "fe", has_run_id: bool = True) -> str:
+    """SQL predicate: a forecasts_ensemble row written by a forecast run.
+
+    Leaves out backfills, Sibyl and derived copies, and rows with no run id
+    (the run-less references), so a date read from what remains is the date
+    of a production forecast run.
+    """
+    return (
+        f"{alias}.model_name IS NOT NULL"
+        f" AND LOWER({alias}.model_name) NOT LIKE '%\\_backfill' ESCAPE '\\'"
+        f" AND LOWER({alias}.model_name) <> 'sibyl'"
+        f" AND {alias}.model_name NOT LIKE '%\\_\\_%' ESCAPE '\\'"
+        + (f" AND COALESCE({alias}.run_id, '') <> ''" if has_run_id else "")
+    )
+
+
 def _update_forecasts(
     conn,
     base: dict[str, dict[str, Any]],
@@ -276,6 +292,14 @@ def _update_forecasts(
     else:
         LOGGER.info("Skipping forecast stats; forecasts_ensemble columns missing.")
         return
+    # Only the forecast runs' own rows count. A backfill (`*_backfill`, written
+    # under past run ids with the day it was built), Sibyl's second opinion
+    # (written a day after its run) and derived copies (`<model>__raw`) are
+    # not forecasts made that day: on the 13 Dec 2026 release they gave twelve
+    # countries a "last forecasted" of 11 Dec 2026 and one of 14 Nov 2026,
+    # days on which no forecast run happened (Dec 2026 dashboard review).
+    if "model_name" in fe_cols:
+        filter_expr = f"({filter_expr}) AND {forecast_run_row_sql('fe', 'run_id' in fe_cols)}"
 
     last_expr = (
         f"STRFTIME(MAX(CASE WHEN {filter_expr} THEN fe.{ts_col} END), '%Y-%m-%d') "

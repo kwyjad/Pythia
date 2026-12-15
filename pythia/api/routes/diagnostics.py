@@ -366,7 +366,10 @@ def resolution_rates(
 
     # Exclude retired questions (legacy DI/HW/CU/ACO that will never resolve).
     # These were the bulk of the dashboard's permanent-0% tiles.
-    retired_filter = "AND COALESCE(q.status, '') != 'retired'"
+    retired_filter = (
+        "AND COALESCE(q.status, '') != 'retired'"
+        if _table_has_columns(con, "questions", ["status"]) else ""
+    )
 
     # Also exclude blocked hazards by hazard_code. The retired-status guard
     # above only catches questions that were retired by
@@ -443,7 +446,7 @@ def resolution_rates(
                COUNT(DISTINCT r.question_id) AS resolved_questions
         FROM resolutions r
         JOIN questions q ON q.question_id = r.question_id
-        WHERE 1=1 {hazard_filter} {run_filter} {retired_filter} {blocked_filter}{_tf}
+        WHERE 1=1 {hazard_filter} {run_filter} {retired_filter} {blocked_filter}{_tf}{_test_filter_for(con, "questions", include_test, "q")}
         GROUP BY q.hazard_code, UPPER(q.metric)
     """
     try:

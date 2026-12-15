@@ -13,6 +13,20 @@ import { extractHeadings, renderSimpleMarkdown } from "../../../../lib/simple_ma
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+/** "Forecast review, 2026-12-13" style title from the report id. */
+export function generateMetadata({ params }: { params: { reportId: string } }) {
+  const id = decodeURIComponent(params.reportId);
+  const kind = id.startsWith("fred_forecast_review")
+    ? "Forecast pipeline review"
+    : id.startsWith("fred_resolver_review")
+      ? "Resolver review"
+      : id.startsWith("fred_performance")
+        ? "Skill analysis"
+        : "Analysis report";
+  const date = id.match(/\d{4}-\d{2}(-\d{2})?/)?.[0];
+  return { title: date ? `${kind}, ${date}` : kind };
+}
+
 const ACTION =
   "inline-flex items-center rounded-md border border-fred-border bg-fred-surface px-3 py-1.5 text-sm font-medium text-fred-primary hover:border-fred-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-fred-primary";
 
@@ -31,7 +45,7 @@ export default async function AnalysisReportPage({ params }: { params: { reportI
   const headings = body ? extractHeadings(body.markdown) : [];
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto max-w-[1240px] space-y-4">
       <Link href="/track-record/reports" className="text-sm text-fred-primary underline underline-offset-2">
         ← All reports
       </Link>

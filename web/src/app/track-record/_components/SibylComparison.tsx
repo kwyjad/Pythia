@@ -536,7 +536,7 @@ export default function SibylComparison({ data: initial, includeTest }: Props) {
               value={baseline}
               onChange={(e) => changeBaseline(e.target.value)}
               disabled={loading}
-              className="rounded border border-fred-secondary bg-fred-surface px-2 py-1 text-xs"
+              className="min-w-0 max-w-[45vw] rounded border border-fred-secondary bg-fred-surface px-2 py-1 text-xs sm:max-w-none"
             >
               <option value="__best__">Best available (the published forecast)</option>
               {data.available_baselines.map((m) => (

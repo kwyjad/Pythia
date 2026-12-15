@@ -27,7 +27,8 @@ export type PublishedForecast = {
 
 /**
  * The forecast the dashboard shows (the API's primary_model, with the simple
- * average in place of BayesMC) as six month vectors over the bundle's band labels.
+ * average in place of BayesMC, as the home page and report do) as six month
+ * vectors over the bundle's band labels.
  */
 export function publishedForecast(bundle: QuestionBundleResponse): PublishedForecast {
   const question = (bundle.question ?? {}) as Row;
@@ -42,8 +43,9 @@ export function publishedForecast(bundle: QuestionBundleResponse): PublishedFore
   const rows = (Array.isArray(forecast.ensemble_spd) ? forecast.ensemble_spd : []) as Row[];
   const names = new Set(rows.map((r) => String(r.model_name ?? "")));
   const primary = typeof forecast.primary_model === "string" ? forecast.primary_model : null;
-  // The API's published choice, with the simple average shown in place of
-  // BayesMC (lib/track_record.dashboardModel, Dec 2026).
+  // The simple average in place of BayesMC, any other published choice (the
+  // anchored blend, Track 2) kept: the same order as the home page, report
+  // and map (interpreter/names.py AGGREGATE_PREFERENCE; lib/track_record.dashboardModel).
   const picked = dashboardModel(primary, Array.from(names));
   const model =
     (picked ? Array.from(names).find((nm) => nm.toLowerCase() === picked) ?? picked : null) ??

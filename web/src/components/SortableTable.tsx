@@ -25,7 +25,14 @@ type SortableTableProps<T> = {
   initialSortKey?: string;
   initialSortDirection?: SortDirection;
   emptyMessage?: string;
+  /** "auto" (the default) sizes columns to their content; "fixed" squeezes
+   *  every column into the container width, which is unreadable on a phone. */
   tableLayout?: "fixed" | "auto";
+  /** Keep every cell on one line; pair with a scrolling wrapper. */
+  nowrap?: boolean;
+  /** Minimum table width (a Tailwind class such as "min-w-[640px]") so a
+   *  narrow screen scrolls the wrapper instead of overlapping headers. */
+  minWidthClassName?: string;
   dense?: boolean;
   colGroup?: React.ReactNode;
   stickyHeader?: boolean;
@@ -64,7 +71,9 @@ export default function SortableTable<T>({
   initialSortKey,
   initialSortDirection = "desc",
   emptyMessage = "No rows returned.",
-  tableLayout = "fixed",
+  tableLayout = "auto",
+  nowrap = false,
+  minWidthClassName = "",
   dense = false,
   colGroup,
   stickyHeader = false,
@@ -117,9 +126,12 @@ export default function SortableTable<T>({
 
   const paddingClass = dense ? "py-1" : "py-2";
   const layoutClass = tableLayout === "auto" ? "table-auto" : "table-fixed";
+  const wrapClass = nowrap ? "whitespace-nowrap" : "";
 
   return (
-    <table className={`w-full ${layoutClass} border-collapse text-sm`}>
+    <table
+      className={`w-full ${layoutClass} ${minWidthClassName} ${wrapClass} border-collapse text-sm`}
+    >
       {colGroup ? <colgroup>{colGroup}</colgroup> : null}
       <thead
         className={`bg-fred-bg text-fred-primary ${
