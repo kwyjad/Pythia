@@ -68,11 +68,11 @@ One register records every experiment and how and when it will be judged; each s
 
 The top bar holds the main pages; **More** holds the system pages and the test-data switch. Every page says the forecasts are experimental.
 
-- **This month's forecast**: the monthly report and its PDF.
+- **This month's forecast** (the home page): the forecasts that need attention, each with its decision point, and a link to the full report and its PDF.
 - **Countries** and **All forecasts**: every country and question, with evidence and transcripts.
 - **Track record**: scores and benchmarks.
 - **How it works**: this document, decks and prompts.
-- Under **More**: **Run summary** (the latest run, impact map and risk table), **Scan and break check** (scan scores and regime-change flags), **Data sources** (the data behind the forecasts, by source), **Deep research** (Sibyl's forecasts beside the ensemble's), **Costs**, **Analysis reports** (written reviews) and **Downloads**.
+- Under **More**: **Full forecast report**, **Run summary** (the latest run, impact map and risk table), **Scan and break check** (scan scores and regime-change flags), **Data sources** (the data behind the forecasts, by source), **Deep research** (Sibyl's forecasts beside the ensemble's), **Costs**, **Analysis reports** (written reviews) and **Downloads**.
 
 ## 1. Purpose and key terms
 
@@ -556,9 +556,9 @@ The report appears on the dashboard as "This month's forecast", with a map of wh
 
 The dashboard serves two kinds of reader: forecasters who want the evidence, and decision-makers who want a summary of risk. A top bar holds This month's forecast, Countries, All forecasts, Track record and How it works; a More menu holds the system pages and the test-data switch. A strip under the header on every page says these are machine forecasts under evaluation, not reports of current conditions. Below a tablet's width the same pages sit in one menu. A tooltip beside a term gives a plain explanation and, under it, the technical one.
 
-- **Run summary** (the home page for now, under More) shows the latest run's coverage, models, costs and health, an impact map and a risk table. It shows when the data was last updated and warns when the data service is behind the latest release.
-- **This month's forecast** shows the report described in Section 9.
-- **Countries** lists every country with its latest scan and forecasts.
+- **This month's forecast** is the home page. It says when the forecast was made and which six months it covers, gives the report's headline, and lists the forecasts that need attention: those forecast to get worse, each with what Fred forecasts, the conditions it rests on (kept apart from the forecast), a month-by-month strip marking today, the expected peak and the decision point, and those forecast to stay high. A decision point is the peak month less the hazard's lead time; when that month has already passed the page says the decision point is now. Beside the list sit a map of forecasts against each country's usual level, a verdict per hazard on how past forecasts compared with the usual level, and what changed since last month. The full report described in Section 9 is one click away, under More.
+- **Run summary** (under More) shows the latest run's coverage, models, costs and health, an impact map and a risk table. It shows when the data was last updated and warns when the data service is behind the latest release.
+- **Countries** lists every country with its latest scan and forecasts. A country's page gives an outlook per forecast (how far above or below its usual level, whether it is forecast to worsen, stay level or ease, the expected peak, and which recent reports flagged it), the report's evidence, impacts and decision point for any flagged forecast, and every question for the country, filtered by hazard.
 - **Scan and break check** (under More) shows the horizon scan's scores, tiers and regime-change judgements.
 - **All forecasts** lists every question. Each question page shows the forecast for every month, the regime-change summary, scores once months resolve, and the full model transcripts by stage (loaded when a panel is opened). Yes/no questions show probability bars with outcomes.
 - **Data sources** (under More) lets a reader browse each data source, grouped by category (resolution data, conflict forecasts, weather and climate, situation reports, other alerts). Each source shows when it was last updated and how many rows it holds, and expands into its data, filtered by the country chosen at the top.
@@ -670,6 +670,7 @@ This section summarises the changes from July to December 2026, the period in wh
 - **A critic for Sibyl, unpublished, from January 2027.** A GPT-6.1 Sol critic challenges each Sibyl forecast for up to two rounds and Sibyl revises or keeps it; the result is scored, never published. A cross-family critic won a large forecasting contest in 2026, while single-model self-critique has shown nothing.
 - **The longer conflict history checked, and two weight tests.** The history read from ACLED's events matches Fred's own series closely and adds training years, not test events: 14 onsets and 19 escalations from 2020. Reports of fighting from OCHA and IOM, now tested on ten years rather than eleven months, caught more onsets than the reference distribution, but only among countries chosen knowing they later had fighting, so they are retested before any use. A model weight that grows when a forecast departs from the reference did no better than a fixed weight and runs in shadow.
 - **Plain page names and a visible menu.** The dashboard's pages now have plain names in a top bar, with system pages under More, a strip on every page saying the forecasts are experimental, and tooltips that explain each term plainly and then technically. The first of five redesign steps.
+- **The home page is now this month's forecast.** It leads with the forecasts that need attention, each with its decision point, and says the decision is due now when its month has passed; the report had printed past months as deadlines. Country pages now open with an outlook per forecast. The run summary moved under More.
 
 ### November 2026
 

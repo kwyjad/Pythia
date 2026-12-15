@@ -1,0 +1,419 @@
+// Pythia / Copyright (c) 2025 Kevin Wyjad
+//
+// The home page ("This month's forecast"), rendered from the newest combined
+// Interpreter report. Pure: the page fetches, this renders, so the tests can
+// render it from fixtures. Everything reads as a forecast: who forecasts, for
+// when, and the current evidence kept apart.
+
+import Link from "next/link";
+
+import DecisionBox from "../../components/DecisionBox";
+import { Term } from "../../components/InfoTooltip";
+import MiniTimeline, { TimelineLegend } from "../../components/MiniTimeline";
+import { GLOSSARY } from "../../lib/public_names";
+import { HAZARD_FILTER_LABELS, plainTitle } from "../../lib/plain_titles";
+import { safeHref } from "../../lib/safe_href";
+import type {
+  CountryOutlookRow,
+  HazardVerdictsResponse,
+  InterpreterAttentionEntry,
+  InterpreterAttentionMapResponse,
+  InterpreterReport,
+} from "../../lib/types";
+import {
+  addMonths,
+  decisionTiming,
+  firstSentences,
+  forecastRunDate,
+  forecastWindow,
+  longDate,
+  monthLabel,
+} from "../interpreter/lib";
+import HomeMap from "./HomeMap";
+import { ratioLabel, windowLabel, withTest } from "./format";
+
+export type HomeViewProps = {
+  report: InterpreterReport | null;
+  attentionMap: InterpreterAttentionMapResponse | null;
+  outlookRows: CountryOutlookRow[];
+  verdicts: HazardVerdictsResponse | null;
+  reportPdfUrl: string | null;
+  degraded: string[];
+  reportPublishedButMissing?: boolean;
+  includeTest?: boolean;
+  todayMonth?: string | null;
+};
+
+const entryRatio = (
+  entry: InterpreterAttentionEntry,
+  ratios: Map<string, number>
+): number | null => {
+  for (const qid of entry.question_ids ?? []) {
+    const r = ratios.get(qid);
+    if (r != null) return r;
+  }
+  return null;
+};
+
+function EntryTitle({
+  entry,
+  includeTest,
+}: {
+  entry: InterpreterAttentionEntry;
+  includeTest: boolean;
+}) {
+  const country = entry.country_name || entry.iso3;
+  return (
+    <Link
+      href={withTest(`/countries/${encodeURIComponent(entry.iso3)}`, includeTest)}
+      className="text-lg font-semibold text-fred-primary hover:underline"
+    >
+      {country} · {plainTitle(entry.hazard_code, entry.metric)}
+    </Link>
+  );
+}
+
+function WorseningCard({
+  entry,
+  ratio,
+  issuedMonth,
+  windowLast,
+  todayMonth,
+  includeTest,
+}: {
+  entry: InterpreterAttentionEntry;
+  ratio: number | null;
+  issuedMonth: string | null;
+  windowLast: string | null;
+  todayMonth: string | null;
+  includeTest: boolean;
+}) {
+  const timing = decisionTiming(
+    entry.decision_point?.deadline_month,
+    entry.lead_time_months,
+    issuedMonth
+  );
+  const forecastText = entry.planning_sentence || entry.why_it_stands_out || "";
+  const evidence = firstSentences(entry.what_the_model_was_reacting_to, 2);
+  const chip = ratioLabel(ratio);
+  return (
+    <article
+      className="space-y-3 rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard"
+      data-testid="worsening-card"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <EntryTitle entry={entry} includeTest={includeTest} />
+        {chip ? (
+          <span className="rounded-full bg-[#FBEFE8] px-2.5 py-0.5 text-xs font-semibold text-fred-secondary">
+            Forecast: {chip} <Term term="usual_level">usual level</Term>
+          </span>
+        ) : null}
+      </div>
+      {forecastText ? (
+        <div className="text-sm text-fred-text">
+          <p className="text-xs font-semibold uppercase tracking-wide text-fred-secondary">Fred forecasts</p>
+          <p>{forecastText}</p>
+        </div>
+      ) : null}
+      {evidence ? (
+        <div className="border-l-2 border-fred-border pl-3 text-sm text-fred-muted">
+          <p className="text-xs font-semibold uppercase tracking-wide text-fred-text">Based on conditions now</p>
+          <p>{evidence}</p>
+        </div>
+      ) : null}
+      {issuedMonth && windowLast ? (
+        <MiniTimeline
+          runMonth={issuedMonth}
+          windowLast={windowLast}
+          todayMonth={todayMonth}
+          peakMonth={timing.peakMonth}
+          decisionMonth={timing.deadlineMonth}
+          decisionPassed={timing.overdue}
+        />
+      ) : null}
+      <DecisionBox
+        action={entry.decision_point?.action}
+        deadlineMonth={entry.decision_point?.deadline_month}
+        leadTimeMonths={entry.lead_time_months}
+        issuedMonth={issuedMonth}
+        hazardCode={entry.hazard_code}
+      />
+    </article>
+  );
+}
+
+function StableCard({
+  entry,
+  issuedMonth,
+  includeTest,
+}: {
+  entry: InterpreterAttentionEntry;
+  issuedMonth: string | null;
+  includeTest: boolean;
+}) {
+  const sentence = firstSentences(entry.planning_sentence || entry.why_it_stands_out, 1);
+  return (
+    <article
+      className="space-y-1 rounded-lg border border-fred-border bg-fred-surface p-3"
+      data-testid="stable-card"
+    >
+      <EntryTitle entry={entry} includeTest={includeTest} />
+      {sentence ? (
+        <p className="text-sm text-fred-text">{sentence}</p>
+      ) : null}
+      <DecisionBox
+        compact
+        action={entry.decision_point?.action}
+        deadlineMonth={entry.decision_point?.deadline_month}
+        leadTimeMonths={entry.lead_time_months}
+        issuedMonth={issuedMonth}
+        hazardCode={entry.hazard_code}
+      />
+    </article>
+  );
+}
+
+export function DegradedBanner({ items }: { items: string[] }) {
+  if (!items.length) return null;
+  return (
+    <div
+      role="status"
+      className="rounded-lg border border-fred-secondary/40 bg-[#FBF3EE] px-4 py-3 text-sm text-fred-secondary"
+    >
+      <span className="font-semibold">Live data unavailable.</span> The API did not answer
+      for: {items.join(", ")}. What you see may be incomplete; it usually means the API is
+      still loading a newly published database.
+    </div>
+  );
+}
+
+export default function HomeView({
+  report,
+  attentionMap,
+  outlookRows,
+  verdicts,
+  reportPdfUrl,
+  degraded,
+  reportPublishedButMissing = false,
+  includeTest = false,
+  todayMonth = null,
+}: HomeViewProps) {
+  const content = report ? report.content_resolved ?? report.content : null;
+  const attention = content?.attention ?? [];
+  const runDate = report ? forecastRunDate(report.run_id, report.hs_run_id) : null;
+  const issuedMonth = runDate ? runDate.slice(0, 7) : null;
+  const win = forecastWindow(
+    attention.flatMap((e) => e.question_ids ?? []),
+    runDate
+  );
+  const windowText = windowLabel(win?.first, win?.last);
+  const ratios = new Map<string, number>();
+  outlookRows.forEach((r) => {
+    if (r.usual_level_ratio != null) ratios.set(r.question_id, r.usual_level_ratio);
+  });
+  const worsening = attention.filter((e) => e.category === "worsening");
+  const stable = attention.filter((e) => e.category === "stable_major");
+  const mapRows = attentionMap?.has_data ? attentionMap.rows : [];
+  const totalForecasts = mapRows.reduce((n, r) => n + (r.n_questions || 0), 0);
+  const pdfHref = safeHref(reportPdfUrl);
+  const byRank = (a: InterpreterAttentionEntry, b: InterpreterAttentionEntry) =>
+    (a.rank ?? 99) - (b.rank ?? 99);
+
+  return (
+    <div className="mx-auto max-w-[1240px] space-y-8">
+      <DegradedBanner items={degraded} />
+
+      {!content ? (
+        <section className="space-y-3">
+          <h1 className="text-3xl font-semibold text-fred-primary">This month&apos;s forecast</h1>
+          <div className="rounded-lg border border-fred-border bg-fred-surface px-4 py-6 text-sm text-fred-muted">
+            {reportPublishedButMissing
+              ? "A forecast report has been published, but the API is still loading it. Reload in a minute or two; the PDF is available now."
+              : "No forecast report is available yet. The report is written at the end of each monthly forecast run."}
+            {pdfHref ? (
+              <>
+                {" "}
+                <a className="text-fred-primary underline" href={pdfHref} target="_blank" rel="noopener noreferrer">
+                  Download PDF
+                </a>
+              </>
+            ) : null}
+          </div>
+        </section>
+      ) : (
+        <>
+          <section className="space-y-4">
+            <p className="flex flex-wrap items-center gap-2 text-sm text-fred-muted" data-testid="forecast-stamp">
+              <span className="rounded bg-fred-primary px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-white">
+                Forecast
+              </span>
+              {[
+                runDate ? `Made ${longDate(runDate)}` : null,
+                windowText ? `looks ahead to ${windowText}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <h1 className="max-w-4xl text-2xl font-semibold leading-tight sm:text-3xl text-fred-primary">
+              {content.headline}
+            </h1>
+            {content.run_summary ? (
+              <p className="max-w-3xl text-base text-fred-text">{firstSentences(content.run_summary, 2)}</p>
+            ) : null}
+            <div className="flex flex-wrap gap-3">
+              <Link
+                href={withTest("/interpreter", includeTest)}
+                className="rounded-md bg-fred-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+              >
+                Read the full forecast report
+              </Link>
+              {pdfHref ? (
+                <a
+                  href={pdfHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-md border border-fred-primary px-4 py-2 text-sm font-medium text-fred-primary hover:bg-[#F2F7F9]"
+                >
+                  Download PDF
+                </a>
+              ) : null}
+            </div>
+          </section>
+
+          <section
+            className="rounded-lg border border-fred-border bg-[#FAFAF8] p-4"
+            aria-labelledby="how-to-read"
+          >
+            <h2 id="how-to-read" className="text-sm font-semibold uppercase tracking-wide text-fred-muted">
+              How to read this page
+            </h2>
+            <dl className="mt-3 grid gap-4 md:grid-cols-3">
+              {[
+                { term: "Forecast", text: GLOSSARY.fred_forecast.plain },
+                { term: "Usual level", text: GLOSSARY.usual_level.plain },
+                { term: "Decision point", text: GLOSSARY.decision_point.plain },
+              ].map((d) => (
+                <div key={d.term}>
+                  <dt className="font-semibold text-fred-text">{d.term}</dt>
+                  <dd className="text-sm text-fred-muted">{d.text}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <div className="grid gap-8 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)]">
+            <section className="space-y-4" aria-labelledby="attention-heading">
+              <div>
+                <h2 id="attention-heading" className="text-2xl font-semibold text-fred-primary">
+                  Forecasts that need attention
+                </h2>
+                {totalForecasts > 0 ? (
+                  <p className="text-sm text-fred-muted" data-testid="attention-subline">
+                    {attention.length} of {totalForecasts} forecasts, from {mapRows.length} countries
+                  </p>
+                ) : null}
+              </div>
+              {attention.length === 0 ? (
+                <p className="text-sm text-fred-muted">No forecast was flagged for attention this month.</p>
+              ) : null}
+              {worsening.length ? (
+                <div className="space-y-3">
+                  <h3 className="text-lg font-semibold text-fred-text">Forecast to get worse</h3>
+                  <TimelineLegend />
+                  {worsening.slice().sort(byRank).map((entry) => (
+                    <WorseningCard
+                      key={`${entry.rank}-${entry.iso3}-${entry.hazard_code}-${entry.metric}`}
+                      entry={entry}
+                      ratio={entryRatio(entry, ratios)}
+                      issuedMonth={issuedMonth}
+                      windowLast={win?.last ?? null}
+                      todayMonth={todayMonth}
+                      includeTest={includeTest}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              {stable.length ? (
+                <div className="space-y-3">
+                  <h3 className="text-lg font-semibold text-fred-text">Forecast to stay high</h3>
+                  {stable.slice().sort(byRank).map((entry) => (
+                    <StableCard
+                      key={`${entry.rank}-${entry.iso3}-${entry.hazard_code}-${entry.metric}`}
+                      entry={entry}
+                      issuedMonth={issuedMonth}
+                      includeTest={includeTest}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </section>
+
+            <aside className="space-y-6">
+              {mapRows.length ? (
+                <section className="space-y-2">
+                  <h2 className="text-base font-semibold text-fred-primary">
+                    Forecast for {windowText ?? "the coming six months"}, compared with each
+                    country&apos;s usual level
+                  </h2>
+                  <HomeMap rows={mapRows} includeTest={includeTest} />
+                  <p className="text-xs text-fred-muted">
+                    Warm colours: Fred forecasts more than usual. Cool colours: less than usual.
+                    Select a country to open its page.
+                  </p>
+                </section>
+              ) : null}
+
+              <section className="space-y-2 rounded-lg border border-fred-border bg-fred-surface p-4" data-testid="track-record-card">
+                <h2 className="text-base font-semibold text-fred-primary">
+                  How good have past forecasts been?
+                </h2>
+                {verdicts && verdicts.n_checked > 0 ? (
+                  <>
+                    <p className="text-sm text-fred-text">
+                      <span className="text-2xl font-semibold text-fred-primary">
+                        {verdicts.n_checked.toLocaleString("en-GB")}
+                      </span>{" "}
+                      forecasts checked against what happened. Compared with each country&apos;s{" "}
+                      <Term term="usual_level">usual level</Term>:
+                    </p>
+                    <ul className="space-y-1 text-sm">
+                      {verdicts.hazards.map((h) => (
+                        <li key={h.hazard_code} className="flex justify-between gap-3">
+                          <span className="text-fred-text">
+                            {HAZARD_FILTER_LABELS[h.hazard_code] ?? h.hazard_code}
+                          </span>
+                          <span className="font-medium text-fred-text">{h.verdict}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : content.performance?.plain_summary ? (
+                  <p className="text-sm text-fred-text">{content.performance.plain_summary}</p>
+                ) : (
+                  <p className="text-sm text-fred-muted">Too few forecasts checked yet.</p>
+                )}
+                <Link href={withTest("/performance", includeTest)} className="text-sm text-fred-primary underline">
+                  Track record
+                </Link>
+              </section>
+
+              {content.changes_since_last_run?.length ? (
+                <section className="space-y-2" data-testid="changes">
+                  <h2 className="text-base font-semibold text-fred-primary">
+                    How the forecast changed since{" "}
+                    {issuedMonth ? monthLabel(addMonths(issuedMonth, -1)) : "last month"}
+                  </h2>
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-fred-text">
+                    {content.changes_since_last_run.map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </aside>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

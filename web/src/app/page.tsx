@@ -1,175 +1,64 @@
-import RiskIndexPanel from "../components/RiskIndexPanel";
+// Pythia / Copyright (c) 2025 Kevin Wyjad
+//
+// "This month's forecast": the home page. The same sources the full report
+// uses (/interpreter/latest kind=combined, /interpreter/attention_map, the
+// PDF URL from /version), plus the multiples of the usual level
+// (/interpreter/country_outlook) and the per-hazard track record
+// (/performance/hazard_verdicts). Every fetch is independent; a failed one
+// is named in a visible banner rather than shown as "no data".
+
 import { apiGet } from "../lib/api";
 import type {
-  CountriesResponse,
-  DiagnosticsKpiScopesResponse,
-  RiskIndexResponse,
+  CountryOutlookResponse,
+  HazardVerdictsResponse,
+  InterpreterAttentionMapResponse,
+  InterpreterLatestResponse,
+  InterpreterReport,
   VersionResponse,
 } from "../lib/types";
+import HomeView from "./_home/HomeView";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const formatLastUpdated = (timestamp: string | null | undefined) => {
-  if (!timestamp) return "Unknown";
-  const core = timestamp.slice(0, 19);
-  if (core.length === 19 && core.includes("T")) {
-    const [date, time] = core.split("T");
-    if (date && time) {
-      return `Date: ${date}  Time ${time}`;
-    }
-  }
-  return timestamp;
-};
-
-export default async function OverviewPage({
+export default async function HomePage({
   searchParams,
 }: {
   searchParams: { [key: string]: string | string[] | undefined };
 }) {
   const includeTest = searchParams?.include_test === "true";
-
-  if (process.env.NODE_ENV !== "production") {
-    console.log("[page] dynamic=force-dynamic", { route: "/" });
-  }
-  // These two were the only unguarded calls on this page, and /version returns
-  // 503 whenever the API's DB sync is misconfigured or wedged — so one degraded
-  // dependency threw the whole route and the dashboard rendered as a blank
-  // error page. A blank page is indistinguishable from "there is no data",
-  // which is exactly how a publish/sync lag gets misread as data loss. Degrade
-  // visibly instead: keep rendering, and say what is unavailable.
-  const degraded: string[] = [];
-
-  // include_test keeps "Last updated"/"Latest forecast scan" consistent
-  // with the Test toggle: with Test OFF they reflect production data only.
-  const [versionResult, kpiScopesResult] = await Promise.allSettled([
-    apiGet<VersionResponse>("/version", {
-      include_test: includeTest || undefined,
-    }),
-    apiGet<DiagnosticsKpiScopesResponse>("/diagnostics/kpi_scopes", {
-      metric_scope: "PA",
-      include_test: includeTest || undefined,
-    }),
+  const test = includeTest || undefined;
+  const [latest, map, version, outlook, verdicts] = await Promise.allSettled([
+    apiGet<InterpreterLatestResponse>("/interpreter/latest", { kind: "combined", include_test: test }),
+    apiGet<InterpreterAttentionMapResponse>("/interpreter/attention_map", { include_test: test }),
+    apiGet<VersionResponse>("/version", { include_test: test }),
+    apiGet<CountryOutlookResponse>("/interpreter/country_outlook", { include_test: test }),
+    apiGet<HazardVerdictsResponse>("/performance/hazard_verdicts", { include_test: test }),
   ]);
 
-  let version: VersionResponse = {};
-  if (versionResult.status === "fulfilled") {
-    version = versionResult.value;
+  const degraded: string[] = [];
+  let report: InterpreterReport | null = null;
+  if (latest.status === "fulfilled") {
+    report = latest.value.has_interpretation ? latest.value.interpretation ?? null : null;
   } else {
-    console.warn("Version unavailable:", versionResult.reason);
-    degraded.push("run freshness");
+    degraded.push("the forecast report");
   }
-
-  // Every field is optional/nullable downstream, so the empty shape is safe:
-  // the month and run selectors render empty and the panel falls back to its
-  // month-window branch rather than crashing.
-  // The API answered but serves an older DB than the release publishes: say
-  // so, rather than presenting last month's run as the latest one.
-  const syncStatus = version.sync_status ?? null;
-  const behindRelease = Boolean(
-    syncStatus && (syncStatus.in_sync === false || syncStatus.last_error)
-  );
-
-  let kpiScopes: DiagnosticsKpiScopesResponse = {
-    available_months: [],
-    selected_month: null,
-    scopes: {},
-  };
-  if (kpiScopesResult.status === "fulfilled") {
-    kpiScopes = kpiScopesResult.value;
-  } else {
-    console.warn("KPI scopes unavailable:", kpiScopesResult.reason);
-    degraded.push("run selection");
-  }
-  let riskIndex: RiskIndexResponse | null = null;
-  let countries: CountriesResponse | null = null;
-  try {
-    riskIndex = await apiGet<RiskIndexResponse>("/risk_index", {
-      metric: "PA",
-      horizon_m: 6,
-      normalize: true,
-      include_test: includeTest || undefined,
-    });
-  } catch (error) {
-    console.warn("Risk index unavailable:", error);
-  }
-  try {
-    countries = await apiGet<CountriesResponse>("/countries", {
-      metric_scope: "PA",
-      ...(kpiScopes.selected_month
-        ? { year_month: kpiScopes.selected_month }
-        : {}),
-      ...(kpiScopes.selected_run_id
-        ? { forecaster_run_id: kpiScopes.selected_run_id }
-        : {}),
-      include_test: includeTest || undefined,
-    });
-  } catch (error) {
-    console.warn("Countries unavailable:", error);
-    degraded.push("country rows");
-  }
+  if (map.status === "rejected") degraded.push("the map");
+  if (verdicts.status === "rejected") degraded.push("the track record");
+  const reportPdfUrl =
+    version.status === "fulfilled" ? version.value.interpreter_report_url ?? null : null;
 
   return (
-    <div className="space-y-6">
-      {degraded.length > 0 && (
-        <div
-          role="status"
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
-        >
-          <span className="font-medium">Live data unavailable</span> — the API
-          did not answer for: {degraded.join(", ")}. What you see below may be
-          incomplete or out of date. This usually means the API is still syncing
-          a freshly published database; check <code>/v1/health</code> for
-          sync status.
-        </div>
-      )}
-      {behindRelease && (
-        <div
-          role="status"
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
-        >
-          <span className="font-medium">Newer data has been published</span> —
-          the API is still serving an earlier database and will switch over once
-          its download completes.
-          {syncStatus?.last_error ? (
-            <> Last sync error: <code>{syncStatus.last_error}</code></>
-          ) : null}
-        </div>
-      )}
-      <section className="space-y-2">
-        <h1 className="text-3xl font-semibold">
-          Run Results
-        </h1>
-        <p className="text-sm text-fred-text">
-          Last updated:{" "}
-          <span className="text-fred-text font-medium">
-            {formatLastUpdated(
-              version.latest_data_at ?? version.latest_hs_created_at
-            )}
-          </span>
-        </p>
-        <p className="text-xs text-fred-muted">
-          Latest forecast scan:{" "}
-          {formatLastUpdated(version.latest_hs_created_at)}
-        </p>
-      </section>
-
-      <section className="space-y-4">
-        {riskIndex ? (
-          <RiskIndexPanel
-            key={String(includeTest)}
-            countriesRows={countries?.rows ?? []}
-            initialResponse={riskIndex}
-            kpiScopes={kpiScopes}
-            mapHeightClassName="h-[360px] sm:h-[420px] md:h-[520px] lg:h-[720px]"
-            includeTest={includeTest}
-          />
-        ) : (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
-            Risk index unavailable (API error).
-          </div>
-        )}
-      </section>
-    </div>
+    <HomeView
+      report={report}
+      attentionMap={map.status === "fulfilled" ? map.value : null}
+      outlookRows={outlook.status === "fulfilled" ? outlook.value.rows ?? [] : []}
+      verdicts={verdicts.status === "fulfilled" ? verdicts.value : null}
+      reportPdfUrl={reportPdfUrl}
+      degraded={degraded}
+      reportPublishedButMissing={Boolean(reportPdfUrl) && report === null && latest.status === "fulfilled"}
+      includeTest={includeTest}
+      todayMonth={new Date().toISOString().slice(0, 7)}
+    />
   );
 }

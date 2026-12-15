@@ -203,15 +203,18 @@ describe("navigation", () => {
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
-  it("links to the report as this month's forecast", () => {
-    const report = NAV_LINKS.find((l) => l.href === "/interpreter");
-    expect(report?.label).toBe("This month's forecast");
+  it("links the home page as this month's forecast, the report from More", () => {
+    expect(NAV_LINKS.find((l) => l.href === "/")?.label).toBe("This month's forecast");
+    expect(MORE_LINKS.find((l) => l.href === "/interpreter")?.label).toBe(
+      "Full forecast report"
+    );
+    expect(MORE_LINKS.find((l) => l.href === "/run-summary")?.label).toBe("Run summary");
   });
 
   it("keeps every pre-existing destination", () => {
     const hrefs = [...NAV_LINKS, ...MORE_LINKS].map((l) => l.href);
     for (const href of [
-      "/", "/interpreter", "/countries", "/hs-triage", "/questions",
+      "/", "/run-summary", "/interpreter", "/countries", "/hs-triage", "/questions",
       "/resolver", "/sibyl", "/costs", "/performance", "/performance-analysis",
       "/downloads", "/about",
     ]) {

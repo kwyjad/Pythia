@@ -1,12 +1,24 @@
 "use client";
+// Pythia / Copyright (c) 2025 Kevin Wyjad
+//
+// "Every question for {country}": plain title (full wording on hover),
+// hazard, window, track and status, with hazard filter chips. Shows the
+// latest run's questions by default; "Show past runs" adds the rest.
 
 import Link from "next/link";
-import { useEffect, useMemo } from "react";
+import { useMemo, useState } from "react";
 
-import InfoTooltip from "../../../components/InfoTooltip";
+import { Term } from "../../../components/InfoTooltip";
 import SortableTable, { SortableColumn } from "../../../components/SortableTable";
+import {
+  HAZARD_FILTER_LABELS,
+  HAZARD_FILTER_ORDER,
+  plainTitle,
+} from "../../../lib/plain_titles";
+import { windowLabel } from "../../_home/format";
+import { ymIndex } from "../../interpreter/lib";
 
-type CountryQuestionRow = {
+export type CountryQuestionRow = {
   question_id: string;
   hs_run_id?: string | null;
   hazard_code: string;
@@ -14,150 +26,55 @@ type CountryQuestionRow = {
   target_month: string;
   status?: string | null;
   wording?: string | null;
-  forecast_date?: string | null;
   first_forecast_month?: string | null;
   last_forecast_month?: string | null;
-  eiv_total?: number | null;
-  triage_score?: number | null;
-  triage_date?: string | null;
-  regime_change_score?: number | null;
   track?: number | null;
 };
 
-type CountryQuestionsTableProps = {
-  rows: CountryQuestionRow[];
+const trackCell = (track?: number | null) => {
+  if (track === 1) return <Term term="track1">Full panel</Term>;
+  if (track === 2) return <Term term="track2">Single model</Term>;
+  return "—";
 };
 
-const parseDateValue = (value?: string | null) => {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? null : parsed;
-};
-
-const parseYearMonthValue = (value?: string | null) => {
-  if (!value) return null;
-  const match = value.match(/^(\d{4})-(\d{2})$/);
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  if (!Number.isFinite(year) || !Number.isFinite(month)) return null;
-  if (month < 1 || month > 12) return null;
-  return year * 12 + month;
-};
-
-const formatNumber = (value?: number | null) => {
-  if (value == null) return "—";
-  return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
-};
-
-const formatDate = (value?: string | null) => value ?? "—";
-
-const formatEiv = (value?: number | null) => {
-  if (value == null) return "—";
-  return Math.round(value).toLocaleString();
-};
-
-const buildColumns = (eivLabel: string): Array<SortableColumn<CountryQuestionRow>> => [
+const COLUMNS: Array<SortableColumn<CountryQuestionRow>> = [
   {
     key: "question",
     label: "Question",
-    sortValue: (row) => row.wording ?? row.question_id ?? "",
+    sortValue: (row) => plainTitle(row.hazard_code, row.metric),
     defaultSortDirection: "asc",
     render: (row) => (
-      <div className="space-y-1">
-        <div className="font-medium text-fred-text">
-          {row.wording ?? "Untitled"}
-        </div>
-        <Link
-          className="text-fred-primary underline underline-offset-2 hover:text-fred-secondary"
-          href={`/questions/${row.question_id}?hs_run_id=${encodeURIComponent(
-            row.hs_run_id ?? ""
-          )}`}
-        >
-          {row.question_id}
-        </Link>
-      </div>
+      <Link
+        className="font-medium text-fred-primary underline-offset-2 hover:underline"
+        href={`/questions/${encodeURIComponent(row.question_id)}?hs_run_id=${encodeURIComponent(
+          row.hs_run_id ?? ""
+        )}`}
+        title={row.wording ?? row.question_id}
+      >
+        {plainTitle(row.hazard_code, row.metric)}
+      </Link>
     ),
   },
   {
     key: "hazard_code",
     label: "Hazard",
-    sortValue: (row) => row.hazard_code ?? "",
+    sortValue: (row) => HAZARD_FILTER_LABELS[row.hazard_code] ?? row.hazard_code ?? "",
     defaultSortDirection: "asc",
-    render: (row) => row.hazard_code ?? "—",
+    render: (row) => HAZARD_FILTER_LABELS[row.hazard_code] ?? row.hazard_code ?? "—",
   },
   {
-    key: "metric",
-    label: "Metric",
-    sortValue: (row) => row.metric ?? "",
-    defaultSortDirection: "asc",
-    render: (row) => row.metric ?? "—",
-  },
-  {
-    key: "regime_change_score",
-    label: (
-      <span className="inline-flex items-center gap-1">
-        RC Score{" "}
-        <InfoTooltip text="Regime change score (probability × magnitude)." />
-      </span>
-    ),
-    sortValue: (row) => row.regime_change_score ?? null,
+    key: "window",
+    label: "Window",
+    sortValue: (row) => ymIndex(row.first_forecast_month) ?? null,
     defaultSortDirection: "desc",
-    render: (row) => formatNumber(row.regime_change_score),
+    render: (row) => windowLabel(row.first_forecast_month, row.last_forecast_month) ?? "—",
   },
   {
     key: "track",
-    label: (
-      <span className="inline-flex items-center gap-1">
-        Track{" "}
-        <InfoTooltip text="Track 1: full ensemble forecast (RC L1+). Track 2: single-model forecast." />
-      </span>
-    ),
+    label: "Track",
     sortValue: (row) => row.track ?? null,
     defaultSortDirection: "asc",
-    render: (row) => (row.track != null ? String(row.track) : "—"),
-  },
-  {
-    key: "triage_score",
-    label: "Triage Score",
-    sortValue: (row) => row.triage_score ?? null,
-    defaultSortDirection: "desc",
-    render: (row) => formatNumber(row.triage_score),
-  },
-  {
-    key: "triage_date",
-    label: "Triage Date",
-    sortValue: (row) => parseDateValue(row.triage_date),
-    defaultSortDirection: "desc",
-    render: (row) => formatDate(row.triage_date),
-  },
-  {
-    key: "forecast_date",
-    label: "Forecast Date",
-    sortValue: (row) => parseDateValue(row.forecast_date),
-    defaultSortDirection: "desc",
-    render: (row) => formatDate(row.forecast_date),
-  },
-  {
-    key: "first_forecast_month",
-    label: "First Forecast Month",
-    sortValue: (row) => parseYearMonthValue(row.first_forecast_month),
-    defaultSortDirection: "desc",
-    render: (row) => formatDate(row.first_forecast_month),
-  },
-  {
-    key: "last_forecast_month",
-    label: "Last Forecast Month",
-    sortValue: (row) => parseYearMonthValue(row.last_forecast_month),
-    defaultSortDirection: "desc",
-    render: (row) => formatDate(row.last_forecast_month),
-  },
-  {
-    key: "eiv_total",
-    label: eivLabel,
-    sortValue: (row) => row.eiv_total ?? null,
-    defaultSortDirection: "desc",
-    render: (row) => formatEiv(row.eiv_total),
+    render: (row) => trackCell(row.track),
   },
   {
     key: "status",
@@ -168,118 +85,71 @@ const buildColumns = (eivLabel: string): Array<SortableColumn<CountryQuestionRow
   },
 ];
 
-const useDebugCountry = () => {
-  return useMemo(() => {
-    if (typeof window === "undefined") return false;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("debug_country") === "1") return true;
-    try {
-      return window.localStorage.getItem("pythia_debug_country") === "1";
-    } catch {
-      return false;
+/** The latest run's window: the newest first forecast month among the rows. */
+export function latestWindowStart(rows: CountryQuestionRow[]): string | null {
+  let best: string | null = null;
+  for (const r of rows) {
+    const idx = ymIndex(r.first_forecast_month);
+    if (idx != null && (best == null || idx > (ymIndex(best) as number))) {
+      best = r.first_forecast_month as string;
     }
-  }, []);
-};
+  }
+  return best;
+}
 
-export default function CountryQuestionsTable({ rows }: CountryQuestionsTableProps) {
-  const debugEnabled = useDebugCountry();
-  const eivLabel = useMemo(() => {
-    const metrics = Array.from(new Set(rows.map((row) => row.metric).filter(Boolean)));
-    const upperMetrics = metrics.map((metric) => metric.toUpperCase());
-    const onlyPa = upperMetrics.length === 1 && upperMetrics[0] === "PA";
-    const onlyFatalities =
-      upperMetrics.length === 1 && upperMetrics[0] === "FATALITIES";
-    if (onlyFatalities) {
-      return "6-Month cumulative expected deaths";
-    }
-    if (onlyPa) {
-      return "6-Month EIV (Peak Month)";
-    }
-    return "6-Month EIV / cumulative expected deaths";
-  }, [rows]);
-  const columns = useMemo(() => buildColumns(eivLabel), [eivLabel]);
-
-  const debugSummary = useMemo(() => {
-    let eivMin: number | null = null;
-    let eivMax: number | null = null;
-    let missingTriageScore = 0;
-    let missingTriageDate = 0;
-    let missingForecastDate = 0;
-    let missingEivTotal = 0;
-    let missingLastForecastMonth = 0;
-
-    rows.forEach((row) => {
-      if (row.triage_score == null) missingTriageScore += 1;
-      if (!row.triage_date) missingTriageDate += 1;
-      if (!row.forecast_date) missingForecastDate += 1;
-      if (row.eiv_total == null) missingEivTotal += 1;
-      if (!row.last_forecast_month) missingLastForecastMonth += 1;
-      if (row.eiv_total != null) {
-        eivMin = eivMin == null ? row.eiv_total : Math.min(eivMin, row.eiv_total);
-        eivMax = eivMax == null ? row.eiv_total : Math.max(eivMax, row.eiv_total);
-      }
-    });
-
-    return {
-      rowCount: rows.length,
-      missingTriageScore,
-      missingTriageDate,
-      missingForecastDate,
-      missingEivTotal,
-      missingLastForecastMonth,
-      eivMin,
-      eivMax,
-    };
-  }, [rows]);
-
-  useEffect(() => {
-    if (!debugEnabled) return;
-    console.groupCollapsed("[CountryQuestionsTable] debug");
-    console.log("rowCount:", debugSummary.rowCount);
-    console.log("missing triage_score:", debugSummary.missingTriageScore);
-    console.log("missing triage_date:", debugSummary.missingTriageDate);
-    console.log("missing forecast_date:", debugSummary.missingForecastDate);
-    console.log("missing eiv_total:", debugSummary.missingEivTotal);
-    console.log("missing last_forecast_month:", debugSummary.missingLastForecastMonth);
-    console.log("eiv_min:", debugSummary.eivMin);
-    console.log("eiv_max:", debugSummary.eivMax);
-    console.groupEnd();
-  }, [debugEnabled, debugSummary]);
-
+export default function CountryQuestionsTable({ rows }: { rows: CountryQuestionRow[] }) {
+  const [hazard, setHazard] = useState<string>("ALL");
+  const [showPast, setShowPast] = useState(false);
+  const latest = useMemo(() => latestWindowStart(rows), [rows]);
+  const present = useMemo(() => new Set(rows.map((r) => r.hazard_code)), [rows]);
+  const visible = useMemo(
+    () =>
+      rows.filter(
+        (r) =>
+          (hazard === "ALL" || r.hazard_code === hazard) &&
+          (showPast || latest == null || r.first_forecast_month === latest)
+      ),
+    [rows, hazard, showPast, latest]
+  );
+  const chips = ["ALL", ...HAZARD_FILTER_ORDER.filter((h) => present.has(h))];
   return (
     <div className="space-y-3">
-      {debugEnabled ? (
-        <details className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs text-slate-300">
-          <summary className="cursor-pointer text-slate-200">
-            Country table debug
-          </summary>
-          <div className="mt-2 space-y-1">
-            <div>rowCount: {debugSummary.rowCount}</div>
-            <div>missing triage_score: {debugSummary.missingTriageScore}</div>
-            <div>missing triage_date: {debugSummary.missingTriageDate}</div>
-            <div>missing forecast_date: {debugSummary.missingForecastDate}</div>
-            <div>missing eiv_total: {debugSummary.missingEivTotal}</div>
-            <div>
-              missing last_forecast_month: {debugSummary.missingLastForecastMonth}
-            </div>
-            <div>
-              eiv_min:{" "}
-              {debugSummary.eivMin == null ? "n/a" : formatEiv(debugSummary.eivMin)}
-            </div>
-            <div>
-              eiv_max:{" "}
-              {debugSummary.eivMax == null ? "n/a" : formatEiv(debugSummary.eivMax)}
-            </div>
-          </div>
-        </details>
-      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        {chips.map((h) => {
+          const active = hazard === h;
+          return (
+            <button
+              key={h}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setHazard(h)}
+              className={`rounded-full border px-3 py-1 text-sm ${
+                active
+                  ? "border-fred-primary bg-fred-primary text-white"
+                  : "border-fred-border bg-fred-surface text-fred-text hover:border-fred-primary"
+              }`}
+            >
+              {h === "ALL" ? "All" : HAZARD_FILTER_LABELS[h]}
+            </button>
+          );
+        })}
+        <label className="ml-auto inline-flex items-center gap-2 text-sm text-fred-text">
+          <input
+            type="checkbox"
+            checked={showPast}
+            onChange={(e) => setShowPast(e.target.checked)}
+          />
+          Show past runs
+        </label>
+      </div>
       <SortableTable
-        columns={columns}
-        rows={rows}
+        columns={COLUMNS}
+        rows={visible}
         rowKey={(row) => row.question_id}
-        initialSortKey="eiv_total"
+        initialSortKey="window"
         initialSortDirection="desc"
         tableLayout="auto"
+        emptyMessage="No questions match this filter."
       />
     </div>
   );

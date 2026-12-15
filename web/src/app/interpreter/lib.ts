@@ -274,3 +274,150 @@ export const newestServedVersion = (
     .filter((v): v is number => v != null);
   return versions.length ? Math.max(...versions) : null;
 };
+
+// ---------------------------------------------------------------------------
+// Dates shared by the home page, the country page and the report.
+// ---------------------------------------------------------------------------
+
+/** Months since year 0 for "YYYY-MM"; null when the value is not a month. */
+export const ymIndex = (ym?: string | null): number | null => {
+  const parts = /^(\d{4})-(\d{2})/.exec(String(ym ?? ""));
+  if (!parts) return null;
+  const month = Number(parts[2]);
+  if (month < 1 || month > 12) return null;
+  return Number(parts[1]) * 12 + (month - 1);
+};
+
+export const ymFromIndex = (idx: number): string =>
+  `${String(Math.floor(idx / 12)).padStart(4, "0")}-${String((idx % 12) + 1).padStart(2, "0")}`;
+
+export const addMonths = (ym: string | null | undefined, n: number): string | null => {
+  const idx = ymIndex(ym);
+  return idx == null ? null : ymFromIndex(idx + n);
+};
+
+/** "2027-01" -> "Jan" (for a timeline cell). */
+export const shortMonth = (ym?: string | null): string => {
+  const idx = ymIndex(ym);
+  return idx == null ? "" : MONTHS[idx % 12].slice(0, 3);
+};
+
+const FC_RUN = /^fc_(\d{9,11})$/;
+
+/**
+ * The date the forecast was made, as YYYY-MM-DD: the forecaster run's own
+ * minting time (fc_<epoch>), else the HS run's date (hs_YYYYMMDDT...), else
+ * null. Never today's date.
+ */
+export const forecastRunDate = (
+  runId?: string | null,
+  hsRunId?: string | null
+): string | null => {
+  const fc = FC_RUN.exec(String(runId ?? ""));
+  if (fc) {
+    const d = new Date(Number(fc[1]) * 1000);
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  const hs = /^hs_(\d{4})(\d{2})(\d{2})T/.exec(String(hsRunId ?? ""));
+  if (hs) return `${hs[1]}-${hs[2]}-${hs[3]}`;
+  return null;
+};
+
+/** "2026-12-13" -> "13 December 2026". */
+export const longDate = (iso?: string | null): string | null => {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ""));
+  if (!parts) return null;
+  const m = Number(parts[2]) - 1;
+  if (m < 0 || m > 11) return null;
+  return `${Number(parts[3])} ${MONTHS[m]} ${parts[1]}`;
+};
+
+/**
+ * The forecast window, from the questions' own epoch (the YYYY-MM suffix of a
+ * question id is the window's first month), else the month after the run.
+ * Six months, first and last inclusive.
+ */
+export const forecastWindow = (
+  questionIds: string[],
+  runDate?: string | null
+): { first: string; last: string } | null => {
+  for (const qid of questionIds ?? []) {
+    const match = /_(\d{4}-\d{2})$/.exec(String(qid));
+    if (match && ymIndex(match[1]) != null) {
+      return { first: match[1], last: addMonths(match[1], 5) as string };
+    }
+  }
+  const first = runDate ? addMonths(runDate.slice(0, 7), 1) : null;
+  return first ? { first, last: addMonths(first, 5) as string } : null;
+};
+
+export type DecisionTiming = {
+  peakMonth: string | null;
+  deadlineMonth: string | null;
+  leadMonths: number | null;
+  /** The deadline is on or before the month the report was issued. */
+  overdue: boolean;
+};
+
+/**
+ * The decision-point rule, in one place (interpreter/decisions.py's
+ * OVERDUE_LABEL): the deadline is the peak month less the hazard's lead time,
+ * and a deadline on or before the month the report was issued has passed, so
+ * the decision is "now". The home page, the country page and the report all
+ * call this, so the three cannot disagree.
+ */
+export const decisionTiming = (
+  deadlineMonth?: string | null,
+  leadTimeMonths?: number | null,
+  issuedMonth?: string | null
+): DecisionTiming => {
+  const deadlineIdx = ymIndex(deadlineMonth);
+  const lead =
+    typeof leadTimeMonths === "number" && Number.isFinite(leadTimeMonths)
+      ? leadTimeMonths
+      : null;
+  const issuedIdx = ymIndex(issuedMonth);
+  return {
+    deadlineMonth: deadlineIdx == null ? null : ymFromIndex(deadlineIdx),
+    peakMonth: deadlineIdx != null && lead != null ? ymFromIndex(deadlineIdx + lead) : null,
+    leadMonths: lead,
+    overdue: deadlineIdx != null && issuedIdx != null && deadlineIdx <= issuedIdx,
+  };
+};
+
+/** The decision box's label: "Decision point: now" or "Decision point: March 2027". */
+export const decisionLabel = (t: DecisionTiming): string | null => {
+  if (t.overdue) return "Decision point: now";
+  if (!t.deadlineMonth) return null;
+  return `Decision point: ${monthLabel(t.deadlineMonth)}`;
+};
+
+/** The line explaining the date, or null when it cannot be stated. */
+export const decisionExplanation = (t: DecisionTiming, hazardWord: string): string | null => {
+  if (!t.peakMonth || t.leadMonths == null) return null;
+  const peak = monthLabel(t.peakMonth);
+  const months = `${t.leadMonths} month${t.leadMonths === 1 ? "" : "s"}`;
+  if (t.overdue) {
+    return `Peak expected ${peak}. With ${months} needed to prepare, preparation should already be under way.`;
+  }
+  const hazard = hazardWord.charAt(0).toUpperCase() + hazardWord.slice(1);
+  return `Peak expected ${peak}. ${hazard} responses need about ${months} to prepare, so ${monthLabel(t.deadlineMonth)} is the last month to decide.`;
+};
+
+/** Up to `n` sentences of a paragraph (a sentence ends ". " / "! " / "? "). */
+export const firstSentences = (text?: string | null, n = 2): string => {
+  const s = String(text ?? "").trim();
+  if (!s) return "";
+  // A sentence ends at . ! or ? followed by whitespace (or the end), so a
+  // decimal point ("6.5 million") never splits one.
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < s.length && out.length < n; i += 1) {
+    if (".!?".includes(s[i]) && (i + 1 === s.length || /\s/.test(s[i + 1]))) {
+      out.push(s.slice(start, i + 1).trim());
+      start = i + 1;
+    }
+  }
+  if (out.length < n && start < s.length) out.push(s.slice(start).trim());
+  return out.join(" ");
+};

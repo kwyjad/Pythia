@@ -14,10 +14,11 @@ import { useEffect, useRef, useState } from "react";
 
 export type NavLink = { href: string; label: string };
 
-// Interim targets: prompt 2 moves "This month's forecast" to "/", prompt 4
-// merges the track record pages, prompt 5 replaces /about.
+// Interim targets: prompt 4 merges the track record pages, prompt 5 replaces
+// /about. "This month's forecast" is the home page; the full report it links
+// to (/interpreter) stays in the More menu.
 export const NAV_LINKS: NavLink[] = [
-  { href: "/interpreter", label: "This month's forecast" },
+  { href: "/", label: "This month's forecast" },
   { href: "/countries", label: "Countries" },
   { href: "/questions", label: "All forecasts" },
   { href: "/performance", label: "Track record" },
@@ -25,7 +26,8 @@ export const NAV_LINKS: NavLink[] = [
 ];
 
 export const MORE_LINKS: NavLink[] = [
-  { href: "/", label: "Run summary" },
+  { href: "/interpreter", label: "Full forecast report" },
+  { href: "/run-summary", label: "Run summary" },
   { href: "/hs-triage", label: "Scan and break check" },
   { href: "/resolver", label: "Data sources" },
   { href: "/sibyl", label: "Deep research" },

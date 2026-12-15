@@ -262,6 +262,7 @@ export type QuestionsResponse = {
     regime_change_level?: number | null;
     status?: string | null;
     wording?: string | null;
+    track?: number | null;
   }>;
 };
 
@@ -966,4 +967,51 @@ export type SibylFailureRates = {
   labels: string[];
   classes: Record<string, SibylFailureSummary>;
   pooled: SibylFailureSummary | null;
+};
+
+// ---------------------------------------------------------------------------
+// /v1/interpreter/country_outlook and /v1/performance/hazard_verdicts (Dec 2026)
+// ---------------------------------------------------------------------------
+
+export type CountryOutlookRow = {
+  question_id: string;
+  iso3?: string | null;
+  hazard_code: string;
+  metric: string;
+  score_family?: string | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  // exp(log_ev_ratio): the forecast's expected impact as a multiple of the
+  // country's usual level. Null where it cannot be stated (yes/no forecasts,
+  // a usual level too small to divide by).
+  usual_level_ratio?: number | null;
+  direction?: "worsen" | "level" | "ease" | null;
+  peak_month?: string | null;
+  p50_peak?: number | null;
+  p90_peak?: number | null;
+  baserate_p50_peak?: number | null;
+};
+
+export type CountryOutlookResponse = {
+  iso3: string | null;
+  run_id: string | null;
+  rows: CountryOutlookRow[];
+  flag_history: Array<{ run_id: string | null; hs_run_id: string | null; flagged: string[] }>;
+};
+
+export type HazardVerdict = {
+  hazard_code: string;
+  n_questions: number;
+  skill: number | null;
+  recent_skill?: number | null;
+  earlier_skill?: number | null;
+  verdict: string;
+};
+
+export type HazardVerdictsResponse = {
+  n_checked: number;
+  hazards: HazardVerdict[];
+  score_type?: string;
+  score_family?: string;
+  min_questions?: number;
 };
