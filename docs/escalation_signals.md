@@ -980,3 +980,21 @@ month covered by the signal. On the canonical DB of 15 Dec 2026:
 Every stopping rule asks for 10 episodes of each event, so none of these signals can be judged
 yet, which is what the results above already said in words. The neighbour and CrisisWatch counts
 are lower because their coverage misses some of the countries where the episodes fell.
+
+## Register decisions (14 Dec 2026)
+
+The owner approved the stopping rules of the five escalation-signal entries above (ACLED event
+features, neighbour violence, drought and food stress, conflictforecast.org history, CrisisWatch
+history), counted in episodes. Each reads "wait": no signal has 10 episodes of each event in the
+months it covers. The expected decision is no production use unless that count is reached; the
+long-history split (#1075) may reopen it.
+
+The clean retest of the ReliefWeb early sources ran on 15 Dec 2026 (backfill run 49504489167):
+fetch coverage reached 100% of at-risk onset rows, and no source caught more onsets than the
+pool (best: OCHA conflict reports in the level month, -9% recall, 90% interval -27% to +9%, 29
+episodes). Every source was below the pool on escalation. `early_signal_onset_watch` reads
+"decide now"; its rule says close the item.
+
+Beside these, `rc_conditional_reference` was closed without promotion: -0.0007 RPS against
+`ref_pool` on 151 pairs, no gain on break months (-0.0005, -0.0025 to +0.0018), and the RC flag
+does not separate outcomes (14.4% upward moves after an upward flag against 13.0% expected).

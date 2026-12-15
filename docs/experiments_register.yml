@@ -25,7 +25,8 @@
 #     kind arm_column     - unpaired: the primary aggregate's score per question by arm
 #     kind paired_models  - paired: model a minus model b on the same (question, horizon)
 #     kind paired_suffix  - paired: every member <m><suffix_a> minus <m><suffix_b>
-#     kind lane           - paired: <model>__lane_<variant> minus <model>
+#     kind lane           - paired: <model>__lane_<variant> minus <model> (vs_variant: minus another
+#                           lane of the model; vs_model: minus that model, e.g. __ext_ref_pool_v2)
 #     kind count_sql      - arm counts only; the difference is judged in the named file
 #     kind paired_sql     - paired: SQL returning (unit, a_score, b_score); stamped_sql counts
 #                           the treatment's own rows while outcomes are still unresolved
@@ -55,6 +56,7 @@ not_experiments:
   PYTHIA_PROMPT_LANES_MAX_USD: "Spend cap for the lanes, not an arm."
   PYTHIA_PROMPT_LANES_EXPLORE_USD: "Spend cap for lanes with no hindcast evidence of their own (the lane gate's explore budget, prompt 10b), not an arm."
   PYTHIA_RC_SHADOW_MAX_USD: "Spend cap for the RC shadow arm, not an arm."
+  PYTHIA_HAZ_BACKCAST_EXTRACTION_SHARE: "The backcast's extraction-budget share for one dispatch; a budget, not an arm."
   PYTHIA_ADVICE_FAMILY_CARRYOVER: "How advice is rendered in the advice arm; part of calibration_advice_arm's treatment."
 
 experiments:
@@ -487,7 +489,7 @@ experiments:
 
   - id: sibyl_conflict_vs_reference
     title: Sibyl against the reference pool on conflict deaths (proposal)
-    status: planned
+    status: running
     hypothesis: Sibyl's conflict-death forecasts are no worse than the reference pool, so a blend of the two would improve the published figure.
     origin: Conflict batch 4, Part F (pythia/tools/sibyl_conflict_check.py)
     scope: {hazard: ACE, metric: FATALITIES, track: both}
@@ -500,8 +502,8 @@ experiments:
     stopping_rule:
       min_n_per_arm: 20
       early: null
-      review_by: "2027-03-15"
-      proposed: true
+      review_by: "2027-01-11"
+      proposed: false
       note: >-
         On 4 Dec 2026, 15 resolved questions (21 pairs): Sibyl 0.0470 against the
         reference pool 0.0495, -0.0025 [-0.0324, +0.0223]; against the published
@@ -511,9 +513,57 @@ experiments:
         not a change: level so far, keep the present mix; at 20 questions decide
         between blending Sibyl into the published conflict figure and moving its
         conflict slots to drought (if it is then entirely worse).
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Decision rule (owner, 14 Dec 2026), judged at the 11 January 2027 scoring: if Sibyl
+        alone has a 90% interval entirely above zero against the pool (this entry against
+        __ext_ref_pool, sibyl_conflict_vs_ref_pool_v2 against the published anchor) AND the
+        50/50 blend does not beat the pool (pythia/tools/sibyl_conflict_check.py), move
+        Sibyl's conflict slots to drought: SIBYL_FLOOR_PER_HAZARD ACE 4 to 2,
+        SIBYL_CAP_PER_HAZARD ACE 7 to 3 and DR 3 to 6, keeping the 2 ACE controls. If the
+        blend beats the pool, register a shadow blend; do not publish it. No selection
+        setting changes before that scoring. Pairs Sibyl's score with the reference on
+        the question's forecast of record (run-less references, #1088).
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "running; judged at the 11 January 2027 scoring under the rule in the note", commit: null}
     evidence: backfill
     measure: {kind: paired_models, a: sibyl, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
+
+  - id: sibyl_conflict_vs_ref_pool_v2
+    title: Sibyl against reference pool v2, the published conflict anchor
+    status: running
+    hypothesis: Sibyl's conflict-death forecasts are no worse than the reference pool, so a blend of the two would improve the published figure.
+    origin: Conflict batch 4, Part F (pythia/tools/sibyl_conflict_check.py)
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    unit: paired question
+    arms: {model_name: [sibyl, __ext_ref_pool_v2]}
+    flag: {name: null, production: null}
+    first_run: {date: "2026-07-15", run_id: null}
+    metric: rps
+    comparison: sibyl minus __ext_ref_pool_v2
+    stopping_rule:
+      min_n_per_arm: 20
+      early: null
+      review_by: "2027-01-11"
+      proposed: false
+      note: >-
+        On 4 Dec 2026, 15 resolved questions (21 pairs): Sibyl 0.0470 against the
+        reference pool 0.0495, -0.0025 [-0.0324, +0.0223]; against the published
+        anchored figure +0.0014 [-0.0248, +0.0225]; a 50/50 blend of Sibyl and the
+        pool 0.0413, -0.0082 [-0.0241, +0.0043]. On 8 break months Sibyl did better
+        than the pool (too few to call). Cost about USD 1.29 a question. Proposal,
+        not a change: level so far, keep the present mix; at 20 questions decide
+        between blending Sibyl into the published conflict figure and moving its
+        conflict slots to drought (if it is then entirely worse).
+        Decision rule (owner, 14 Dec 2026), judged at the 11 January 2027 scoring: if Sibyl
+        alone has a 90% interval entirely above zero against the pool (this entry against
+        __ext_ref_pool, sibyl_conflict_vs_ref_pool_v2 against the published anchor) AND the
+        50/50 blend does not beat the pool (pythia/tools/sibyl_conflict_check.py), move
+        Sibyl's conflict slots to drought: SIBYL_FLOOR_PER_HAZARD ACE 4 to 2,
+        SIBYL_CAP_PER_HAZARD ACE 7 to 3 and DR 3 to 6, keeping the 2 ACE controls. If the
+        blend beats the pool, register a shadow blend; do not publish it. No selection
+        setting changes before that scoring. Pairs Sibyl's score with the reference on
+        the question's forecast of record (run-less references, #1088).
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "running; judged at the 11 January 2027 scoring under the rule in the note", commit: null}
+    evidence: backfill
+    measure: {kind: paired_models, a: sibyl, b: __ext_ref_pool_v2, score_type: crps, hazard: ACE, metric: FATALITIES}
 
   - id: ace_baseline_routing
     title: Uncertainty routing of conflict-death questions to Track 1 (date-gated from the 13 January 2027 run)
@@ -669,7 +719,7 @@ experiments:
     unit: paired question
     arms: {column: "computed in shadow by pythia.tools.departure_weight; no forecast is written"}
     flag: null
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-11", run_id: null, note: "first_run corrected 14 Dec 2026: #1075 merged on 15 Dec 2026; the calibration chain (compute_calibration_pythia.yml, departure_weight --variants none) first runs it after the Resolver Update of 11 Jan 2027"}
     metric: rps
     comparison: "rule minus the fixed blend and minus ref_pool_v2, leave one target month out, all months, breaks and stays, per track (departure_weight.md in the calibration chain diagnostics)"
     stopping_rule:
@@ -700,7 +750,7 @@ experiments:
     unit: country-month
     arms: {column: "early_signals_clean rows clean:rw_* (rate ratio and presence flag) against the pool, kinds onset, escalation, break, up2"}
     flag: null
-    first_run: {date: "2026-12-15", run_id: null}
+    first_run: {date: "2026-12-15", run_id: "49504489167", note: "checked 14 Dec 2026: the date is right; #1078 merged at 08:59 UTC on 15 Dec 2026 and Escalation Features Backfill run 49504489167 (09:08 UTC, at that commit) wrote the clean test (early_signals_clean.md)"}
     metric: recall_at_15
     comparison: "signal recall minus pool recall at 15 alerts a month, 90% country-resampling interval, on every country ACLED can cover (early_signals.covered_countries), a row counting only where its region's coverage had started; Brier skill against the pool recalibrated the same way; the biased figure beside it"
     stopping_rule:
@@ -708,7 +758,7 @@ experiments:
       early: null
       review_by: "2027-03-15"
       proposed: false
-      note: "A watch item, not a use: nothing reads these signals in production. Prompt 13: the clean backfill reads every covered country (about 250), a new country in one paged query, at most 800 ReliefWeb calls a run, in the monthly Resolver Update and in escalation_features_backfill.yml (parts=early); the test is judged only once 95% of at-risk country-months carry a reading. If an onset recall gain survives with its interval clear of zero on the clean set, propose adding the sources to the escalation screen's inputs and showing them in the conflict prompt for Track 2; if not, close the item. On 8 Dec 2026 the canonical DB held readings for the old set's 61 countries only, so the clean test was not yet judged."
+      note: "A watch item, not a use: nothing reads these signals in production. Prompt 13: the clean backfill reads every covered country (about 250), a new country in one paged query, at most 800 ReliefWeb calls a run, in the monthly Resolver Update and in escalation_features_backfill.yml (parts=early); the test is judged only once 95% of at-risk country-months carry a reading. If an onset recall gain survives with its interval clear of zero on the clean set, propose adding the sources to the escalation screen's inputs and showing them in the conflict prompt for Track 2; if not, close the item. On 8 Dec 2026 the canonical DB held readings for the old set's 61 countries only, so the clean test was not yet judged. First clean result (run 49504489167, 15 Dec 2026): fetch coverage 100% of at-risk onset rows, and no source beats the pool on onset (best clean:rw_ocha_conflict_level_any -9% recall [-27%, +9%], 29 episodes); every escalation signal is below the pool. The rule says close the item; the owner decides."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backtest
     measure:
@@ -812,6 +862,28 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_dated, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_dated_opus
+    title: Lane ace_dated on the ensemble's Claude member, Track 1, against ref_pool_v2
+    status: running
+    hypothesis: Grouping the evidence by whether ACLED has already counted it stops a strong member treating old violence as news, so the lane is not worse than ref_pool_v2, the anchor Fred publishes.
+    origin: Conflict forecasting batch 3 (prompt variants); live on Track 1 from prompt 13 (8 Dec 2026)
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_dated", "__ext_ref_pool_v2"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2026-12-13", run_id: fc_1797159083}
+    metric: rps
+    comparison: lane minus __ext_ref_pool_v2 on the same question and horizon (the question's forecast of record), all months, with break months as the check (diff_breaks); lane minus the same member's ace_v2b lane in prompt_lanes.csv
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Registered 14 Dec 2026: live since the 13 Dec 2026 run (fc_1797159083: 588 member rows on 14 questions), one of the two lanes the Track 1 restriction keeps (every fitted Track 1 member weight is below 0.15), but no entry claimed it. Judged like the other lanes: on all months and on break months against ref_pool_v2 (lane_selection.combined_gate; prompt_lanes.csv gate columns). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "registered; judged on all months and break months against ref_pool_v2", commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_dated, vs_model: __ext_ref_pool_v2, provider: anthropic, track: 1, score_type: crps}
 
   - id: ace_hitrates_flash
     title: Lane ace_hitrates (what a CrisisWatch tag and an outside forecast have been worth), flash model
@@ -1327,7 +1399,7 @@ experiments:
     unit: paired question
     arms: {model_name: [__ext_nowcast_pool, __ext_ref_pool]}
     flag: {name: null, production: null}
-    first_run: {date: "2026-12-11", run_id: null}
+    first_run: {date: "2027-02-11", run_id: null}
     metric: rps
     comparison: __ext_nowcast_pool minus __ext_ref_pool
     stopping_rule:
@@ -1339,7 +1411,8 @@ experiments:
         No backtest is possible: the database held no event dates or ACLED
         timestamps before Dec 2026. Partial-month snapshots are stored from the
         Resolver Update of 11 Dec 2026; the first scored pairs are the January
-        2027 windows. Report separately the months whose count rose a bucket.
+        2027 windows, scored by the round of 11 Feb 2027 (first_run corrected 14 Dec 2026).
+        Report separately the months whose count rose a bucket.
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: paired_models, a: __ext_nowcast_pool, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
@@ -1353,7 +1426,7 @@ experiments:
     unit: paired question
     arms: {model_name: [__ext_nowcast_pool, __ext_ref_pool_v2]}
     flag: {name: null, production: null}
-    first_run: {date: "2026-12-11", run_id: null}
+    first_run: {date: "2027-02-11", run_id: null}
     metric: rps
     comparison: __ext_nowcast_pool minus __ext_ref_pool_v2 (all months decide; break months a check, prompt 13)
     stopping_rule:
@@ -1374,8 +1447,13 @@ experiments:
         and picks v1 (break loss 0.0038 a month against a 0.0072 gain). The
         nowcast's backtest is optimistic (ACLED keeps no vintages; the day-12
         count is today's count of events dated by the 12th), so only live pairs
-        decide. Nothing changes in production on its own.
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        decide. Nothing changes in production on its own. Decision recorded 14 Dec 2026:
+        one-scale reading, v1 chosen; judged on all months, the break-month check kept as
+        the watch. First rows: no resolved question has a nowcast dated on or before its
+        forecast (the first snapshot is the 11 Dec 2026 Resolver Update), so the first
+        scored pairs are the 13 Dec 2026 run's January 2027 windows, written by the
+        scoring round of 11 Feb 2027.
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "one-scale reading, v1 chosen (nowcast_backtest.choose on all months); judged on all months, the break-month check kept as the watch", commit: null}
     evidence: live
     measure: {kind: paired_models, a: __ext_nowcast_pool, b: __ext_ref_pool_v2, score_type: crps, hazard: ACE, metric: FATALITIES}
 
@@ -1412,7 +1490,7 @@ experiments:
 
   - id: rc_conditional_reference
     title: Reference pool tilted by what the production RC flag has been worth
-    status: running
+    status: decided
     hypothesis: Tilting the reference pool by the fitted, shrunk move distribution of the question's RC flag lowers RPS against the untilted pool.
     origin: Conflict batch 2, Part C (pythia/tools/rc_transition.py)
     scope: {hazard: ACE, metric: FATALITIES, track: both}
@@ -1426,14 +1504,20 @@ experiments:
       min_n_per_arm: 60
       early: null
       review_by: "2027-04-15"
-      proposed: true
+      proposed: false
       note: >-
         Each question's tilt is fitted on outcomes known before its forecast, so
         retroactive scores are honest. On 27 Nov 2026 an upward flag was followed
         by an upward move in 14.4% of 97 cases against 13.0% expected
         (+1.5 points, 90% interval -3.4 to +8.3): the flag does not yet separate
         outcomes, and the shrinkage keeps the tilt near zero.
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Decision (14 Dec 2026, closed, not promoted): -0.0007 RPS against ref_pool on 151
+        pairs (90% interval -0.0013 to -0.0001), no gain on break months (-0.0005 [-0.0025,
+        +0.0018]); the RC flag does not separate outcomes (14.4% against 13.0% expected);
+        and ref_pool_v2, not ref_pool, is the published anchor, so a gain over ref_pool is
+        not a gain over what Fred publishes. __ext_rc_conditional stays scored. Reopen only
+        if the flag starts to separate outcomes (rc_transition, rc_movement).
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "closed, not promoted", commit: null}
     evidence: live
     measure: {kind: paired_models, a: __ext_rc_conditional, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
 
@@ -1594,7 +1678,7 @@ experiments:
       min_n_per_arm: 10
       early: null
       review_by: "2027-03-15"
-      proposed: true
+      proposed: false
       note: >-
         Backfilled 5 Dec 2026 (2.93 million events). Result: no feature catches more episodes than
         the pool; on onset armed actors and civilian targeting add about one per cent of Brier beside
@@ -1602,7 +1686,12 @@ experiments:
         revises events and keeps no vintages, so the backtest reads today's version of every
         month and is optimistic. A signal is judged only with 10 or more episodes in the months
         it covers; strict onsets from 2024 number 4 and major escalations 9.
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Stopping rule approved 14 Dec 2026 (measure: episodes, the smaller of onsets and major
+        escalations in the months the feature covers). Decision expected: no production use
+        unless 10 or more episodes of an event fall in the months the feature covers; the
+        long-history split of #1075 (escalation_signals --history extended --split long) may
+        reopen it.
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
     evidence: backfill
     measure:
       kind: episodes
@@ -1628,13 +1717,18 @@ experiments:
       min_n_per_arm: 10
       early: null
       review_by: "2027-03-15"
-      proposed: true
+      proposed: false
       note: >-
         Land borders from Natural Earth 1:50m (322 pairs; no maritime neighbours). On the canonical
         DB of 5 Dec 2026, after the ACLED backfill, every neighbour measure caught fewer episodes than
         the pool; deaths near the border added +0.013 Brier skill on escalation with an interval
         crossing zero (docs/escalation_signals.md, prompt 8).
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Stopping rule approved 14 Dec 2026 (measure: episodes, the smaller of onsets and major
+        escalations in the months the feature covers). Decision expected: no production use
+        unless 10 or more episodes of an event fall in the months the feature covers; the
+        long-history split of #1075 (escalation_signals --history extended --split long) may
+        reopen it.
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
     evidence: backfill
     measure:
       kind: episodes
@@ -1660,13 +1754,18 @@ experiments:
       min_n_per_arm: 10
       early: null
       review_by: "2027-03-15"
-      proposed: true
+      proposed: false
       note: >-
         From data Fred already holds. Fred holds no food price index (the WFP market-monitor alert
         from HDX Signals stands in) and no source on pastoral populations, so the pastoral cut is not
         made. FEWS NET projections are stored without the date they were issued, so a projection
         about month T is assumed known from the 1st of T-3 and that signal's backtest is optimistic.
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Stopping rule approved 14 Dec 2026 (measure: episodes, the smaller of onsets and major
+        escalations in the months the feature covers). Decision expected: no production use
+        unless 10 or more episodes of an event fall in the months the feature covers; the
+        long-history split of #1075 (escalation_signals --history extended --split long) may
+        reopen it.
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
     evidence: backfill
     measure:
       kind: episodes
@@ -1693,12 +1792,17 @@ experiments:
       min_n_per_arm: 10
       early: null
       review_by: "2027-03-15"
-      proposed: true
+      proposed: false
       note: >-
         The provider publishes no archive of issues, only a panel per file; the first import's
         older periods are the file's own statement of its past (backfilled = TRUE), so their
         backtest is optimistic. Needs the backfill (escalation_features_backfill.yml, parts=cf).
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Stopping rule approved 14 Dec 2026 (measure: episodes, the smaller of onsets and major
+        escalations in the months the feature covers). Decision expected: no production use
+        unless 10 or more episodes of an event fall in the months the feature covers; the
+        long-history split of #1075 (escalation_signals --history extended --split long) may
+        reopen it.
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
     evidence: backfill
     measure:
       kind: episodes
@@ -1754,11 +1858,16 @@ experiments:
       min_n_per_arm: 10
       early: null
       review_by: "2027-03-15"
-      proposed: true
+      proposed: false
       note: >-
         Needs the owner to run the history mode once on the Mac
         (bash scripts/refresh_crisiswatch_local.sh history 2021-12:2026-10).
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+        Stopping rule approved 14 Dec 2026 (measure: episodes, the smaller of onsets and major
+        escalations in the months the feature covers). Decision expected: no production use
+        unless 10 or more episodes of an event fall in the months the feature covers; the
+        long-history split of #1075 (escalation_signals --history extended --split long) may
+        reopen it.
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
     evidence: backfill
     measure:
       kind: episodes
@@ -2009,7 +2118,7 @@ experiments:
     unit: paired question
     arms: {model_name: [__ext_dr_event_ref, __ext_climatology]}
     flag: {name: null, production: null}
-    first_run: {date: "2026-12-11", run_id: null}
+    first_run: {date: "2027-01-11", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026 (after the 11 Dec scoring and 13 Dec forecast), and score_baselines (compute_scores.yml) first writes these rows in the scoring round after the Resolver Update of 11 Jan 2027"}
     metric: brier
     comparison: __ext_dr_event_ref minus __ext_climatology
     stopping_rule:
@@ -2036,7 +2145,7 @@ experiments:
     unit: paired question
     arms: {model_name: [__ext_tc_event_ref, __ext_climatology]}
     flag: {name: null, production: null}
-    first_run: {date: "2026-12-11", run_id: null}
+    first_run: {date: "2027-01-11", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026 (after the 11 Dec scoring and 13 Dec forecast), and score_baselines (compute_scores.yml) first writes these rows in the scoring round after the Resolver Update of 11 Jan 2027"}
     metric: brier
     comparison: __ext_tc_event_ref minus __ext_climatology
     stopping_rule:
@@ -2058,7 +2167,7 @@ experiments:
     unit: paired question
     arms: {model_name: [__ext_phase3_proj, __ext_climatology]}
     flag: {name: null, production: null}
-    first_run: {date: "2026-12-11", run_id: null}
+    first_run: {date: "2027-01-11", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026 (after the 11 Dec scoring and 13 Dec forecast), and score_baselines (compute_scores.yml) first writes these rows in the scoring round after the Resolver Update of 11 Jan 2027"}
     metric: rps
     comparison: __ext_phase3_proj minus __ext_climatology
     stopping_rule:
@@ -2080,7 +2189,7 @@ experiments:
     unit: paired question
     arms: {model_name: [ensemble_anchored_bin_v1, ensemble_bayesmc_v2]}
     flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026, after the 13 Dec forecast; forecaster._maybe_write_event_anchored (PYTHIA_EVENT_ANCHORED=1) first writes these rows in the forecast of 13 Jan 2027"}
     metric: brier
     comparison: ensemble_anchored_bin_v1 minus ensemble_bayesmc_v2
     stopping_rule:
@@ -2102,7 +2211,7 @@ experiments:
     unit: paired question
     arms: {model_name: [track2_anchored_bin_v1, track2_flash]}
     flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026, after the 13 Dec forecast; forecaster._maybe_write_event_anchored (PYTHIA_EVENT_ANCHORED=1) first writes these rows in the forecast of 13 Jan 2027"}
     metric: brier
     comparison: track2_anchored_bin_v1 minus track2_flash
     stopping_rule:
@@ -2124,7 +2233,7 @@ experiments:
     unit: paired question
     arms: {model_name: [ensemble_anchored_bin_v1, ensemble_bayesmc_v2]}
     flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026, after the 13 Dec forecast; forecaster._maybe_write_event_anchored (PYTHIA_EVENT_ANCHORED=1) first writes these rows in the forecast of 13 Jan 2027"}
     metric: brier
     comparison: ensemble_anchored_bin_v1 minus ensemble_bayesmc_v2
     stopping_rule:
@@ -2146,7 +2255,7 @@ experiments:
     unit: paired question
     arms: {model_name: [track2_anchored_bin_v1, track2_flash]}
     flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026, after the 13 Dec forecast; forecaster._maybe_write_event_anchored (PYTHIA_EVENT_ANCHORED=1) first writes these rows in the forecast of 13 Jan 2027"}
     metric: brier
     comparison: track2_anchored_bin_v1 minus track2_flash
     stopping_rule:
@@ -2168,7 +2277,7 @@ experiments:
     unit: paired question
     arms: {model_name: [track2_anchored_p3_v1, track2_flash]}
     flag: {name: PYTHIA_EVENT_ANCHORED, production: "1"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null, note: "first_run corrected 14 Dec 2026: the code merged on 15 Dec 2026, after the 13 Dec forecast; forecaster._maybe_write_event_anchored (PYTHIA_EVENT_ANCHORED=1) first writes these rows in the forecast of 13 Jan 2027"}
     metric: rps
     comparison: track2_anchored_p3_v1 minus track2_flash
     stopping_rule:
@@ -2251,7 +2360,7 @@ experiments:
     unit: country-month
     arms: {model_name: [__ext_dr_event_ref, __ext_climatology]}
     flag: {name: PYTHIA_EVENT_REF_VERSION, production: null}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-11", run_id: null, note: "first_run corrected 14 Dec 2026: #1076 merged on 15 Dec 2026 (after the 11 Dec scoring and 13 Dec forecast), and score_baselines (compute_scores.yml) first writes these rows in the scoring round after the Resolver Update of 11 Jan 2027 (drought version 3 is event_reference.DEFAULT_VERSION)"}
     metric: brier
     comparison: __ext_dr_event_ref minus __ext_climatology on resolved production questions
     stopping_rule:
