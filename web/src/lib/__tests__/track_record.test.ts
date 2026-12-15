@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   DASHBOARD_ENSEMBLE,
+  FORECAST_TYPES,
+  homeCardRows,
   VERDICT_BAND,
   VERDICT_MIN_QUESTIONS,
   callLabel,
@@ -83,6 +85,21 @@ const paired = (fred: number, usual: number, q: number) => ({
   paired_usual_sum: usual * q,
   paired_usual_cells: q,
   paired_usual_questions: q,
+});
+
+describe("home card", () => {
+  it("lists every judged report-card row, seven of eight here, Conflict deaths included", () => {
+    // Every forecast type judged except displacement, which is too early.
+    const rows = FORECAST_TYPES.map((t) =>
+      month("2026-09", t.hazard, t.metric, paired(0.2, 0.3, t.key === "ace_pa" ? 5 : 40)),
+    );
+    const card = reportCard(rows);
+    const judged = card.filter((r) => r.verdict !== "Too early");
+    expect(judged).toHaveLength(7);
+    const home = homeCardRows(rows);
+    expect(home.map((r) => r.type.key)).toEqual(judged.map((r) => r.type.key));
+    expect(home.map((r) => r.type.key)).toContain("ace_fat");
+  });
 });
 
 describe("report card and summary sentence", () => {

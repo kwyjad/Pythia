@@ -263,17 +263,12 @@ export function reportCard(byMonth: MonthSumRow[]): ReportCardRow[] {
   });
 }
 
-/** The most report-card rows the home page's track-record card lists. */
-export const HOME_CARD_MAX_ROWS = 6;
-
-/** The home page's track-record card: the report card's own rows (same
- *  forecast types, verdicts and counts), leaving out "Too early", in the
- *  report card's order, at most HOME_CARD_MAX_ROWS. One verdict engine for
- *  both pages (Dec 2026 post-redesign review). */
+/** The home page's track-record card: every report-card row (same forecast
+ *  types, verdicts and counts) except "Too early", in the report card's
+ *  order. No cap: a cap of six dropped the seventh judged row, Conflict
+ *  deaths, from the home page. One verdict engine for both pages. */
 export function homeCardRows(byMonth: MonthSumRow[]): ReportCardRow[] {
-  return reportCard(byMonth)
-    .filter((r) => r.verdict !== "Too early")
-    .slice(0, HOME_CARD_MAX_ROWS);
+  return reportCard(byMonth).filter((r) => r.verdict !== "Too early");
 }
 
 const joinWords = (items: string[]): string =>
