@@ -83,13 +83,21 @@ RW_CONFLICT_TERMS = ("fighting", "clashes", "attack", "attacks", "armed", "shell
                      "airstrikes", "violence", "insecurity", "hostilities")
 RW_IOM_TITLE_TERMS = ('"emergency tracking"', '"event tracking"', "ETT", '"flash report"', '"DTM flash"')
 FIRMS_API = "https://firms.modaps.eosdis.nasa.gov/api/area/csv"
-FIRMS_DAYS_PER_CALL = 10
+#: The FIRMS area API accepts a day range of 1 to 5 per request and answers
+#: HTTP 400 "Invalid day range. Expects [1..5]." to anything longer: at 10,
+#: the first backfill (15 Dec 2026) read none of 36,085 country-months.
+FIRMS_DAYS_PER_CALL = 5
 FIRMS_NRT_DAYS = 60
 CELL_DEG = 0.5
 CONFLICT_LOOKBACK = 6
 AVG_DAYS = 365
 FORECAST_DAY = 13
 REQUEST_PAUSE_SEC = 0.5
+#: Pause between FIRMS requests. FIRMS allows 5,000 transactions per 10
+#: minutes; at 0.15 s plus the request's own latency a run stays under half
+#: of that, and a backfill of some 235,000 requests takes about half as long
+#: as at the ReliefWeb pause.
+FIRMS_PAUSE_SEC = 0.15
 #: Countries read: any with this many ACLED deaths in a year (the conflict
 #: countries; the rest have no conflict to anticipate).
 MIN_YEARLY_DEATHS = 25
@@ -320,7 +328,7 @@ def parse_firms_csv(text: str) -> List[Tuple[float, float, date]]:
 
 def fetch_firms_month(con, iso3: str, ym: str, *, key: str, source: str = "MODIS",
                       get: Optional[GetFn] = None, today: Optional[date] = None,
-                      pause: float = REQUEST_PAUSE_SEC) -> Optional[int]:
+                      pause: float = FIRMS_PAUSE_SEC) -> Optional[int]:
     """Fire detections of one month in the country's conflict cells (the cells
     of the six months up to that month), stored per cell. None when the
     country has no conflict cells or the read failed (logged)."""
