@@ -192,6 +192,11 @@ def _shape_full(row: Dict[str, Any]) -> Dict[str, Any]:
             _name_attention_entries(content_resolved)
             _stamp_scoring_notes(content_resolved, figures)
             _stamp_lead_times(content_resolved, figures)
+            # A stored report whose action repeats "the decision is overdue"
+            # beside the generated decision point (Dec 2026 review).
+            from interpreter.decisions import strip_overdue_from_content  # noqa: PLC0415
+
+            strip_overdue_from_content(content_resolved)
         except Exception:  # noqa: BLE001 - serve the raw content over a 500
             logger.exception("interpreter content resolution failed")
             content_resolved = content

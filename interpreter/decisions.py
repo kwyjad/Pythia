@@ -220,3 +220,46 @@ def derived_deadlines(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any
         for r in rows
         if r.get("question_id") and r.get("decision")
     }
+
+
+# The model writes the decision ACTION; whether the decision is overdue is
+# generated beside it ("Decision point: overdue since October 2026"). An
+# action that repeats it prints the same fact twice ("...; the decision is
+# overdue."), so a trailing overdue clause is cut (Dec 2026 post-redesign
+# review). Only a TRAILING clause: a sentence whose subject is the lateness
+# itself is left for the template to prevent, never rewritten.
+_OVERDUE_TAIL = re.compile(
+    r"\s*[;,:\u2014\u2013-]?\s*(?:and\s+)?(?:the\s+|this\s+)?(?:decision|deadline)\s+"
+    r"(?:is|was|has\s+been|are)\s+(?:already\s+|now\s+)?(?:overdue|passed|past)"
+    r"(?:\s+since\s+[A-Z][a-z]+\s+\d{4})?\s*\.?\s*$",
+    re.IGNORECASE,
+)
+_OVERDUE_PAREN = re.compile(r"\s*\((?:already\s+)?overdue[^)]*\)", re.IGNORECASE)
+
+
+def strip_overdue(action: Any) -> Any:
+    """``action`` without a trailing "the decision is overdue" clause, ending
+    in a full stop. Not a string: returned unchanged."""
+    if not isinstance(action, str):
+        return action
+    text = _OVERDUE_PAREN.sub("", action)
+    cut = _OVERDUE_TAIL.sub("", text).rstrip()
+    if cut != text.rstrip() and cut and not cut.endswith((".", "?", "!")):
+        cut += "."
+    return cut if cut else action
+
+
+def strip_overdue_from_content(content: Any) -> int:
+    """Apply ``strip_overdue`` to every entry's ``decision_point.action``;
+    returns how many were changed."""
+    changed = 0
+    if not isinstance(content, dict):
+        return 0
+    for entry in content.get("attention") or []:
+        point = entry.get("decision_point") if isinstance(entry, dict) else None
+        if isinstance(point, dict) and isinstance(point.get("action"), str):
+            new = strip_overdue(point["action"])
+            if new != point["action"]:
+                point["action"] = new
+                changed += 1
+    return changed

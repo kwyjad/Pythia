@@ -565,6 +565,11 @@ def run_interpreter(
         _repair_entry_identity(content, packs.pack_identity(pack))
         derived_decisions = packs.decision_blocks(pack)
         _repair_decision_points(content, derived_decisions)
+        # The report prints whether a decision is overdue beside the action;
+        # the model saying so too prints it twice.
+        from interpreter.decisions import strip_overdue_from_content
+
+        strip_overdue_from_content(content)
 
         evidence = packs.evidence_text(pack) if pack.kind == "current" else ""
         # A combined report with no outcomes behind it is not asked for a

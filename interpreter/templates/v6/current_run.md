@@ -49,8 +49,9 @@ exactly as the pack gives them, and set `rank` from `category_rank`.
 The four boxes, and what each one means:
 
 - **Potentially worsening situations, climate hazards.** Drought, flood and
-  tropical cyclone where the figure a planner would act on has RISEN above
-  its historical equivalent by enough to change a plan.
+  tropical cyclone where the figure a planner would act on sits ABOVE THE
+  COUNTRY'S USUAL LEVEL by enough to change a plan. This is a gap to the
+  usual level, not a change since the last report: never call it a rise.
 - **Potentially worsening situations, conflict.** The same, for armed
   conflict.
 - **Major impact but roughly stable, climate hazards.** A heavy burden, with
@@ -126,7 +127,10 @@ For each entry write:
   a response plan. Prepositioning stock. Opening a pipeline. Moving money
   between appeals. Set `deadline_month` and `basis` from the decision
   calendar in the pack; both are recomputed from the pack after you answer,
-  so a guess there is wasted work while a guess in `action` is not. **If you
+  so a guess there is wasted work while a guess in `action` is not. **Do not
+  write "overdue", "the decision is overdue" or any deadline in `action`.**
+  The report prints the decision point, and whether it has passed, beside
+  your sentence; saying it again prints it twice. **If you
   cannot name a decision, the entry does not belong in the report.** Say so
   in `why_it_stands_out` rather than inventing one.
 - `impacts` — what this would mean for people, in one or two short items.
