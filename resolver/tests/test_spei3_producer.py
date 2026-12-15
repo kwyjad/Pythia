@@ -2138,6 +2138,12 @@ def test_the_release_is_read_off_the_filename():
 #: data so a future change to the band has to argue with the evidence.
 BACKFILL_MEAN_AND_SD = (-0.086, 0.969)
 
+#: The last month that backfill held, and how many rows it held up to it.
+#: Every later consolidated row arrived afterwards, either new or upgraded
+#: from intermediate, so it is not part of what those two figures describe.
+BACKFILL_LAST_MONTH = "2026-05"
+BACKFILL_ROWS = 29625
+
 
 def _release_rows(release: str, values, ym: str = "2026-07"):
     return [
@@ -2152,24 +2158,27 @@ def _release_rows(release: str, values, ym: str = "2026-07"):
 def test_the_committed_feed_matches_the_backfill_it_was_measured_from():
     """The reference the gate compares against, checked against the record.
 
-    Pinned on the CONSOLIDATED rows rather than on the whole file. Those
-    29,625 rows ARE the 2026-09-10 backfill the two figures were measured
-    from, and the file's total moves on every successful producer run — a
-    test asserting it would fail on success, which is the one thing a test
-    must never do.
+    Pinned on the rows the 2026-09-10 backfill MEASURED: consolidated rows
+    up to its last month. Each producer run upgrades the newest intermediate
+    month to consolidated (2026-06 on 2026-10-08, 2026-07 on 2026-11-08,
+    2026-08 on 2026-12-08), so "every consolidated row" grows on every
+    successful run and its mean drifted -0.0865 -> -0.1003 — a test asserting
+    it failed on success. A revision of a month the backfill held would still
+    move these rows, and should still fail here.
     """
 
     rows = spei.read_csv_rows(
         Path(__file__).resolve().parents[2] / "resolver" / "data"
         / "spei3_country_means.csv"
     )
-    consolidated = [
+    measured = [
         r for r in rows
         if spei.row_dataset_type(r) == spei.CDS_DATASET_TYPE_CONSOLIDATED
+        and r["ym"] <= BACKFILL_LAST_MONTH
     ]
-    assert len(consolidated) >= 29625
-    assert len(rows) >= len(consolidated)
-    mean, sd = spei._mean_and_sd([float(r["value"]) for r in consolidated])
+    assert len(measured) == BACKFILL_ROWS
+    assert len(rows) >= len(measured)
+    mean, sd = spei._mean_and_sd([float(r["value"]) for r in measured])
     expected_mean, expected_sd = BACKFILL_MEAN_AND_SD
     assert abs(mean - expected_mean) < 0.01
     assert abs(sd - expected_sd) < 0.01
