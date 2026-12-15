@@ -98,6 +98,18 @@ REQUEST_PAUSE_SEC = 0.5
 #: of that, and a backfill of some 235,000 requests takes about half as long
 #: as at the ReliefWeb pause.
 FIRMS_PAUSE_SEC = 0.15
+#: FIRMS counts one request as one transaction and allows 5,000 in a
+#: 10-minute window; a refused request counts too, so a fetcher that keeps
+#: asking after the limit never sees the window reset. The second backfill
+#: (15 Dec 2026) read 838 country-months, about 5,000 requests, and then
+#: 15,836 refusals. The pacer keeps a run below this many requests in any
+#: window of FIRMS_WINDOW_SEC, and a refusal is waited out, never repeated.
+FIRMS_TX_PER_WINDOW = 4000
+FIRMS_WINDOW_SEC = 600.0
+#: Wait after a refusal, then ask the same country-month again; this many
+#: refusals in a row with no request served stop the run, named.
+FIRMS_REFUSAL_WAIT_SEC = 660.0
+FIRMS_MAX_REFUSALS = 3
 #: Countries read: any with this many ACLED deaths in a year (the conflict
 #: countries; the rest have no conflict to anticipate).
 MIN_YEARLY_DEATHS = 25
@@ -326,12 +338,63 @@ def parse_firms_csv(text: str) -> List[Tuple[float, float, date]]:
     return out
 
 
+class FirmsRefused(RuntimeError):
+    """FIRMS refused the key: the transaction limit, or "Invalid MAP_KEY.",
+    which it also answers while a key is over its limit. Not a failed month:
+    the month is left unread and asked again once the window has passed."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _refusal_kind(status: int, body: str) -> Optional[str]:
+    text = (body or "").lower()
+    if "transaction limit" in text:
+        return "transaction_limit"
+    if "invalid map_key" in text:
+        return "invalid_map_key"
+    if status == 429:
+        return "transaction_limit"
+    return None
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+class FirmsPacer:
+    """Keeps requests below `limit` in any `window` seconds."""
+
+    def __init__(self, limit: int = FIRMS_TX_PER_WINDOW, window: float = FIRMS_WINDOW_SEC):
+        self.limit, self.window = int(limit), float(window)
+        self.sent: List[float] = []
+        self.waited_sec = 0.0
+
+    def before_request(self) -> None:
+        now = _now()
+        self.sent = [t for t in self.sent if now - t < self.window]
+        if len(self.sent) >= self.limit:
+            wait = self.window - (now - self.sent[0]) + 0.5
+            if wait > 0:
+                _sleep(wait)
+                self.waited_sec += wait
+            now = _now()
+            self.sent = [t for t in self.sent if now - t < self.window]
+        self.sent.append(_now())
+
+
 def fetch_firms_month(con, iso3: str, ym: str, *, key: str, source: str = "MODIS",
                       get: Optional[GetFn] = None, today: Optional[date] = None,
-                      pause: float = FIRMS_PAUSE_SEC) -> Optional[int]:
+                      pause: float = FIRMS_PAUSE_SEC, pacer: Optional[FirmsPacer] = None) -> Optional[int]:
     """Fire detections of one month in the country's conflict cells (the cells
     of the six months up to that month), stored per cell. None when the
-    country has no conflict cells or the read failed (logged)."""
+    country has no conflict cells or the read failed (logged). A refusal of
+    the key raises FirmsRefused and logs nothing, so the month stays unread."""
     get = get or _default_get
     today = today or datetime.now(timezone.utc).date()
     cells = conflict_cells_for(con, iso3, ym)
@@ -347,15 +410,23 @@ def fetch_firms_month(con, iso3: str, ym: str, *, key: str, source: str = "MODIS
             n_days = min(FIRMS_DAYS_PER_CALL, (b - day).days + 1)
             url = (f"{FIRMS_API}/{key}/{product}/{box[0]:.2f},{box[1]:.2f},{box[2]:.2f},{box[3]:.2f}/"
                    f"{n_days}/{day.isoformat()}")
+            if pacer is not None:
+                pacer.before_request()
             status, body = get(url, 60.0)
             if status != 200:
+                kind = _refusal_kind(status, body)
+                if kind:
+                    text = body.strip()[:160].replace(key, "<key>") if key else body.strip()[:160]
+                    raise FirmsRefused(kind, f"HTTP {status}: {text!r}")
                 raise RuntimeError(f"HTTP {status}: {body.strip()[:160]!r}")
             for lat, lon, d in parse_firms_csv(body):
                 c = cell_of(lat, lon)
                 if c in cells and a <= d <= b:
                     per_cell[c] = per_cell.get(c, 0) + 1
             day += timedelta(days=n_days)
-            time.sleep(pause)
+            _sleep(pause)
+    except FirmsRefused:
+        raise
     except Exception as exc:  # noqa: BLE001
         msg = repr(exc).replace(key, "<key>") if key else repr(exc)
         try:
@@ -496,6 +567,9 @@ def fetch(con, *, since: Optional[str] = None, sources: Sequence[str] = ("relief
                     months.append(ym)
                     ym = _ym_add(ym, 1)
                 n_read = n_failed = n_no_cells = 0
+                pacer = FirmsPacer()
+                refusals: Dict[str, int] = {}
+                consecutive = 0
                 # Newest months first: a budget-capped backfill reaches the
                 # scored years before the early ones.
                 for ym in reversed(months):
@@ -508,7 +582,34 @@ def fetch(con, *, since: Optional[str] = None, sources: Sequence[str] = ("relief
                         if not conflict_cells_for(con, iso, ym):
                             n_no_cells += 1
                             continue
-                        r = fetch_firms_month(con, iso, ym, key=key, source=src, get=get, today=today)
+                        while True:
+                            try:
+                                r = fetch_firms_month(con, iso, ym, key=key, source=src, get=get,
+                                                      today=today, pacer=pacer)
+                                consecutive = 0
+                                break
+                            except FirmsRefused as exc:
+                                refusals[exc.kind] = refusals.get(exc.kind, 0) + 1
+                                consecutive += 1
+                                if consecutive >= FIRMS_MAX_REFUSALS:
+                                    report["stopped_by"] = f"firms_refused ({exc.kind})"
+                                    LOG.warning("[early-signals] FIRMS refused %d times in a row (%s); "
+                                                "stopping, %s %s and later months stay unread",
+                                                consecutive, exc.kind, iso, ym)
+                                    break
+                                wait = FIRMS_REFUSAL_WAIT_SEC
+                                if deadline:
+                                    left = deadline - time.time()
+                                    if left <= wait:
+                                        report["stopped_by"] = "deadline"
+                                        break
+                                LOG.warning("[early-signals] FIRMS refused (%s) at %s %s; waiting %.0f s",
+                                            exc.kind, iso, ym, wait)
+                                _sleep(wait)
+                                pacer.sent = []
+                                pacer.waited_sec += wait
+                        if report["stopped_by"]:
+                            break
                         if r is None:
                             n_failed += 1
                         else:
@@ -516,7 +617,8 @@ def fetch(con, *, since: Optional[str] = None, sources: Sequence[str] = ("relief
                     if report["stopped_by"]:
                         break
                 report["firms"][src] = {"first_month": first, "months_read": n_read, "months_not_read": n_failed,
-                                        "country_months_without_conflict_cells": n_no_cells}
+                                        "country_months_without_conflict_cells": n_no_cells,
+                                        "refusals": refusals, "waited_sec": round(pacer.waited_sec)}
                 if report["stopped_by"]:
                     break
     return report

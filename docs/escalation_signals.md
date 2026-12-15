@@ -998,3 +998,13 @@ episodes). Every source was below the pool on escalation. `early_signal_onset_wa
 Beside these, `rc_conditional_reference` was closed without promotion: -0.0007 RPS against
 `ref_pool` on 151 pairs, no gain on break months (-0.0005, -0.0025 to +0.0018), and the RC flag
 does not separate outcomes (14.4% upward moves after an upward flag against 13.0% expected).
+
+The second run (49530173104, same day) read 838 country-months of MODIS,
+about 5,000 requests, newest first, and then lost 15,836 more: FIRMS refused
+the key 9,467 times for its transaction limit and 6,369 times with "Invalid
+MAP_KEY.", which it also answers while a key is over its limit. The fetcher
+kept asking, every refused request counted against the limit, and the
+10-minute window never reset. It now keeps under 4,000 requests in any ten
+minutes, waits out a refusal and asks the same month again, and stops the
+run after three refusals in a row. No figure in this document changes: the
+FIRMS history is not yet long enough to score.
