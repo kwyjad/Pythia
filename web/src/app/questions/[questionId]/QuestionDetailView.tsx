@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import CollapsiblePanel from "../../../components/CollapsiblePanel";
-import { Term } from "../../../components/InfoTooltip";
+import InfoTooltip, { Term } from "../../../components/InfoTooltip";
+import { forecasterName } from "../../../lib/public_names";
 import BinaryPanel from "./BinaryPanel";
 import SpdPanel from "./SpdPanel";
 import { asString } from "../../../lib/excerpts";
@@ -25,6 +26,7 @@ import {
   percentLabel,
 } from "../../../lib/forecast_format";
 import { formatModelList, formatModelName } from "../../../lib/model_names";
+import { isIndividualForecaster } from "../../../lib/performance_data";
 import { hazardLabel, plainQuestion, plainTitle, resolutionSource } from "../../../lib/plain_titles";
 import type { GlossaryKey } from "../../../lib/public_names";
 import { formatScenario } from "../../../lib/scenario_format";
@@ -37,7 +39,11 @@ import { addMonths, forecastRunDate, longDate, monthLabel, shortMonth } from "..
 import { VERDICT_WORDS } from "../filters";
 import {
   RC_LEVEL_WORDS,
-  TIER_WORDS,
+  SCAN_SKIPPED_TEXT,
+  directionWords,
+  publishedLabel,
+  tierWords,
+  windowWords,
   firstScoredMonth,
   peakIndexFor,
   publishedForecast,
@@ -606,6 +612,10 @@ const QuestionDetailView = ({
   const madeOn = forecastRunDate(forecasterRunId, hsRunId) ?? resolveLatestDate(ensemble);
 
   const published = useMemo(() => publishedForecast(bundle), [bundle]);
+  const memberCount = useMemo(
+    () => new Set(rawSpd.map((r) => String(r.model_name ?? "")).filter((m) => isIndividualForecaster(m))).size,
+    [rawSpd]
+  );
   const peakIndex = useMemo(
     () => peakIndexFor(published, windowStart, overview?.peak_month),
     [published, windowStart, overview?.peak_month]
@@ -798,9 +808,9 @@ const QuestionDetailView = ({
             {triageScore
               ? `How serious now: ${triageScore} of 1.`
               : rcPromoted
-                ? "Not scored: the break check flagged it first."
+                ? SCAN_SKIPPED_TEXT
                 : "No triage score recorded."}
-            {tier ? ` ${TIER_WORDS[tier] ?? tier}.` : ""}
+            {tier && !rcPromoted && tierWords(tier) ? ` ${tierWords(tier)}.` : ""}
           </p>
           {modelsOf(groupedLlmCalls.triage) !== "—" ? (
             <p className="text-xs text-fred-muted">
@@ -857,8 +867,8 @@ const QuestionDetailView = ({
                 <p className="text-fred-muted">
                   {[
                     rcScore ? `Score ${rcScore}` : null,
-                    rcDirection ? `direction ${rcDirection}` : null,
-                    rcWindow ? `window ${rcWindow}` : null,
+                    rcDirection ? `direction ${directionWords(rcDirection)}` : null,
+                    rcWindow ? windowWords(rcWindow, windowStart) ?? null : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -885,7 +895,19 @@ const QuestionDetailView = ({
         <>
           <p>{spdModels !== "—" ? `Made by ${spdModels}.` : "No forecast call recorded."}</p>
           {published.model ? (
-            <p className="text-xs text-fred-muted">Published as {formatModelName(published.model)}.</p>
+            <p className="text-xs text-fred-muted">
+              Published as {publishedLabel(published.model, memberCount)}{" "}
+              <InfoTooltip
+                label={publishedLabel(published.model, memberCount) ?? ""}
+                plain={
+                  published.model.toLowerCase() === "ensemble_mean_v2"
+                    ? "Each model forecasts on its own; Fred publishes the simple average of their answers."
+                    : forecasterName(published.model).plain || "The forecast Fred published for this question."
+                }
+                technical={`Stored as ${published.model}. ${forecasterName(published.model).technical}`}
+              />
+              .
+            </p>
           ) : null}
           {scenarioModels !== "—" ? <p className="text-xs text-fred-muted">Scenario written by {scenarioModels}.</p> : null}
         </>
