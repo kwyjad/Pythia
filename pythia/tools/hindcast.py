@@ -547,6 +547,45 @@ def plan(con, *, variants: Sequence[str], models: Sequence[str], hazard: str, me
     return jobs, report
 
 
+#: Seed for the source draw when the USD cap cannot pay for every source
+#: (prompt 13 Part E).
+CAP_SEED = 20261208
+
+
+def cap_by_source(jobs: Sequence["Job"], max_usd: float, *, batch: bool = True,
+                  seed: int = CAP_SEED) -> Tuple[List["Job"], Dict[str, Any]]:
+    """The jobs the cap admits, as whole sources (prompt 13 Part E).
+
+    A source (one sent prompt, on one model) is admitted with every variant
+    the plan built for it, or not at all, so every lane is compared on the same
+    questions. Sources are drawn in a fixed random order (``seed``), not the
+    plan's order (oldest run first), so a cap that binds keeps a random sample
+    of sources rather than the oldest ones. Until prompt 13 the runners walked
+    the plan job by job and skipped any job that would overshoot, then carried
+    on: a source at the boundary got some lanes and not others, and a cheaper
+    prompt later in the list could slip in after a dearer one was refused."""
+    import random
+
+    groups: Dict[Tuple[str, str], List[Job]] = {}
+    for j in jobs:
+        groups.setdefault((str(j.src.call_id), j.model_id), []).append(j)
+    keys = sorted(groups)
+    random.Random(seed).shuffle(keys)
+    spent, kept, dropped = 0.0, [], 0
+    for k in keys:
+        cost = sum(_cost(j.model_id, j.prompt, batch=batch) for j in groups[k])
+        if spent + cost > max_usd:
+            dropped += 1
+            continue
+        spent += cost
+        kept.extend(groups[k])
+    order = {id(j): i for i, j in enumerate(jobs)}
+    kept.sort(key=lambda j: order[id(j)])
+    return kept, {"sources": len(keys), "sources_admitted": len(keys) - dropped, "sources_dropped": dropped,
+                  "jobs_admitted": len(kept), "jobs": len(jobs), "estimated_usd": round(spent, 4),
+                  "seed": seed}
+
+
 def _cost(model_id: str, prompt: str, out_tokens: int = 4000, batch: bool = True) -> float:
     try:
         from forecaster.providers import estimate_cost_usd
@@ -968,6 +1007,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not args.dry_run and jobs:
             k = n_buckets_for(args.metric)
             budget = max(0.0, args.max_usd - float(report["dating"].get("cost_usd") or 0.0))
+            jobs, report["cap"] = cap_by_source(jobs, budget, batch=args.mode == "batch")
+            print(json.dumps({"cap": report["cap"]}))
             if args.mode == "batch":
                 stats = _run_batch(jobs, con=con, run_id=run_id, k=k, max_usd=budget,
                                    wait_hours=args.wait_hours)
