@@ -37,6 +37,14 @@ ANCHORED_AGGREGATES = frozenset({ANCHORED_T1, ANCHORED_T2, ANCHORED_V2_T1, ANCHO
 #: Backfilled copies (``pythia.tools.anchored_pool backfill``): a separate name
 #: so a backfilled score can never be read as a live one.
 ANCHORED_BACKFILL = frozenset(n + "_backfill" for n in ANCHORED_AGGREGATES)
+#: Anchored aggregates for drought and cyclone events (binary) and drought
+#: Phase 3+ (prompt 11 Part F, ``pythia.tools.anchored_events``), and their
+#: backfilled copies.
+EVENT_ANCHORED_AGGREGATES = frozenset({
+    "ensemble_anchored_bin_v1", "track2_anchored_bin_v1",
+    "ensemble_anchored_p3_v1", "track2_anchored_p3_v1",
+})
+EVENT_ANCHORED_BACKFILL = frozenset(n + "_backfill" for n in EVENT_ANCHORED_AGGREGATES)
 
 #: Every stored aggregate name. Never weighted, advised, fitted or counted.
 AGGREGATE_NAMES = frozenset(
@@ -47,7 +55,7 @@ AGGREGATE_NAMES = frozenset(
         "track2_flash",
         "sibyl",
     }
-) | ANCHORED_AGGREGATES | ANCHORED_BACKFILL
+) | ANCHORED_AGGREGATES | ANCHORED_BACKFILL | EVENT_ANCHORED_AGGREGATES | EVENT_ANCHORED_BACKFILL
 
 #: Family-recalibration copies.
 DERIVED_SUFFIXES = ("__raw", "__recal", "__recal_rel")

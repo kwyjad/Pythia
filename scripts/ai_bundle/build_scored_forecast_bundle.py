@@ -1684,6 +1684,11 @@ def _write_digest(
         "- `experiment_followup.csv` — where each experiment in `docs/experiments_register.yml` "
         "stands (also under `experiments_followup` in `monthly_report_inputs.json`); "
         "`prompt_lanes.csv` — the paired prompt lanes against their member.",
+        "- `scorecard_all.csv` / `.md` — the same yardstick for every hazard and metric: members, the "
+        "published primary, anchored aggregates and references, Brier for yes/no questions and RPS for "
+        "distributions, by class (alert / quiet months for events, stay / break where a last value exists), "
+        "against the group's reference and the published forecast, with the pairs each verdict still needs "
+        "(also under `scorecard` in `monthly_report_inputs.json`).\n"
         "- `conflict_scorecard.csv` / `.md` — every conflict-death candidate on one yardstick: "
         "five outcome classes, paired against the reference pool v2 and the published forecast, "
         "with the pairs each verdict still needs (also under `conflict_scorecard` in "
@@ -2064,6 +2069,21 @@ def build_bundle(
                               [{"stub_reason": f"{type(exc).__name__}: {exc}"}])
                     doc["conflict_scorecard"] = {"stub": True, "reason": f"{type(exc).__name__}: {exc}",
                                                  "fallback_file": "conflict_scorecard.csv"}
+                # The scorecard for every hazard and metric (prompt 11 Part H):
+                # members, the published primary, anchored aggregates and
+                # references on one yardstick per group, with power.
+                try:
+                    from pythia.tools import scorecard as _sca
+
+                    sca = _sca.build(con)
+                    _sca.write_outputs(sca, staging)
+                    doc["scorecard"] = {**_sca.summary_json(sca), "source": "scorecard_all.csv"}
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning("scorecard skipped: %s", exc)
+                    write_csv(staging / "scorecard_all.csv", ["stub_reason"],
+                              [{"stub_reason": f"{type(exc).__name__}: {exc}"}])
+                    doc["scorecard"] = {"stub": True, "reason": f"{type(exc).__name__}: {exc}",
+                                        "fallback_file": "scorecard_all.csv"}
                 doc["experiments_followup"] = (
                     {"rows": followup.get("rows") or [], "source": _efu.FOLLOWUP_FILE}
                     if not followup.get("error")

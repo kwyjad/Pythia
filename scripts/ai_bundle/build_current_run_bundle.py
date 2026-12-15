@@ -710,19 +710,22 @@ def _stamp_anchored_blend(con, run_id: str, rows: list[dict[str, Any]]) -> None:
     how much of the figure is the models' and how much the historical
     pattern. Never raises; a row it cannot read stays unstamped."""
     try:
-        from pythia.forecast_names import ANCHORED_AGGREGATES
+        from pythia.forecast_names import ANCHORED_AGGREGATES, EVENT_ANCHORED_AGGREGATES
         from pythia.tools.anchored_pool import group_for_horizon
     except Exception:  # noqa: BLE001
         return
     for r in rows:
         model = r.get("deviation_model")
-        if model not in ANCHORED_AGGREGATES:
+        if model not in ANCHORED_AGGREGATES and model not in EVENT_ANCHORED_AGGREGATES:
             continue
         try:
             raw = con.execute(
                 "SELECT ANY_VALUE(spd_json) FROM forecasts_raw WHERE run_id = ? AND question_id = ? "
                 "AND model_name = ?", [run_id, r["question_id"], model]).fetchone()
-            block = (json.loads(raw[0]) if raw and raw[0] else {}).get("anchored") or {}
+            payload = json.loads(raw[0]) if raw and raw[0] else {}
+            # Drought/cyclone events and Phase 3+ (prompt 11 Part F) carry
+            # their block under ``anchored_event``.
+            block = payload.get("anchored") or payload.get("anchored_event") or {}
         except Exception:  # noqa: BLE001
             continue
         weights = block.get("weights") or {}

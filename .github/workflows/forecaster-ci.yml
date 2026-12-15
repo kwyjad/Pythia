@@ -473,6 +473,7 @@ jobs:
           pytest -vv \
             pythia/tests/test_anchored_pool.py \
             pythia/tests/test_anchored_shrink_target.py \
+            pythia/tests/test_event_references.py \
             pythia/tests/test_hindcast.py \
             forecaster/tests/test_prompt_lanes.py \
             forecaster/tests/test_lanes_and_anchored_e2e.py \
