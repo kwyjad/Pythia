@@ -648,6 +648,7 @@ from pythia.api.routes import (  # noqa: E402
     costs as _costs_routes,
     diagnostics as _diagnostics_routes,
     downloads as _downloads_routes,
+    forecast_overview as _forecast_overview_routes,
     forecasts as _forecasts_routes,
     interpreter as _interpreter_routes,
     performance as _performance_routes,
@@ -659,6 +660,7 @@ from pythia.api.routes import (  # noqa: E402
 
 app.include_router(_questions_routes.router)
 app.include_router(_performance_routes.router)
+app.include_router(_forecast_overview_routes.router)
 app.include_router(_forecasts_routes.router)
 app.include_router(_risk_index_routes.router)
 app.include_router(_diagnostics_routes.router)

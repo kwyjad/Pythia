@@ -111,6 +111,8 @@ on:
       - "pythia/api/routes/performance.py"
       - "pythia/tests/test_api_performance_timeseries.py"
       - "pythia/tests/test_api_country_outlook.py"
+      - "pythia/tests/test_api_forecast_overview.py"
+      - "pythia/api/routes/forecast_overview.py"
       - "pythia/api/routes/diagnostics.py"
       # resolver/tests files that guard forecaster/pythia code. resolver-ci-fast
       # runs all of resolver/tests/ but triggers only on resolver/**, so without
@@ -771,6 +773,7 @@ jobs:
             pythia/tests/test_api_sibyl_comparison.py \
             pythia/tests/test_api_performance_timeseries.py \
             pythia/tests/test_api_country_outlook.py \
+            pythia/tests/test_api_forecast_overview.py \
             pythia/tests/test_scored_only_exclusions.py \
             pythia/tests/test_scoring_class.py \
             pythia/tests/test_rc_recall_check.py
