@@ -71,7 +71,7 @@ MIN_N = 10
 
 #: The default chain; the primary per question is read through
 #: pythia/primary_aggregate.py (its stamp, else the map in force).
-PRIMARY_AGGREGATES = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+PRIMARY_AGGREGATES = ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
 AGGREGATES = frozenset({
     "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl",
     "ensemble_anchored_v1", "track2_anchored_v1",
@@ -1761,7 +1761,7 @@ def base_rate_shown(con, meta: Mapping[str, Any], record: Mapping[str, Any] | No
                 con,
                 "SELECT model_name, baserate_source, baserate_json FROM forecast_deviation "
                 "WHERE question_id = ? AND run_id = ? ORDER BY CASE model_name "
-                "WHEN 'ensemble_bayesmc_v2' THEN 0 WHEN 'ensemble_mean_v2' THEN 1 "
+                "WHEN 'ensemble_mean_v2' THEN 0 WHEN 'ensemble_bayesmc_v2' THEN 1 "
                 "WHEN 'track2_flash' THEN 2 ELSE 3 END LIMIT 1",
                 [str(meta.get("question_id")), str(meta.get("run_id"))],
             )
@@ -2039,7 +2039,8 @@ def build_headline(ctx: Context) -> dict[str, Any]:
             "skill = 1 - sum(primary)/sum(reference); 90% interval from 4000 seeded "
             "resamples of questions; primary = the aggregate stamped when the forecast of "
             "record published, else the map in pythia/primary_aggregate.py (default "
-            "ensemble_bayesmc_v2, else ensemble_mean_v2, else track2_flash)"
+            "ensemble_mean_v2, else ensemble_bayesmc_v2, else track2_flash since 15 Dec 2026; "
+            "BayesMC first before, which the stamps of earlier forecasts keep)"
         ),
         "seed": SEED, "bootstrap": BOOTSTRAP, "min_n": MIN_N,
         "indicative_excluded": (
@@ -2095,7 +2096,7 @@ def headline_digest_lines(headline: Mapping[str, Any]) -> list[str]:
         return ["## Headline", "", f"_headline.json is a stub: {headline.get('reason') if headline else 'absent'}_"]
     lines = [
         "## Headline (from `headline.json`)", "",
-        "_Primary aggregate (bayesmc, else mean, else track2_flash), paired with each "
+        "_Primary aggregate (the stamp, else mean, else bayesmc, else track2_flash), paired with each "
         "reference on the same (question, horizon), latest run, per track. Skill is "
         "1 − primary/reference; brackets are the 90% interval over 4000 resamples of "
         "questions. ⚠ marks fewer than 10 paired questions._", "",

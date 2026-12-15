@@ -218,7 +218,10 @@ def test_sibyl_comparison_pairs_leave_out_indicative_months(api):
     body = api.get("/v1/performance/sibyl_comparison").json()
     assert body["has_sibyl"] is True
     assert {p["question_id"] for p in body["pairs"]} == {"QS"}
-    assert body["aggregate"]["spd"]["brier"]["mean_delta"] == pytest.approx(-0.05)
+    # Paired against the simple average (0.5), the default chain's head since
+    # 15 Dec 2026; Sibyl scored 0.35.
+    assert {p["standard_model_name"] for p in body["pairs"]} == {"ensemble_mean_v2"}
+    assert body["aggregate"]["spd"]["brier"]["mean_delta"] == pytest.approx(-0.15)
 
 
 def test_performance_scores_summary_counts_what_it_left_out(api):

@@ -171,7 +171,7 @@ def test_9_last_forecasted_ignores_backfill_and_sibyl(db_path: Path) -> None:
 
 
 def test_8_checked_counts_are_the_resolution_rate_sums(client) -> None:
-    body = client.get("/v1/performance/hazard_verdicts").json()
+    body = client.get("/v1/performance/track_record").json()
     rates = client.get("/v1/diagnostics/resolution_rates").json()["rows"]
     assert body["n_checked"] == sum(r["resolved_questions"] for r in rates)
     assert body["n_checkable"] == sum(

@@ -13,7 +13,8 @@ const publicModelName = (m: string): string => {
   const pub = forecasterName(m);
   return pub.isPublic ? pub.label : formatModelName(m);
 };
-import { CHART_COLORS, CardHeader, ChartFrame, ChartLegend } from "./chart_kit";
+import {
+  type CardTip, CHART_COLORS, CardHeader, ChartFrame, ChartLegend } from "./chart_kit";
 import type {
   SibylComparisonPair,
   SibylComparisonResponse,
@@ -359,7 +360,7 @@ const ChartCard = ({
   children,
 }: {
   title: string;
-  tip?: string;
+  tip?: CardTip;
   legend?: React.ReactNode;
   children: React.ReactNode;
 }) => (
@@ -431,7 +432,7 @@ export const SibylVariantsTable = ({
     <div className="overflow-x-auto rounded-lg border border-fred-secondary bg-fred-surface p-4 shadow-fredCard">
       <div className="mb-2 flex items-center gap-1 text-sm font-semibold text-fred-text">
         What the research added
-        <InfoTooltip text="Mean Brier difference (left minus right) on the same questions and months. Negative (green) means the left side did better. Split by how each question was chosen: floor, fill, or a no-flag control." />
+        <InfoTooltip label="Brier difference" plain="How much less error the left side made; negative (green) means it did better." technical="Mean Brier difference (left minus right) on the same questions and months. Negative (green) means the left side did better. Split by how each question was chosen: floor, fill, or a no-flag control." />
       </div>
       <table className="min-w-full text-xs">
         <thead>
@@ -576,7 +577,7 @@ export default function SibylComparison({ data: initial, includeTest }: Props) {
               {/* KPI row */}
               <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
                 <KpiCard
-                  label={<span className="flex items-center gap-1">Win rate<InfoTooltip text="Share of covered questions where Sibyl's mean Brier beats the baseline's (question-level, averaged over horizons first)." /></span>}
+                  label={<span className="flex items-center gap-1">Win rate<InfoTooltip label="Win rate" plain="How often deep research did better than Fred's forecast." technical="Share of covered questions where Sibyl's mean Brier beats the baseline's (question-level, averaged over horizons first)." /></span>}
                   value={fmtPct(brier?.win_rate)}
                 />
                 <KpiCard
@@ -590,7 +591,7 @@ export default function SibylComparison({ data: initial, includeTest }: Props) {
                   }
                 />
                 <KpiCard
-                  label={<span className="flex items-center gap-1">Mean Δ Brier<InfoTooltip text="Sibyl minus baseline mean Brier on the covered set. Negative (green) = Sibyl better." /></span>}
+                  label={<span className="flex items-center gap-1">Mean Δ Brier<InfoTooltip label="Mean Δ Brier" plain="Deep research's average error minus Fred's; negative means deep research did better." technical="Sibyl minus baseline mean Brier on the covered set. Negative (green) = Sibyl better." /></span>}
                   value={<span className={deltaColor(brier?.mean_delta)}>{fmt4(brier?.mean_delta)}</span>}
                 />
                 <KpiCard
@@ -616,19 +617,19 @@ export default function SibylComparison({ data: initial, includeTest }: Props) {
 
               {/* Charts */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <ChartCard legend={WIN_LOSS_LEGEND} title="Head-to-head skill (Brier)" tip="Each dot is a covered question. Below the 45° line means Sibyl's Brier is lower (better). Dot size ∝ volatility.">
+                <ChartCard legend={WIN_LOSS_LEGEND} title="Head-to-head skill (Brier)" tip={{ plain: "Each dot is a question; below the line, deep research did better.", technical: "Each dot is a covered question. Below the 45° line means Sibyl's Brier is lower (better). Dot size ∝ volatility." }}>
                   <SkillScatter points={points} />
                 </ChartCard>
-                <ChartCard legend={DUMBBELL_LEGEND} title="Per-question comparison" tip="Baseline (blue) vs Sibyl (indigo) mean Brier per question, sorted by Δ Brier: Sibyl's biggest wins at the top, its biggest losses at the bottom. Segment coloured by the winner. Scrolls inside the card.">
+                <ChartCard legend={DUMBBELL_LEGEND} title="Per-question comparison" tip={{ plain: "Error for each question, deep research against Fred's forecast, biggest wins first.", technical: "Baseline (blue) vs Sibyl (indigo) mean Brier per question, sorted by Δ Brier: Sibyl's biggest wins at the top, its biggest losses at the bottom. Segment coloured by the winner. Scrolls inside the card." }}>
                   <Dumbbell points={points} />
                 </ChartCard>
-                <ChartCard title="Score-type summary" tip="Mean Sibyl vs baseline for each scoring rule on the covered set, with win rate.">
+                <ChartCard title="Score-type summary" tip={{ plain: "Average error of deep research and Fred's forecast, by scoring rule.", technical: "Mean Sibyl vs baseline for each scoring rule on the covered set, with win rate." }}>
                   <SummaryBars spd={spd} />
                 </ChartCard>
-                <ChartCard legend={WIN_LOSS_LEGEND} title="Does divergence help?" tip="Does diverging more from the standard track (higher JS divergence) correlate with beating it? Points below the equal-skill line are Sibyl wins.">
+                <ChartCard legend={WIN_LOSS_LEGEND} title="Does divergence help?" tip={{ plain: "Does disagreeing more with Fred's forecast go with doing better?", technical: "Does diverging more from the standard track (higher JS divergence) correlate with beating it? Points below the equal-skill line are Sibyl wins." }}>
                   <DivergenceSkill points={points} />
                 </ChartCard>
-                <ChartCard legend={WIN_LOSS_LEGEND} title="Cost-effectiveness" tip="Sibyl's per-question research cost against how much it beat the baseline. Below the line = a win; far right = expensive.">
+                <ChartCard legend={WIN_LOSS_LEGEND} title="Cost-effectiveness" tip={{ plain: "What each question's research cost, against how much better it did.", technical: "Sibyl's per-question research cost against how much it beat the baseline. Below the line = a win; far right = expensive." }}>
                   <CostEffect points={points} />
                 </ChartCard>
               </div>

@@ -127,7 +127,7 @@ export const movementLegend = (): Array<{ label: string; color: string }> => [
   { label: "Near its usual level", color: MOVEMENT_NEUTRAL },
   { label: "Below its usual level", color: MOVEMENT_BELOW[2] },
   { label: "Far below its usual level", color: MOVEMENT_BELOW[4] },
-  { label: "No forecast this month", color: "var(--risk-map-no-questions)" },
+  { label: "Not forecast this month", color: "var(--risk-map-no-questions)" },
 ];
 
 // Words, not a multiple: the reader needs the direction first and the size

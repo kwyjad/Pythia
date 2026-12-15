@@ -48,7 +48,8 @@ describe("CountryView", () => {
     expect(cards[0]).toHaveTextContent("forecast to worsen");
     expect(cards[0]).toHaveTextContent("Expected peak: January 2027");
     expect(cards[0]).toHaveTextContent("Most likely 24,800,000 people · bad case 31,200,000 people (usual 10,200,000 people)");
-    expect(within(cards[0]).getByTestId("flag-strip")).toHaveTextContent("13 Nov 202613 Dec 2026");
+    expect(within(cards[0]).getByTestId("flag-strip")).toHaveTextContent(/13 Nov 2026.*13 Dec 2026/);
+    expect(within(cards[0]).getByTestId("flag-summary")).toHaveTextContent(/^Flagged in \d+ reports? since/);
     expect(cards[1]).toHaveTextContent("Conflict deaths");
     expect(cards[1]).not.toHaveTextContent("Forecast:");
     expect(cards[1]).not.toHaveTextContent("Expected peak");
@@ -103,5 +104,22 @@ describe("CountryView figures", () => {
     };
     render(<CountryView iso3="SDN" countryName="Sudan" report={null} outlook={same} questions={[]} degraded={[]} />);
     expect(screen.getByTestId("outlook-card")).not.toHaveTextContent("Most likely");
+  });
+});
+
+describe("flag summary", () => {
+  it("counts reports and the calendar months they span, as the report counts months", async () => {
+    const { flagSummary } = await import("../CountryView");
+    const key = "DR/PHASE3PLUS_IN_NEED";
+    const history = [
+      { hs_run_id: "hs_20261213T040000", flagged: [key] },
+      { hs_run_id: "hs_20261113T040000", flagged: [key] },
+      { hs_run_id: "hs_20261013T040000", flagged: [key] },
+      { hs_run_id: "hs_20261001T040000", flagged: [key] },
+      { hs_run_id: "hs_20260915T040000", flagged: [key] },
+      { hs_run_id: "hs_20260901T040000", flagged: [key] },
+    ];
+    expect(flagSummary(history, key)).toBe("Flagged in 6 reports since September 2026, across 4 months.");
+    expect(flagSummary(history, "ACE/FATALITIES")).toBeNull();
   });
 });

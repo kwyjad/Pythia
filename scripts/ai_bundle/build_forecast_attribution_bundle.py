@@ -117,7 +117,7 @@ BINARY_NO_TRACE_CLASS = "binary_no_trace"
 # from the ledger. track2_flash IS the member for Track-2 questions and
 # stays; sibyl stays too (no trace by design — the guide says so).
 ENSEMBLE_AGGREGATES = ("ensemble_mean_v2", "ensemble_bayesmc_v2")
-AGGREGATE_PREFERENCE = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+AGGREGATE_PREFERENCE = ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
 
 DEFAULT_EVIDENCE_MATCH_THRESHOLD = 0.5
 DEFAULT_SPLIT_CEILING_MB = 200.0

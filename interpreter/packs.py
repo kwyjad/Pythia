@@ -683,7 +683,7 @@ def _weighted_skill(rows: list[dict[str, Any]], family: str) -> dict[str, float]
         _ov = _pa.overrides()
         _chain = _pa.default_chain()
     except Exception:  # noqa: BLE001
-        _ov, _chain = {}, ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+        _ov, _chain = {}, ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
 
     def _override_for(r: dict[str, Any]) -> str | None:
         if not _ov:

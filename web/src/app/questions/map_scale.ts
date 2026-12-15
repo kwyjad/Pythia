@@ -13,9 +13,11 @@ export type MapScale = {
 };
 
 const RATIO_STEPS: Array<{ max: number; color: string; label: string }> = [
-  { max: 0.8, color: MOVEMENT_BELOW[2], label: "Below usual" },
-  { max: 1.25, color: MOVEMENT_NEUTRAL, label: "About usual" },
-  { max: 2, color: MOVEMENT_ABOVE[1], label: "Up to 2× usual" },
+  // The labels state the thresholds the colours use, so 1.2× reading "About
+  // usual" on the map beside "1.2×" in the table is explained.
+  { max: 0.8, color: MOVEMENT_BELOW[2], label: "Below usual (under 0.8×)" },
+  { max: 1.25, color: MOVEMENT_NEUTRAL, label: "About usual (0.8–1.25×)" },
+  { max: 2, color: MOVEMENT_ABOVE[1], label: "Up to 2× usual (1.25–2×)" },
   { max: 4, color: MOVEMENT_ABOVE[3], label: "2–4× usual" },
   { max: Infinity, color: MOVEMENT_ABOVE[4], label: "Over 4× usual" },
 ];
@@ -51,7 +53,7 @@ export function mapScale(measure: MeasureValue, scale: ScaleValue, values: numbe
   if (scale === "usual") {
     return {
       colorFor: stepped(RATIO_STEPS),
-      labelFor: (v) => `${v >= 10 ? Math.round(v) : v.toFixed(1)}× the usual level`,
+      labelFor: (v) => `${v >= 10 ? Math.round(v) : v.toFixed(1)}× usual level`,
       legend: RATIO_STEPS.map((s) => ({ label: s.label, color: s.color })),
     };
   }

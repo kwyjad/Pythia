@@ -45,6 +45,33 @@ const runDayLabel = (hsRunId?: string | null): string => {
   return `${day} ${month.slice(0, 3)} ${year}`;
 };
 
+/** "Flagged in 6 reports since September 2026, across 5 months": the
+ *  reports (a month can hold two runs) and the calendar months they span, so
+ *  the strip and the report's "flagged for 5 consecutive months" agree. The
+ *  report counts consecutive calendar months from one report per month
+ *  (interpreter/persistence.py); this counts what the strip shows. */
+export function flagSummary(
+  history: Array<{ hs_run_id?: string | null; flagged: string[] }>,
+  key: string
+): string | null {
+  const months = new Set<string>();
+  let reports = 0;
+  let first: string | null = null;
+  for (const h of history) {
+    if (!h.flagged.includes(key)) continue;
+    const m = /^hs_(\d{4})(\d{2})/.exec(String(h.hs_run_id ?? ""));
+    reports += 1;
+    if (!m) continue;
+    const ym = `${m[1]}-${m[2]}`;
+    months.add(ym);
+    if (!first || ym < first) first = ym;
+  }
+  if (!reports) return null;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  if (!first) return `Flagged in ${plural(reports, "report")} shown.`;
+  return `Flagged in ${plural(reports, "report")} since ${monthLabel(first)}, across ${plural(months.size, "month")}.`;
+}
+
 const keyOf = (hazard?: string | null, metric?: string | null) =>
   `${String(hazard ?? "").toUpperCase()}/${String(metric ?? "").toUpperCase()}`;
 
@@ -163,7 +190,9 @@ export default function CountryView({
                   ) : null}
                   {flagged && history.length ? (
                     <div className="space-y-1" data-testid="flag-strip">
-                      <p className="text-xs text-fred-muted">Flagged in recent reports:</p>
+                      <p className="text-xs text-fred-muted" data-testid="flag-summary">
+                        {flagSummary(history, key) ?? "Not flagged in recent reports."}
+                      </p>
                       <ol className="flex flex-wrap gap-1">
                         {history.map((h) => {
                           const on = h.flagged.includes(key);

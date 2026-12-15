@@ -90,7 +90,8 @@ def test_paired_comparisons_are_track_1_only_and_never_blend_families():
                   and r["score_family"] == "binary")
     assert binary["score_type"] == "brier" and binary["difference"] == pytest.approx(-0.02)
     member = next(r for r in rows if r["comparison"] == "member_minus_primary")
-    assert member["a"] == "gpt-6-sol" and member["difference"] == pytest.approx(-0.15)
+    # The primary is the simple average (0.10), the default chain's head since 15 Dec 2026.
+    assert member["a"] == "gpt-6-sol" and member["difference"] == pytest.approx(-0.05)
     sib = [r for r in rows if r["comparison"] == "sibyl_minus_primary"]
     assert {r["score_type"] for r in sib} == {"crps", "brier"}
     # Track 2 would have pulled the bayesmc - mean difference to ~3.
@@ -216,9 +217,9 @@ def test_case_candidates_rank_new_pairs_against_climatology_and_write_records(tm
     cand = mri.build_case_candidates(ctx, facts, new)
     spd = cand["by_family"]["spd"]
     assert len(spd["worst"]) == 5 and len(spd["best"]) == 5
-    # Primary is bayesmc (0.20); climatology rises with i, so A00 is the worst excess.
+    # Primary is the simple average (0.10); climatology rises with i, so A00 is the worst excess.
     assert spd["worst"][0]["question_id"] == "A00_ACE_FATALITIES_2026-10"
-    assert spd["worst"][0]["excess_over_climatology"] == pytest.approx(-0.10)
+    assert spd["worst"][0]["excess_over_climatology"] == pytest.approx(-0.20)
     assert spd["best"][0]["question_id"] == "A09_ACE_FATALITIES_2026-10"
     assert spd["worst"][0]["sibyl"] == 0.15 and spd["worst"][0]["source_desc"] == "acled"
     assert all(r["track"] == 1 for r in spd["worst"] + spd["best"])

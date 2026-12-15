@@ -289,6 +289,7 @@ export default function ForecastsView({
               valuesByIso3={values}
               colorFor={scale.colorFor}
               valueLabelFor={scale.labelFor}
+              measureLabel={MEASURES.find((m) => m.value === filters.measure)?.label}
               legendItems={scale.legend}
               onCountryClick={(iso3) => update({ country: iso3.toUpperCase() })}
               showRcOverlay={false}

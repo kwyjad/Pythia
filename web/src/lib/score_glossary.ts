@@ -120,16 +120,16 @@ export const REPORT_SCORE_EXPLANATIONS: Array<{ term: string; text: string }> = 
   },
 ];
 
-export const SCORE_GLOSSARY: Array<{ term: string; text: string }> = [
-  { term: "SPD Brier", text: TOOLTIP_BRIER_SPD },
-  { term: "Binary Brier", text: TOOLTIP_BRIER_BINARY },
-  { term: "Log loss", text: TOOLTIP_LOG },
-  { term: "CRPS (RPS)", text: TOOLTIP_CRPS },
-  { term: "Skill vs climatology", text: TOOLTIP_SKILL },
-  { term: "Deviation from base rate", text: TOOLTIP_JS_VS_BASERATE },
-  { term: "Expected impact (EIV)", text: TOOLTIP_EIV },
-  { term: "Direction (log EV ratio)", text: TOOLTIP_LOG_EV_RATIO },
-  { term: "Attention rank", text: TOOLTIP_ATTENTION },
+export const SCORE_GLOSSARY: Array<{ term: string; plain: string; text: string }> = [
+  { term: "SPD Brier", plain: "The error of a forecast across ranges of figures; lower is better.", text: TOOLTIP_BRIER_SPD },
+  { term: "Binary Brier", plain: "The error of a yes-or-no forecast; lower is better.", text: TOOLTIP_BRIER_BINARY },
+  { term: "Log loss", plain: "Punishes being confident and wrong; lower is better.", text: TOOLTIP_LOG },
+  { term: "CRPS (RPS)", plain: "How far off the forecast was, counting near misses as partly right; lower is better.", text: TOOLTIP_CRPS },
+  { term: "Skill vs climatology", plain: "How much less error Fred made than the country's usual level.", text: TOOLTIP_SKILL },
+  { term: "Deviation from base rate", plain: "How different the forecast is from the country's usual pattern.", text: TOOLTIP_JS_VS_BASERATE },
+  { term: "Expected impact (EIV)", plain: "The number of people Fred expects to be affected, on average.", text: TOOLTIP_EIV },
+  { term: "Direction (log EV ratio)", plain: "Whether the forecast is above or below the usual level, and by how much.", text: TOOLTIP_LOG_EV_RATIO },
+  { term: "Attention rank", plain: "Where a forecast stands in the order of what needs attention.", text: TOOLTIP_ATTENTION },
 ];
 
 // Conflict displacement (ACE/PA) questions IDMC cannot score fairly
@@ -172,16 +172,15 @@ export const TOOLTIP_PAIRED_REFERENCE =
   "above it covers every scored question, so it can differ from the paired one.";
 
 export const NA_BINARY_SCORE_TYPE =
-  "Binary event questions are scored with Brier only; Log Loss and CRPS apply " +
-  "to the multi-bucket (SPD) questions.";
+  "Yes-or-no forecasts get one score only, the Brier score. The other two apply " +
+  "to forecasts over ranges of figures.";
 
 export const NA_BINARY_ENSEMBLE =
-  "Binary event questions are scored under the mean ensemble only. Pick the " +
-  "mean ensemble to see the Binary figure.";
+  "Yes-or-no forecasts are scored for Fred's forecast (the simple average) only. " +
+  "Pick it to see the figure.";
 
 export const NA_NO_SCORES =
-  "No scored questions for this family and score yet. Scores appear once " +
-  "forecasts resolve against ground truth.";
+  "Nothing checked yet. Scores appear once forecasts are checked against what happened.";
 
 export const TOOLTIP_SCORES_OVER_TIME =
   "The ensemble's score by forecast month: the month the forecasting run took " +
@@ -221,3 +220,22 @@ export const TOOLTIP_TRACK_SPLIT =
   "backs it, so the record spans model swaps. Older questions predate this " +
   "split and are counted only in Scored " +
   "Questions above.";
+
+// Plain halves for the two-part tooltips (Dec 2026 post-redesign review): one
+// or two short sentences for a newcomer, the TOOLTIP_* text beside it as the
+// technical half.
+export const PLAIN_SAMPLES = "How many question-and-month pairs were checked.";
+export const PLAIN_EXTERNAL_BENCHMARK =
+  "A forecast made outside Fred, used to see whether Fred does better.";
+export const PLAIN_MODELS_KPI = "How many AI models have had a forecast checked.";
+export const PLAIN_TRACK2_NAME = "Questions forecast by one cheaper AI model.";
+export const PLAIN_TRACK_SPLIT = "How many checked questions came from each track.";
+export const PLAIN_RESOLVED_QUESTIONS = "Questions with at least one month checked against what happened.";
+export const TOOLTIP_RESOLVED_QUESTIONS =
+  "Questions with at least one resolved horizon (ground truth from the Resolver). " +
+  "Excludes blocked hazards (DI/HW/CU/ACO). Pending questions whose earliest horizon is " +
+  "in the future are not counted here.";
+export const PLAIN_SCORED_QUESTIONS = "Questions that have received a score.";
+export const TOOLTIP_SCORED_QUESTIONS =
+  "Distinct questions with at least one row in the scores table. Includes legacy " +
+  "pre-Track questions that don't carry a track tag.";

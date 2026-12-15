@@ -12,9 +12,9 @@
 
 /** The simple average of the ensemble members scores better overall than
  *  the BayesMC blend, so it is "Fred's forecast" wherever the dashboard
- *  chooses an ensemble (owner decision, Dec 2026). BayesMC stays visible to
- *  researchers. The pipeline's published map (pythia/primary_aggregate.py)
- *  is not changed by this. */
+ *  chooses an ensemble (owner decision, Dec 2026). Since 15 Dec 2026 the
+ *  pipeline's published map (pythia/primary_aggregate.py) leads with it too.
+ *  BayesMC stays visible to researchers. */
 export const DASHBOARD_ENSEMBLE = "ensemble_mean_v2";
 export const DASHBOARD_ENSEMBLE_CHAIN = [
   "ensemble_mean_v2",
@@ -31,19 +31,19 @@ export function pickDashboardEnsemble(models: string[]): string | null {
   return anyEnsemble ?? models[0] ?? null;
 }
 
-/** The model a forecast panel shows, given the API's published choice and
- *  the models stored for the question. Where the API names BayesMC (or
- *  nothing) the simple average is shown instead; any other published
- *  choice (the anchored blend, the single model) is kept. */
-export function dashboardModel(primary: string | null | undefined, available: string[]): string | null {
+/** The model a forecast panel shows: the API's published choice
+ *  (primary_model, which follows pythia/primary_aggregate.py and leads with
+ *  the simple average since 15 Dec 2026) where the question has it, else the
+ *  first of the dashboard chain the question carries. */
+export function publishedModel(primary: string | null | undefined, available: string[]): string | null {
   const lower = available.map((a) => a.toLowerCase());
   const has = (m: string) => lower.includes(m.toLowerCase());
   const p = primary ? primary.toLowerCase() : null;
-  if (p && p !== "ensemble_bayesmc_v2" && has(p)) return p;
+  if (p && has(p)) return p;
   for (const m of DASHBOARD_ENSEMBLE_CHAIN) {
     if (has(m)) return m;
   }
-  return p && has(p) ? p : null;
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -140,6 +140,10 @@ export type TrackRecordResponse = {
   runs: TrackRecordRun[];
   last_scored_at: string | null;
   country_names?: Record<string, string>;
+  /** Questions with a resolved month, and those whose first month has
+   *  ended (the one "checked" definition, performance.checked_counts). */
+  n_checked?: number;
+  n_checkable?: number;
 };
 
 const n = (row: SumRow, key: string): number => {
@@ -257,6 +261,19 @@ export function reportCard(byMonth: MonthSumRow[]): ReportCardRow[] {
     const base = { nQuestions: usual.questions, skill: s, months, verdict };
     return { type, fred: mean(fred), usual: mean(usual), ...base, meaning: meaningFor(base) };
   });
+}
+
+/** The most report-card rows the home page's track-record card lists. */
+export const HOME_CARD_MAX_ROWS = 6;
+
+/** The home page's track-record card: the report card's own rows (same
+ *  forecast types, verdicts and counts), leaving out "Too early", in the
+ *  report card's order, at most HOME_CARD_MAX_ROWS. One verdict engine for
+ *  both pages (Dec 2026 post-redesign review). */
+export function homeCardRows(byMonth: MonthSumRow[]): ReportCardRow[] {
+  return reportCard(byMonth)
+    .filter((r) => r.verdict !== "Too early")
+    .slice(0, HOME_CARD_MAX_ROWS);
 }
 
 const joinWords = (items: string[]): string =>

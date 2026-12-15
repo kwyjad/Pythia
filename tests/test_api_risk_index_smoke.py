@@ -82,8 +82,8 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, 
         """
         INSERT INTO forecasts_ensemble (question_id, month_index, bucket_index, probability, model_name)
         VALUES
-          ('q1', 1, 2, 1.0, 'ensemble_bayesmc_v2'),
-          ('q1', 1, 5, 1.0, 'ensemble_mean_v2'),
+          ('q1', 1, 2, 1.0, 'ensemble_mean_v2'),
+          ('q1', 1, 5, 1.0, 'ensemble_bayesmc_v2'),
           ('q3', 1, 5, 1.0, 'ensemble_bayesmc_v2'),
           ('q2', 1, 3, 1.0, 'ensemble_bayesmc_v2'),
           ('q2', 2, 4, 1.0, 'ensemble_bayesmc_v2');

@@ -363,7 +363,10 @@ export default function ScoresOverTime({
 
   return (
     <section className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
-      <CardHeader title="Scores over time" tip={TOOLTIP_SCORES_OVER_TIME}>
+      <CardHeader title="Scores over time" tip={{
+          plain: "Fred's error by the month each forecast was made; lower is better.",
+          technical: TOOLTIP_SCORES_OVER_TIME,
+        }}>
         {controls}
       </CardHeader>
       {body}

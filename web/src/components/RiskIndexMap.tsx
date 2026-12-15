@@ -26,7 +26,34 @@ type RiskIndexMapProps = {
   // Countries whose conflict displacement is not forecast (no ACE/PA
   // question); their tooltip says so rather than reading as no risk.
   displacementNotForecast?: Set<string>;
+  // What the colour measures, in plain words, for the hover box ("People in
+  // crisis-level hunger"); a function when it differs by country (the
+  // attention map shows each country's largest movement).
+  measureLabel?: string | ((iso3: string) => string | null | undefined);
 };
+
+/** The grey every map gives a country with no forecast in view. */
+export const NOT_FORECAST_LEGEND = {
+  label: "Not forecast this month",
+  color: "var(--risk-map-no-questions)",
+} as const;
+
+/** A legend with the grey "Not forecast this month" entry last, so a reader
+ *  never takes grey for normal (Dec 2026 post-redesign review). */
+export function withNotForecastEntry(
+  items: Array<{ label: string; color: string }>
+): Array<{ label: string; color: string }> {
+  const has = items.some(
+    (i) => i.color === NOT_FORECAST_LEGEND.color || i.label === NOT_FORECAST_LEGEND.label
+  );
+  return has ? items : [...items, { ...NOT_FORECAST_LEGEND }];
+}
+
+/** The hover box's one line: "Sudan · People in crisis-level hunger · 1.4×
+ *  usual level". */
+export function hoverText(country: string, measure: string | null | undefined, value: string): string {
+  return [country, measure, value].filter((x) => x && String(x).trim()).join(" · ");
+}
 
 const SENTINEL_ISO3 = ["AFG", "AUS"] as const;
 
@@ -190,6 +217,7 @@ export default function RiskIndexMap({
   onCountryClick,
   showRcOverlay = true,
   displacementNotForecast,
+  measureLabel,
 }: RiskIndexMapProps) {
   const [svgText, setSvgText] = useState<string>("");
   const [svgWarnings, setSvgWarnings] = useState<string[]>([]);
@@ -684,6 +712,12 @@ export default function RiskIndexMap({
           valueLabel = "Not in country list";
         }
         valueLabel = withDisplacementNote(valueLabel, iso3, displacementNotForecast);
+        const measure =
+          typeof value === "number"
+            ? typeof measureLabel === "function"
+              ? measureLabel(iso3.toUpperCase())
+              : measureLabel
+            : null;
         const rect = container.getBoundingClientRect();
         setTooltip({
           style: tooltipPlacement(
@@ -692,8 +726,8 @@ export default function RiskIndexMap({
             rect.width,
             rect.height
           ),
-          title: name,
-          value: valueLabel,
+          title: hoverText(name, measure, valueLabel),
+          value: "",
         });
       };
 
@@ -1061,6 +1095,7 @@ export default function RiskIndexMap({
     onCountryClick,
     showRcOverlay,
     displacementNotForecast,
+    measureLabel,
   ]);
 
   return (
@@ -1082,19 +1117,19 @@ export default function RiskIndexMap({
         </div>
         {tooltip ? (
           <div
-            className="pointer-events-none absolute z-30 max-w-[240px] rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 shadow-lg"
+            className="pointer-events-none absolute z-30 max-w-[320px] rounded-lg border border-fred-border bg-fred-surface px-3 py-2 text-left text-sm leading-normal text-fred-text shadow-[0_4px_16px_rgba(0,0,0,0.12)] sm:text-[15px]"
             style={tooltip.style}
             data-testid="risk-map-tooltip"
           >
-            <div className="font-semibold">{tooltip.title}</div>
-            <div className="text-slate-300">{tooltip.value}</div>
+            <div>{tooltip.title}</div>
+            {tooltip.value ? <div className="text-fred-muted">{tooltip.value}</div> : null}
           </div>
         ) : null}
       </div>
       {legendItems ? (
         <div className="absolute bottom-3 right-3 rounded-md border border-fred-secondary bg-fred-surface/90 px-3 py-2 text-[11px] text-fred-text shadow-fredCard sm:text-xs">
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-1">
-            {legendItems.map((item) => (
+            {withNotForecastEntry(legendItems).map((item) => (
               <div key={item.label} className="flex items-center gap-2">
                 <span
                   className="h-3 w-3 rounded-sm border border-fred-border"

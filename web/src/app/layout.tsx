@@ -26,19 +26,6 @@ const RootLayout = ({ children }: RootLayoutProps) => {
         </Suspense>
         <main className="flex-1">{children}</main>
         <Footer />
-        {process.env.NODE_ENV === "development" ? (
-          <script
-            dangerouslySetInnerHTML={{
-              __html: `(() => {
-  if (typeof document === "undefined") return;
-  const body = document.body;
-  if (body && body.classList.contains("bg-slate-950")) {
-    console.warn("Fred theme warning: body still has bg-slate-950.");
-  }
-})();`,
-            }}
-          />
-        ) : null}
       </body>
     </html>
   );

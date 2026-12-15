@@ -113,9 +113,12 @@ function ExperimentCard({ e }: { e: Experiment }) {
 export default function ExperimentsView({
   experiments,
   registerRead,
+  overviewExperiments = null,
 }: {
   experiments: Experiment[];
   registerRead: boolean;
+  /** Experiments the technical description lists (one per row of its table). */
+  overviewExperiments?: number | null;
 }) {
   const active = experiments.filter((e) => ACTIVE_STATUSES.has(e.status));
   const finished = experiments.filter((e) => FINISHED_STATUSES.has(e.status));
@@ -149,7 +152,9 @@ export default function ExperimentsView({
       ) : (
         <>
           <p className="text-sm font-medium text-fred-text" data-testid="running-count">
-            {running} tests running now
+            {overviewExperiments != null
+              ? `${overviewExperiments} experiment${overviewExperiments === 1 ? "" : "s"} running now, judged through ${running} registered comparison${running === 1 ? "" : "s"}`
+              : `${running} registered comparison${running === 1 ? "" : "s"} running now`}
             {active.length > running ? `, ${active.length - running} starting soon` : ""}.
           </p>
           <ul className="grid gap-4 lg:grid-cols-2">

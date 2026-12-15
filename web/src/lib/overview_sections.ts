@@ -127,3 +127,24 @@ export function parseForecastTable(md: string): ForecastRow[] {
 export function limitsMarkdown(md: string): string | null {
   return subsection(md, "What Fred cannot see yet");
 }
+
+/** How many experiments "Fred in brief" lists under "Experiments running
+ *  now" (one table row each). The overview counts an experiment once; the
+ *  register (docs/experiments_register.yml) counts every comparison it
+ *  judges, several per experiment, so pages that show both say which is
+ *  which (Dec 2026 post-redesign review). Null when the table is absent. */
+export function countOverviewExperiments(md: string): number | null {
+  const body = subsection(md, "Experiments running now");
+  if (!body) return null;
+  const table = parseTable(body);
+  return table ? table.rows.length : null;
+}
+
+/** "17 experiments, 68 registered comparisons": the overview's unit first,
+ *  the register's beside it, either alone when the other is unknown. */
+export function experimentsFigure(experiments: number | null, comparisons: number | null): string | null {
+  const e = experiments != null ? `${experiments} experiment${experiments === 1 ? "" : "s"}` : null;
+  const c = comparisons != null ? `${comparisons} registered comparison${comparisons === 1 ? "" : "s"}` : null;
+  if (e && c) return `${e}, ${c}`;
+  return e ?? c;
+}

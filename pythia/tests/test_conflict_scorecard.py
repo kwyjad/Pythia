@@ -78,13 +78,13 @@ def _fill(con, n_countries=12):
         bad = [0.30, 0.30, 0.10, 0.10, 0.10, 0.05, 0.05]
         realised = 3 if outcome == 30 else 4
         for b, (pg, pb) in enumerate(zip(good, bad), start=1):
-            for model, p in (("ensemble_bayesmc_v2", pb), ("ensemble_mean_v2", pg)):
+            for model, p in (("ensemble_mean_v2", pb), ("ensemble_bayesmc_v2", pg)):
                 con.execute("INSERT INTO forecasts_ensemble VALUES ('fc_1', ?, ?, 'ACE', 'FATALITIES', ?, 1, ?, ?, "
                             "'2025-12-13', FALSE)", [qid, iso, model, b, p])
         con.execute("INSERT INTO forecasts_raw VALUES ('fc_1', ?, 'member_x', 1, 1, 1.0)", [qid])
         con.execute("INSERT INTO baseline_scored_forecasts VALUES (?, 1, '__ext_ref_pool_v2', 'FATALITIES', ?)",
                     [qid, json.dumps(good)])
-        for model, vec, run in (("ensemble_bayesmc_v2", bad, "fc_1"), ("ensemble_mean_v2", good, "fc_1"),
+        for model, vec, run in (("ensemble_mean_v2", bad, "fc_1"), ("ensemble_bayesmc_v2", good, "fc_1"),
                                 ("__ext_ref_pool_v2", good, None)):
             con.execute("INSERT INTO scores VALUES (?, 1, 'FATALITIES', 'crps', ?, ?, ?, FALSE)",
                         [qid, model, cs.rps(vec, realised), run])
@@ -97,9 +97,10 @@ def test_build_on_a_small_db(tmp_path, monkeypatch):
     assert res["n_pairs"] == 12 and res["n_countries"] == 12
     assert res["class_counts"]["stay"] == 6 and res["class_counts"]["break1"] == 6
     by = {(r["candidate"], r["outcome_class"]): r for r in res["rows"]}
-    # the published primary is the default chain's head, BayesMC (the bad vector)
+    # the published primary is the default chain's head, the simple average
+    # since 15 Dec 2026 (the bad vector here)
     prim = by[(cs.PRIMARY, "all")]
-    assert prim["mean_rps"] == pytest.approx(by[("ensemble_bayesmc_v2", "all")]["mean_rps"])
+    assert prim["mean_rps"] == pytest.approx(by[("ensemble_mean_v2", "all")]["mean_rps"])
     assert prim["verdict_vs_ref_pool_v2"] == "worse"
     ref = by[(cs.REF, "all")]
     assert ref["verdict_vs_ref_pool_v2"] == "self"

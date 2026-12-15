@@ -256,7 +256,7 @@ forecaster:
   # anchored pool on ref_pool_v2 on both tracks; a question with no anchored
   # row falls back to `default`. Each forecast run stamps the aggregate that
   # was primary when it published (primary_aggregate_stamp), so history keeps
-  # what it published. Empty overrides restore BayesMC everywhere.
+  # what it published. Empty overrides restore the default chain everywhere.
   # Uncertainty routing of ACE/FATALITIES questions (pythia/tools/ace_routing.py,
   # rechecked 4 Dec 2026 in docs/escalation_signals.md): runs whose window
   # opens in `from` (YYYY-MM) or later send the k questions where the reference
@@ -298,7 +298,10 @@ forecaster:
   # workflows) wins; held equal by a test.
   event_anchored: true
   primary_aggregate:
-    default: ["ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"]
+    # Simple average first since 15 December 2026 (owner decision: it scores
+    # better overall than BayesMC). Forecasts published before keep their
+    # stamp (pythia/primary_aggregate.py LEGACY_DEFAULT_CHAIN).
+    default: ["ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash"]
     overrides:
       "ACE/FATALITIES/1": "ensemble_anchored_v2"
       "ACE/FATALITIES/2": "track2_anchored_v2"

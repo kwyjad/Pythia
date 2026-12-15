@@ -12,6 +12,7 @@ import { Term } from "../../../components/InfoTooltip";
 import type { Deck } from "../../../lib/decks";
 import type { RunSummaryResponse } from "../../../lib/types";
 import type { CycleItem, ForecastRow } from "../../../lib/overview_sections";
+import { experimentsFigure } from "../../../lib/overview_sections";
 import { renderSimpleMarkdown } from "../../../lib/simple_markdown";
 import DecksPanel from "./DecksPanel";
 
@@ -36,7 +37,10 @@ export interface LiveFigures {
   questionsForecast: number | null;
   modelErrorRate: number | null;
   lastRunCostUsd: number | null;
+  /** Registered comparisons running (docs/experiments_register.yml). */
   testsRunning: number | null;
+  /** Experiments "Fred in brief" lists as running (docs/fred_overview.md). */
+  experimentsRunning: number | null;
 }
 
 export const EMPTY_FIGURES: LiveFigures = {
@@ -45,14 +49,16 @@ export const EMPTY_FIGURES: LiveFigures = {
   modelErrorRate: null,
   lastRunCostUsd: null,
   testsRunning: null,
+  experimentsRunning: null,
 };
 
 /** The Look inside figures from the run summary; a missing run gives none. */
 export function figuresFrom(
   summary: RunSummaryResponse | null,
-  testsRunning: number | null
+  testsRunning: number | null,
+  experimentsRunning: number | null = null
 ): LiveFigures {
-  const figures: LiveFigures = { ...EMPTY_FIGURES, testsRunning };
+  const figures: LiveFigures = { ...EMPTY_FIGURES, testsRunning, experimentsRunning };
   if (!summary || summary.has_run === false) return figures;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   figures.countriesScanned = num(summary.coverage?.countries_scanned);
@@ -193,7 +199,10 @@ export function lookInsideCards(f: LiveFigures): LookInsideCard[] {
       title: "Experiments",
       href: SYSTEM_PAGES.experiments,
       text: "What Fred is testing about itself, and when each test is judged.",
-      figures: f.testsRunning != null ? [`${f.testsRunning} tests running now`] : [],
+      figures: (() => {
+        const text = experimentsFigure(f.experimentsRunning, f.testsRunning);
+        return text ? [`${text} running now`] : [];
+      })(),
     },
     {
       title: "Costs",

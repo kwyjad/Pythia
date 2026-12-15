@@ -875,7 +875,7 @@ def _changes_lines(
             "How this month's entries have moved, measured only on the months "
             "the two runs share:",
             "",
-            "| Country | Hazard | How long flagged | Planning figure |",
+            "| Country | Hazard | How long flagged | Change in the planning figure since the last report |",
             "| --- | --- | --- | --- |",
         ]
         for entry in entries:

@@ -21,7 +21,7 @@ export const GLOSSARY = {
     label: "Fred's forecast",
     plain: "What Fred expects, from its AI models combined into one forecast.",
     technical:
-      "The forecast shown on the home page, the country and question pages, All forecasts, the report and the map: on the full panel, the simple average of the panel's forecasts, which has the better record so far; on the single-model track, that model's forecast; for conflict deaths, the panel blended with the history-based reference. The weighted blend (BayesMC) is kept beside it in the detail views and the Track record tabs.",
+      "The forecast shown on the home page, the country and question pages, All forecasts, the report and the map: on the full panel, the simple average of the panel's forecasts, which has the better record so far and is the pipeline's published forecast since 15 December 2026; on the single-model track, that model's forecast; for conflict deaths, the panel blended with the history-based reference. The weighted blend (BayesMC) is kept beside it in the detail views and the Track record tabs.",
   },
   track1: {
     label: "Full panel (Track 1)",

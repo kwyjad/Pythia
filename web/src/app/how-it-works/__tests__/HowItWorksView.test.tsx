@@ -43,7 +43,7 @@ const props = () => ({
   forecastRows: parseForecastTable(OVERVIEW),
   limitsMd: limitsMarkdown(OVERVIEW),
   decks: DECKS,
-  figures: { countriesScanned: 120, questionsForecast: 210, modelErrorRate: 0.012, lastRunCostUsd: 54.3, testsRunning: 12 },
+  figures: { countriesScanned: 120, questionsForecast: 210, modelErrorRate: 0.012, lastRunCostUsd: 54.3, testsRunning: 12, experimentsRunning: 5 },
 });
 
 describe("overview sections", () => {
@@ -120,7 +120,7 @@ describe("HowItWorksView", () => {
     const figures = within(section).getAllByTestId("live-figure").map((n) => n.textContent);
     expect(figures).toEqual([
       "120 countries scanned · 210 questions forecast · 1.2% of model calls failed",
-      "12 tests running now",
+      "5 experiments, 12 registered comparisons running now",
       "Last run: $54",
     ]);
   });
@@ -150,7 +150,9 @@ describe("HowItWorksView", () => {
       modelErrorRate: 0.003,
       lastRunCostUsd: 61.2,
       testsRunning: 4,
+      experimentsRunning: null,
     });
+    expect(figuresFrom(null, 68, 17).experimentsRunning).toBe(17);
     expect(figuresFrom({ ...summary, has_run: false }, null)).toEqual(EMPTY_FIGURES);
     expect(figuresFrom(null, 3).testsRunning).toBe(3);
     expect(lookInsideCards(EMPTY_FIGURES).every((c) => c.figures.length === 0)).toBe(true);

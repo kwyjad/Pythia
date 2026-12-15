@@ -3,9 +3,10 @@
 // Pure helpers for the single forecast page: the published forecast as month
 // vectors, its peak month, and the plain words for the steps that made it.
 
-import { addMonths, monthLabel, ymIndex } from "../../interpreter/lib";
+import { addMonths, monthLabel, shortMonth, ymIndex } from "../../interpreter/lib";
+import { forecasterName } from "../../../lib/public_names";
 import { argMax, expectedValue } from "../../../lib/forecast_format";
-import { dashboardModel } from "../../../lib/track_record";
+import { publishedModel } from "../../../lib/track_record";
 import type { QuestionBundleResponse } from "../../../lib/types";
 
 type Row = Record<string, unknown>;
@@ -43,10 +44,9 @@ export function publishedForecast(bundle: QuestionBundleResponse): PublishedFore
   const rows = (Array.isArray(forecast.ensemble_spd) ? forecast.ensemble_spd : []) as Row[];
   const names = new Set(rows.map((r) => String(r.model_name ?? "")));
   const primary = typeof forecast.primary_model === "string" ? forecast.primary_model : null;
-  // The simple average in place of BayesMC, any other published choice (the
-  // anchored blend, Track 2) kept: the same order as the home page, report
-  // and map (interpreter/names.py AGGREGATE_PREFERENCE; lib/track_record.dashboardModel).
-  const picked = dashboardModel(primary, Array.from(names));
+  // The API's published choice (pythia/primary_aggregate.py: the simple
+  // average first, the anchored blend where an override names it).
+  const picked = publishedModel(primary, Array.from(names));
   const model =
     (picked ? Array.from(names).find((nm) => nm.toLowerCase() === picked) ?? picked : null) ??
     (rows[0] ? String(rows[0].model_name ?? "") || null : null);
@@ -119,3 +119,66 @@ export const TIER_WORDS: Record<string, string> = {
   quiet: "Quiet: not forecast unless the break check flags it",
   rc_promoted: "Sent straight to the full panel by the break check",
 };
+
+/** What the Scan card says when triage did not run because the break check
+ *  had already flagged the hazard (tier rc_promoted). */
+export const SCAN_SKIPPED_TEXT =
+  "Skipped: the break check flagged this hazard, so it went straight to the full panel.";
+
+/** A tier code in words; an unknown code is never shown raw. */
+export function tierWords(tier: string | null | undefined): string | null {
+  if (!tier) return null;
+  return TIER_WORDS[tier] ?? null;
+}
+
+const DIRECTION_WORDS: Record<string, string> = {
+  up: "upward",
+  down: "downward",
+  mixed: "mixed, up in some ways and down in others",
+  unclear: "unclear",
+};
+
+/** A break direction code ("up") in words ("upward"). */
+export function directionWords(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return DIRECTION_WORDS[code.trim().toLowerCase()] ?? code.replace(/_/g, " ");
+}
+
+/** A break-check window code ("month_1-2", "months_3", "1-3") in words:
+ *  "in months 1–2 of the window (Jan–Feb 2027)". The calendar months are
+ *  named only when the window start is known. Unreadable codes return null. */
+export function windowWords(code: string | null | undefined, windowStart: string | null | undefined): string | null {
+  if (!code) return null;
+  const m = /(\d+)\s*(?:[-–to]+\s*(\d+))?/.exec(code);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = m[2] ? Number(m[2]) : a;
+  if (!(a >= 1 && b >= a && b <= 12)) return null;
+  const span = a === b ? `month ${a}` : `months ${a}–${b}`;
+  const start = windowStart ? String(windowStart).slice(0, 7) : null;
+  if (!start || ymIndex(start) == null) return `in ${span} of the window`;
+  const first = addMonths(start, a - 1);
+  const last = addMonths(start, b - 1);
+  if (!first || !last) return `in ${span} of the window`;
+  const year = (ym: string) => ym.slice(0, 4);
+  const cal =
+    a === b
+      ? monthLabel(first)
+      : year(first) === year(last)
+        ? `${shortMonth(first)}–${shortMonth(last)} ${year(last)}`
+        : `${shortMonth(first)} ${year(first)}–${shortMonth(last)} ${year(last)}`;
+  return `in ${span} of the window (${cal})`;
+}
+
+/** The "Published as" line on the Forecast step: the public name of the
+ *  aggregate, with the number of models for the simple average. */
+export function publishedLabel(model: string | null | undefined, nMembers: number): string | null {
+  if (!model) return null;
+  const lower = model.toLowerCase();
+  if (lower === "ensemble_mean_v2") {
+    return nMembers > 0
+      ? `Fred's forecast (average of ${nMembers} model${nMembers === 1 ? "" : "s"})`
+      : "Fred's forecast (average of the models)";
+  }
+  return forecasterName(model).label;
+}

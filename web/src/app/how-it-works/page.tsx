@@ -10,6 +10,7 @@ import { fetchRunSummary } from "../../lib/api";
 import { loadDecks } from "../../lib/decks";
 import { countRunning, loadRegister } from "../../lib/experiments_register";
 import {
+  countOverviewExperiments,
   limitsMarkdown,
   loadCurrentOverview,
   parseCycle,
@@ -46,7 +47,8 @@ export default async function HowItWorksPage() {
       decks={decks}
       figures={figuresFrom(
         summary,
-        register && register.ok ? countRunning(register.experiments) : null
+        register && register.ok ? countRunning(register.experiments) : null,
+        overview ? countOverviewExperiments(overview) : null
       )}
     />
   );

@@ -98,7 +98,7 @@ def _primary_order() -> str:
             "forecast_deviation.model_name", "forecast_deviation.hazard_code", "forecast_deviation.metric",
             "(SELECT _pq.track FROM questions _pq WHERE _pq.question_id = forecast_deviation.question_id)")
     except Exception:  # noqa: BLE001
-        return ("WHEN model_name = 'ensemble_bayesmc_v2' THEN 0 WHEN model_name = 'ensemble_mean_v2' THEN 1 "
+        return ("WHEN model_name = 'ensemble_mean_v2' THEN 0 WHEN model_name = 'ensemble_bayesmc_v2' THEN 1 "
                 "WHEN model_name = 'track2_flash' THEN 2")
 
 def resolution_series(hazard_code: str | None, metric: str | None) -> str:

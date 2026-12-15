@@ -14,6 +14,7 @@ import { useCallback, useMemo } from "react";
 
 import InfoTooltip from "../../components/InfoTooltip";
 import RiskIndexMap from "../../components/RiskIndexMap";
+import { plainTitle } from "../../lib/plain_titles";
 import { safeHref } from "../../lib/safe_href";
 import { SCORE_GLOSSARY } from "../../lib/score_glossary";
 import type {
@@ -58,6 +59,16 @@ export default function InterpreterClient({
       // forecast moved DOWN must not be shaded like one that moved up.
       if (row.movement != null) {
         out[row.iso3] = row.movement;
+      }
+    });
+    return out;
+  }, [attentionMap.rows]);
+  // The measure each country is coloured by, for the hover box.
+  const measureByIso3 = useMemo(() => {
+    const out: Record<string, string> = {};
+    attentionMap.rows.forEach((row) => {
+      if (row.movement != null && row.hazard_code && row.metric) {
+        out[row.iso3.toUpperCase()] = plainTitle(row.hazard_code, row.metric);
       }
     });
     return out;
@@ -168,7 +179,9 @@ export default function InterpreterClient({
               Where forecasts sit against their usual level
             </h2>
             <InfoTooltip
-              text={
+              label="the attention map"
+              plain="Warm colours: more than usual is expected. Cool colours: less than usual."
+              technical={
                 "Warm shading means the country expects MORE than its history would " +
                 "suggest; cool shading means less. The depth is how far it has " +
                 "moved, as a multiple of the size worth mobilising against. " +
@@ -189,6 +202,7 @@ export default function InterpreterClient({
               valuesByIso3={valuesByIso3}
               colorFor={movementColor}
               valueLabelFor={movementLabel}
+              measureLabel={(iso3) => measureByIso3[iso3]}
               legendItems={legendItems}
               onCountryClick={handleCountryClick}
               showRcOverlay={false}
@@ -298,7 +312,7 @@ export default function InterpreterClient({
           {SCORE_GLOSSARY.map((item) => (
             <span key={item.term} className="inline-flex items-center gap-1">
               {item.term}
-              <InfoTooltip text={item.text} />
+              <InfoTooltip label={item.term} plain={item.plain} technical={item.text} />
             </span>
           ))}
         </div>

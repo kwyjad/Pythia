@@ -107,10 +107,11 @@ def selection_panel(counts: dict[str, Any]) -> dict[str, Any]:
         worsening_test = (
             "Worsening: at the month with most expected impact, either the "
             "figure you would plan against or the figure you would hold "
-            "contingency for has RISEN above its historical equivalent by at "
-            "least the size below. Testing the level instead of the movement "
-            "put a country with a permanently large caseload in this section "
-            "every month."
+            "contingency for sits above the country's usual level by at "
+            "least the size below. This is a gap to the usual level, not a "
+            "change since the last report. Testing the level alone put a "
+            "country with a permanently large caseload in this section every "
+            "month."
         )
     else:
         worsening_test = (

@@ -129,10 +129,10 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, 
             probability
         )
         VALUES
-            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 1, 1, 0.25),
-            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 2, 2, 0.75),
-            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 1, 1, 0.5),
-            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 2, 2, 0.5);
+            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 1, 1, 0.25),
+            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 2, 2, 0.75),
+            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 1, 1, 0.5),
+            ('q_new', 'run_new', '2024-02-10 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 2, 2, 0.5);
         """
     )
     con.execute(

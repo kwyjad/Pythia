@@ -26,7 +26,7 @@ def _write_config(tmp_path: Path, db_path: Path) -> Path:
 
 @pytest.fixture()
 def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
-    db_path = tmp_path / "api-risk-index-bayesmc.duckdb"
+    db_path = tmp_path / "api-risk-index-mean.duckdb"
     con = duckdb.connect(str(db_path), read_only=False)
     con.execute(
         """
@@ -72,8 +72,8 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, 
         """
         INSERT INTO forecasts_ensemble (question_id, month_index, bucket_index, probability, model_name)
         VALUES
-          ('q1', 1, 2, 1.0, 'ensemble_bayesmc_v2'),
-          ('q1', 1, 5, 1.0, 'ensemble_mean_v2');
+          ('q1', 1, 2, 1.0, 'ensemble_mean_v2'),
+          ('q1', 1, 5, 1.0, 'ensemble_bayesmc_v2');
         """
     )
     con.execute(
@@ -99,7 +99,9 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, 
         pythia_config.load.cache_clear()
 
 
-def test_risk_index_prefers_bayesmc(api_env: None) -> None:
+def test_risk_index_prefers_mean(api_env: None) -> None:
+    # The simple average leads the primary map's default chain since
+    # 15 Dec 2026 (BayesMC before); the risk index follows the map.
     client = TestClient(app)
 
     resp = client.get(

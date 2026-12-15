@@ -48,7 +48,7 @@ NEXT_ACTIONS = ("wait", "decide_now", "overdue", "unregistered", "no_data", "not
 ARM_COLUMNS = ("advice_arm", "rc_shift_arm", "adversarial_arm", "prompt_variant")
 #: The default chain; arm comparisons read the primary per question through
 #: pythia/primary_aggregate.py (its stamp, else the map in force).
-PRIMARY = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+PRIMARY = ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
 FOLLOWUP_COLUMNS = [
     "id", "status", "next_action", "rule_says", "metric", "comparison", "arm_a", "arm_b",
     "n_a", "n_b", "diff", "lo90", "hi90", "paired", "first_run", "rounds_since_first_run",

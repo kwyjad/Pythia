@@ -184,13 +184,17 @@ class TestThePanelDescribesTheRuleInForce:
     def test_the_panel_states_the_movement_test(self):
         panel = panels.selection_panel({"considered": 10, "mode": "delta"})
         joined = " ".join(panel["tests"])
-        assert "RISEN" in joined
+        # A gap to the usual level, never a rise (Dec 2026 review).
+        assert "above the country's usual level" in joined
+        assert "not a change since the last report" in joined
+        assert "RISEN" not in joined
         assert "heavy burden" in joined.lower()
 
     def test_the_panel_states_the_level_test_when_that_is_what_runs(self):
         panel = panels.selection_panel({"considered": 10, "mode": "level"})
         joined = " ".join(panel["tests"])
         assert "RISEN" not in joined
+        assert "gap to the usual level" not in joined
 
 
 class TestThePlanningSentenceIsGenerated:

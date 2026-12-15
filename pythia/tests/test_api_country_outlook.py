@@ -3,7 +3,7 @@
 # Licensed under the Pythia Non-Commercial Public License v1.0.
 # See the LICENSE file in the project root for details.
 
-"""/v1/interpreter/country_outlook and /v1/performance/hazard_verdicts.
+"""/v1/interpreter/country_outlook.
 
 Pins: the multiple of the usual level is exp(log_ev_ratio) and is left out
 (null) where the usual level is too small to divide by or the forecast is
@@ -27,7 +27,6 @@ from pythia import config as pythia_config
 import pythia.api.app as _app_mod
 from pythia.api.app import app
 from pythia.api.routes.interpreter import outlook_direction
-from pythia.api.routes.performance import hazard_verdict
 from pythia.tests.test_api_interpreter import QID_ACE, QID_FL, _make_db
 
 
@@ -100,23 +99,9 @@ def test_outlook_direction_rule() -> None:
     assert outlook_direction(10, 10, 0) is None
 
 
-def test_hazard_verdict_rule() -> None:
-    assert hazard_verdict(5, 0.3, None, None, 0) == "Too few checked yet"
-    assert hazard_verdict(40, None, None, None, 0) == "Too few checked yet"
-    assert hazard_verdict(40, 0.12, None, None, 0) == "Better than history"
-    assert hazard_verdict(40, 0.01, None, None, 0) == "About the same as history"
-    assert hazard_verdict(40, -0.3, -0.1, -0.5, 12) == "Worse, gap closing"
-    assert hazard_verdict(40, -0.3, -0.1, -0.5, 4) == "Clearly worse"
-    assert hazard_verdict(40, -0.3, -0.6, -0.2, 12) == "Clearly worse"
-
-
-def test_hazard_verdicts_endpoint_without_scores(client) -> None:
-    body = client.get("/v1/performance/hazard_verdicts").json()
-    assert body["n_checked"] == 0
-    assert body["hazards"] == []
-
-
-def test_hazard_verdicts_endpoint_pairs_the_primary_with_climatology(tmp_path, monkeypatch) -> None:
+def test_track_record_carries_the_one_checked_count(tmp_path, monkeypatch) -> None:
+    """The home card reads /v1/performance/track_record, the Track record
+    page's own response, so both print one count (the resolution_rates sums)."""
     from pythia.tests.test_api_performance_timeseries import _make_db as _make_perf_db
 
     db_path = tmp_path / "perf.duckdb"
@@ -127,23 +112,18 @@ def test_hazard_verdicts_endpoint_pairs_the_primary_with_climatology(tmp_path, m
     pythia_config.load.cache_clear()
     _app_mod._READ_CON = None
     try:
-        body = TestClient(app).get("/v1/performance/hazard_verdicts").json()
+        c = TestClient(app)
+        body = c.get("/v1/performance/track_record").json()
+        rates = c.get("/v1/diagnostics/resolution_rates").json()["rows"]
+        gone = c.get("/v1/performance/hazard_verdicts")
     finally:
         _app_mod._READ_CON = None
         pythia_config.load.cache_clear()
-    # One definition of "checked" (Dec 2026 review): questions with a
-    # resolved month, the resolution_rates sums Track record prints. The
-    # blocked hazard and the test question are not counted; the indicative
-    # ACE/PA question was checked, though it is not marked, so it is.
     assert body["n_checked"] == 7
-    assert body["n_checkable"] >= body["n_checked"]
-    by = {h["hazard_code"]: h for h in body["hazards"]}
-    assert [h["hazard_code"] for h in body["hazards"]] == ["DR", "ACE", "FL", "TC"]
-    ace = by["ACE"]
-    assert ace["n_questions"] == 2
-    assert ace["skill"] == pytest.approx(1 - 0.15 / 0.4)
-    assert ace["verdict"] == "Too few checked yet"
-    assert by["DR"]["verdict"] == "Too few checked yet" and by["DR"]["skill"] is None
+    assert body["n_checked"] == sum(r["resolved_questions"] for r in rates)
+    assert body["n_checkable"] == sum(r["total_questions"] - (r.get("pending_too_new") or 0) for r in rates)
+    # The separate per-hazard verdict rule is retired.
+    assert gone.status_code == 404
 
 
 def test_country_outlook_without_iso3_serves_every_country(client) -> None:

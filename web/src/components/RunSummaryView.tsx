@@ -165,8 +165,11 @@ function CoverageFunnel({ data }: Props) {
 
 // ---- 3. Forecasts by metric grid ----
 function MetricGrid({ data }: Props) {
-  const METRIC_INFO: Record<string, string | undefined> = {
-    PA: "Drought forecasts use the Phase 3+ population metric instead of people affected.",
+  const METRIC_INFO: Record<string, { plain: string; technical: string } | undefined> = {
+    PA: {
+      plain: "Drought is forecast as people in crisis-level hunger, not people affected.",
+      technical: "Drought forecasts use the Phase 3+ population metric (PHASE3PLUS_IN_NEED) instead of people affected (PA).",
+    },
   };
 
   return (
@@ -180,7 +183,11 @@ function MetricGrid({ data }: Props) {
             <div className="flex items-center gap-1 text-xs uppercase tracking-wide text-fred-muted">
               {m.label}
               {METRIC_INFO[m.metric] && (
-                <InfoTooltip text={METRIC_INFO[m.metric]!} />
+                <InfoTooltip
+                  label={m.label}
+                  plain={METRIC_INFO[m.metric]!.plain}
+                  technical={METRIC_INFO[m.metric]!.technical}
+                />
               )}
             </div>
             <div className="mt-1 text-3xl font-bold text-fred-primary">

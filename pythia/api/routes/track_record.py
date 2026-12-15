@@ -198,10 +198,21 @@ def performance_track_record(
         "runs": [],
         "last_scored_at": None,
         "country_names": {},
+        "n_checked": 0,
+        "n_checkable": 0,
     }
     con = _con()
     if not _table_exists(con, "scores") or not _table_exists(con, "questions"):
         return empty
+    # The one definition of "checked" (performance.checked_counts), so the
+    # home page and Track record print the same two numbers from this one
+    # response (Dec 2026 post-redesign review).
+    try:
+        from pythia.api.routes.performance import checked_counts  # noqa: PLC0415
+
+        empty["n_checked"], empty["n_checkable"] = checked_counts(include_test)
+    except Exception:  # noqa: BLE001
+        logger.debug("track record checked counts failed", exc_info=True)
     try:
         empty["runs"] = _list_runs(con, include_test) if _table_exists(con, "forecasts_ensemble") else []
     except Exception:  # noqa: BLE001 - the run list is additive

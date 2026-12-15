@@ -153,7 +153,7 @@ def load_standard_spd_by_month(
 ) -> Optional[Dict[int, List[float]]]:
     """Load the standard-track SPD (preferred aggregate) per month.
 
-    Preference order: ensemble_bayesmc_v2 > ensemble_mean_v2 > track2_flash
+    Preference order: ensemble_mean_v2 > ensemble_bayesmc_v2 > track2_flash
     (mirrors the risk-index chosen-model CTE). Returns None when no
     standard aggregate exists for the question.
     """

@@ -10,6 +10,30 @@ vi.mock("../HomeMap", () => ({
 
 import HomeView from "../HomeView";
 import { decemberReport } from "./fixtures";
+import { reportCard, type MonthSumRow } from "../../../lib/track_record";
+
+const month = (m: string, hz: string, metric: string, fred: number, usual: number, q: number): MonthSumRow => ({
+  month: m,
+  hazard_code: hz,
+  metric,
+  family: metric === "EVENT_OCCURRENCE" ? "binary" : "spd",
+  paired_fred_usual_sum: fred * q,
+  paired_fred_usual_cells: q,
+  paired_usual_sum: usual * q,
+  paired_usual_cells: q,
+  paired_usual_questions: q,
+});
+
+// Track record's own sums: hunger better, conflict deaths worse but improving
+// over three months, cyclone alerts too few to judge.
+const byMonth: MonthSumRow[] = [
+  month("2026-08", "DR", "PHASE3PLUS_IN_NEED", 0.1, 0.2, 40),
+  month("2026-07", "ACE", "FATALITIES", 0.9, 0.3, 10),
+  month("2026-08", "ACE", "FATALITIES", 0.6, 0.3, 10),
+  month("2026-09", "ACE", "FATALITIES", 0.4, 0.3, 10),
+  month("2026-10", "ACE", "FATALITIES", 0.35, 0.3, 10),
+  month("2026-08", "TC", "EVENT_OCCURRENCE", 0.1, 0.2, 5),
+];
 
 const baseProps = {
   attentionMap: {
@@ -23,12 +47,14 @@ const baseProps = {
   outlookRows: [
     { question_id: "SDN_DR_PHASE3PLUS_IN_NEED_2027-01", hazard_code: "DR", metric: "PHASE3PLUS_IN_NEED", usual_level_ratio: 2.43 },
   ],
-  verdicts: {
+  trackRecord: {
+    score_type: "brier",
+    by_month: byMonth,
+    by_run: [],
+    runs: [],
+    last_scored_at: null,
     n_checked: 658,
-    hazards: [
-      { hazard_code: "DR", n_questions: 40, skill: 0.1, verdict: "Better than history" },
-      { hazard_code: "ACE", n_questions: 4, skill: null, verdict: "Too few checked yet" },
-    ],
+    n_checkable: 841,
   },
   reportPdfUrl: "https://github.com/x/releases/download/pythia-data-latest/report.pdf",
   degraded: [] as string[],
@@ -90,9 +116,10 @@ describe("HomeView", () => {
   it("shows the track record verdicts and the changes since last month", () => {
     render(<HomeView report={decemberReport()} {...baseProps} />);
     const card = screen.getByTestId("track-record-card");
-    expect(card).toHaveTextContent("658");
-    expect(card).toHaveTextContent("HungerBetter than history");
-    expect(card).toHaveTextContent("ConflictToo few checked yet");
+    expect(card).toHaveTextContent("658 of 841 forecasts");
+    expect(card).toHaveTextContent("Crisis-level hunger (40)Better");
+    expect(card).toHaveTextContent("Conflict deaths (40)Worse, improving");
+    expect(card).not.toHaveTextContent("Cyclone alerts");
     expect(screen.getByTestId("changes")).toHaveTextContent("How the forecast changed since November 2026");
     expect(screen.getByTestId("home-map")).toBeInTheDocument();
   });
@@ -103,7 +130,7 @@ describe("HomeView", () => {
         {...baseProps}
         report={null}
         attentionMap={null}
-        verdicts={null}
+        trackRecord={null}
         outlookRows={[]}
         reportPdfUrl={null}
         degraded={["the forecast report", "the map"]}
@@ -123,7 +150,16 @@ describe("HomeView", () => {
   });
 
   it("falls back to the report's own summary when the verdicts are unavailable", () => {
-    render(<HomeView report={decemberReport()} {...baseProps} verdicts={null} />);
+    render(<HomeView report={decemberReport()} {...baseProps} trackRecord={null} />);
     expect(screen.getByTestId("track-record-card")).toHaveTextContent("Past forecasts have been checked.");
+  });
+
+  it("lists exactly the Track record report card's judged rows, in its order", () => {
+    render(<HomeView report={decemberReport()} {...baseProps} />);
+    const items = within(screen.getByTestId("track-record-card")).getAllByRole("listitem");
+    const card = reportCard(byMonth).filter((r) => r.verdict !== "Too early");
+    expect(items.map((li) => li.textContent)).toEqual(
+      card.map((r) => `${r.type.label} (${r.nQuestions})${r.verdict}`),
+    );
   });
 });

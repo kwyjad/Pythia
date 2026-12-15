@@ -58,6 +58,9 @@ describe("single forecast page", () => {
     expect(brk).toContain("Level 0: no break expected");
     expect(brk).toContain("Single model (Track 2)");
     expect(screen.getByTestId("step-forecast").textContent).toContain("Gemini 3.8 Flash");
+    const forecastStep = screen.getByTestId("step-forecast").textContent ?? "";
+    expect(forecastStep).toContain("Published as Single model (Track 2)");
+    expect(forecastStep).not.toMatch(/track2_flash|Ensemble \(mean\)/);
     expect(screen.getByTestId("step-check").textContent).toContain("Not scored yet");
   });
 
@@ -66,7 +69,7 @@ describe("single forecast page", () => {
     const promoted = { ...bundle, hs: { ...bundle.hs, triage } } as unknown as QuestionBundleResponse;
     render(<QuestionDetailView bundle={promoted} overview={overview} countryName="Sudan" />);
     const scan = screen.getByTestId("step-scan").textContent ?? "";
-    expect(scan).toContain("Not scored: the break check flagged it first.");
+    expect(scan).toContain("Skipped: the break check flagged this hazard, so it went straight to the full panel.");
     expect(scan).not.toContain("0.00");
   });
 

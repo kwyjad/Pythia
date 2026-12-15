@@ -10,7 +10,9 @@ import type {
 } from "../../../lib/types";
 import { displacementNotForecastNote, displacementNotForecastWindows } from "../../../lib/conflict_displacement";
 import CountryView from "./CountryView";
-import { countryName as lookupCountryName } from "../../../lib/country_names_server";
+import { notFound } from "next/navigation";
+
+import { countryName as lookupCountryName, isKnownCountry } from "../../../lib/country_names_server";
 import { countryPageTitle } from "../../../lib/page_titles";
 
 export const dynamic = "force-dynamic";
@@ -110,6 +112,8 @@ const CountryPage = async ({ params, searchParams }: CountryPageProps) => {
   const includeTest = searchParams?.include_test === "true";
   const test = includeTest || undefined;
   const iso3 = params.iso3.toUpperCase();
+  // An unknown code (e.g. /countries/ZZZ) is a 404, not a page titled "ZZZ".
+  if ((await isKnownCountry(iso3)) === false) notFound();
   const degraded: string[] = [];
 
   const [questionsResult, latestResult, outlookResult] = await Promise.allSettled([
