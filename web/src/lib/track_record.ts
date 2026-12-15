@@ -12,9 +12,9 @@
 
 /** The simple average of the ensemble members scores better overall than
  *  the BayesMC blend, so it is "Fred's forecast" wherever the dashboard
- *  chooses an ensemble (owner decision, Dec 2026). BayesMC stays visible to
- *  researchers. The pipeline's published map (pythia/primary_aggregate.py)
- *  is not changed by this. */
+ *  chooses an ensemble (owner decision, Dec 2026). Since 15 Dec 2026 the
+ *  pipeline's published map (pythia/primary_aggregate.py) leads with it too.
+ *  BayesMC stays visible to researchers. */
 export const DASHBOARD_ENSEMBLE = "ensemble_mean_v2";
 export const DASHBOARD_ENSEMBLE_CHAIN = [
   "ensemble_mean_v2",
@@ -31,19 +31,19 @@ export function pickDashboardEnsemble(models: string[]): string | null {
   return anyEnsemble ?? models[0] ?? null;
 }
 
-/** The model a forecast panel shows, given the API's published choice and
- *  the models stored for the question. Where the API names BayesMC (or
- *  nothing) the simple average is shown instead; any other published
- *  choice (the anchored blend, the single model) is kept. */
-export function dashboardModel(primary: string | null | undefined, available: string[]): string | null {
+/** The model a forecast panel shows: the API's published choice
+ *  (primary_model, which follows pythia/primary_aggregate.py and leads with
+ *  the simple average since 15 Dec 2026) where the question has it, else the
+ *  first of the dashboard chain the question carries. */
+export function publishedModel(primary: string | null | undefined, available: string[]): string | null {
   const lower = available.map((a) => a.toLowerCase());
   const has = (m: string) => lower.includes(m.toLowerCase());
   const p = primary ? primary.toLowerCase() : null;
-  if (p && p !== "ensemble_bayesmc_v2" && has(p)) return p;
+  if (p && has(p)) return p;
   for (const m of DASHBOARD_ENSEMBLE_CHAIN) {
     if (has(m)) return m;
   }
-  return p && has(p) ? p : null;
+  return null;
 }
 
 // ---------------------------------------------------------------------------

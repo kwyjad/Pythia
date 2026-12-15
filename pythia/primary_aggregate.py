@@ -6,8 +6,7 @@
 """Which stored aggregate is THE forecast, per (hazard, metric, track)
 (Dec 2026, pre-13 December follow-up, Part F).
 
-Until now "the primary" was a tuple copied into a dozen readers
-(``ensemble_bayesmc_v2``, else ``ensemble_mean_v2``, else ``track2_flash``).
+Until Dec 2026 "the primary" was a tuple copied into a dozen readers.
 This module is the one map:
 
 * ``pythia/config.yaml`` ``forecaster.primary_aggregate``: a ``default``
@@ -24,6 +23,13 @@ Every forecast run STAMPS, per question, the aggregate that was primary when it
 published (``primary_aggregate_stamp``); readers that look at past forecasts
 read the stamp first, so history stays as it was published after a switch.
 Runs forecast before the map existed are stamped with the default chain.
+
+The default chain is the simple average first (``ensemble_mean_v2``, then
+``ensemble_bayesmc_v2``, then ``track2_flash``) since 15 December 2026 (owner
+decision: the mean scores better overall). Before that it led with BayesMC
+(``LEGACY_DEFAULT_CHAIN``); a forecast created before ``MEAN_FIRST_FROM`` keeps
+the stamp it was published under, and one left unstamped is stamped with the
+chain in force on the day it was created, never today's.
 """
 
 from __future__ import annotations
@@ -35,7 +41,12 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
 LOG = logging.getLogger(__name__)
 
-DEFAULT_CHAIN: Tuple[str, ...] = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+DEFAULT_CHAIN: Tuple[str, ...] = ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
+#: The default chain before ``MEAN_FIRST_FROM`` (what every forecast made
+#: before the switch was published under). Never edit: it is history.
+LEGACY_DEFAULT_CHAIN: Tuple[str, ...] = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+#: The day the simple average became the head of the default chain.
+MEAN_FIRST_FROM = "2026-12-15"
 ENV_OVERRIDES = {
     ("ACE", "FATALITIES", 1): "PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T1",
     ("ACE", "FATALITIES", 2): "PYTHIA_PRIMARY_AGGREGATE_ACE_FATALITIES_T2",
@@ -74,6 +85,15 @@ def default_chain() -> Tuple[str, ...]:
     if isinstance(raw, (list, tuple)) and raw and all(isinstance(x, str) for x in raw):
         return tuple(raw)
     return DEFAULT_CHAIN
+
+
+def default_chain_on(created: Any) -> Tuple[str, ...]:
+    """The default chain in force on the day a forecast was created
+    (YYYY-MM-DD prefix of ``created``; unknown = today's)."""
+    day = str(created or "")[:10]
+    if day and day < MEAN_FIRST_FROM:
+        return LEGACY_DEFAULT_CHAIN
+    return default_chain()
 
 
 def _today_window() -> str:
@@ -321,9 +341,10 @@ def stamp_run(con, run_id: str) -> int:
 
 def stamp_history(con) -> int:
     """Stamp every unstamped (run, question). A forecast created before
-    ``MAP_INTRODUCED`` was published under the default chain whatever the map
-    says now; a later one with no stamp is stamped with the map in force and
-    marked ``late_stamp``. Idempotent."""
+    ``MAP_INTRODUCED`` was published under the legacy BayesMC-first chain
+    whatever the map says now; a later one with no stamp is stamped with the
+    overrides in force and the default chain of the day it was created
+    (``default_chain_on``), marked ``late_stamp``. Idempotent."""
     import json
 
     if not _table_exists(con, "forecasts_ensemble") or not _table_exists(con, "questions"):
@@ -331,9 +352,8 @@ def stamp_history(con) -> int:
     ensure_table(con)
     done = _stamped(con)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    default = tuple(default_chain())
+    default = LEGACY_DEFAULT_CHAIN
     m_default = json.dumps({"default": list(default), "overrides": {}})
-    m_now = json.dumps(describe())
     rows = []
     for (run, qid), r in _run_rows(con, None).items():
         if (run, qid) in done:
@@ -343,8 +363,11 @@ def stamp_history(con) -> int:
             name = next((n for n in default if n in set(r["names"])), None)
             src, mj = "history_default", m_default
         else:
-            name = choose(r["hazard"], r["metric"], r["track"], r["names"], window=r.get("window"))
-            src, mj = "late_stamp", m_now
+            base = default_chain_on(created)
+            name = choose(r["hazard"], r["metric"], r["track"], r["names"], base=base, window=r.get("window"))
+            d = describe()
+            d["default"] = list(base)
+            src, mj = "late_stamp", json.dumps(d)
         if name:
             rows.append([run, qid, name, r["hazard"], r["metric"], r["track"], src, mj, now, r["is_test"]])
     return _insert(con, rows)

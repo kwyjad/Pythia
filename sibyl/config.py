@@ -247,7 +247,8 @@ ELIGIBLE_HAZARD_METRICS = frozenset(
 # (pythia/api/routes/sibyl.py) and sibyl/spd.py both import it. This module
 # must stay import-light (os only) so the API process can import it without
 # pulling in the sibyl agent/provider tree.
-STANDARD_MODEL_PREFERENCE = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+# The simple average first since 15 Dec 2026, as pythia/primary_aggregate.py.
+STANDARD_MODEL_PREFERENCE = ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
 
 # --- Time / backtest ---------------------------------------------------------
 # Live mode: asOf = now. Backtest mode: asOf = the question's window anchor

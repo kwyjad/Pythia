@@ -5,7 +5,7 @@
 
 import { addMonths, monthLabel, ymIndex } from "../../interpreter/lib";
 import { argMax, expectedValue } from "../../../lib/forecast_format";
-import { dashboardModel } from "../../../lib/track_record";
+import { publishedModel } from "../../../lib/track_record";
 import type { QuestionBundleResponse } from "../../../lib/types";
 
 type Row = Record<string, unknown>;
@@ -43,10 +43,9 @@ export function publishedForecast(bundle: QuestionBundleResponse): PublishedFore
   const rows = (Array.isArray(forecast.ensemble_spd) ? forecast.ensemble_spd : []) as Row[];
   const names = new Set(rows.map((r) => String(r.model_name ?? "")));
   const primary = typeof forecast.primary_model === "string" ? forecast.primary_model : null;
-  // The simple average in place of BayesMC, any other published choice (the
-  // anchored blend, Track 2) kept: the same order as the home page, report
-  // and map (interpreter/names.py AGGREGATE_PREFERENCE; lib/track_record.dashboardModel).
-  const picked = dashboardModel(primary, Array.from(names));
+  // The API's published choice (pythia/primary_aggregate.py: the simple
+  // average first, the anchored blend where an override names it).
+  const picked = publishedModel(primary, Array.from(names));
   const model =
     (picked ? Array.from(names).find((nm) => nm.toLowerCase() === picked) ?? picked : null) ??
     (rows[0] ? String(rows[0].model_name ?? "") || null : null);

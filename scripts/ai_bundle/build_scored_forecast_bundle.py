@@ -1345,7 +1345,7 @@ def _lineups_seen(staging: Path, summaries: list[dict[str, Any]]) -> dict[str, A
 
 #: The aggregate that stands for each track in the sharpness table: the first
 #: of these a question carries.
-_PRIMARY_AGGREGATES = ("ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash")
+_PRIMARY_AGGREGATES = ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
 
 
 def _primary_candidates() -> tuple:
@@ -1420,7 +1420,8 @@ def _sharpness_lines(fvo_rows: list[dict[str, Any]]) -> list[str]:
         "_Per (hazard, metric, track), over resolved (question, horizon) pairs of "
         "the latest run: the mean of the largest bucket probability, and the mean "
         "probability on the bucket that happened. Primary aggregate = "
-        "ensemble_bayesmc_v2, else ensemble_mean_v2, else track2_flash; the "
+        "the primary map's choice (ensemble_mean_v2, else ensemble_bayesmc_v2, else "
+        "track2_flash, overrides first; BayesMC led the chain before 15 Dec 2026); the "
         "reference rows and the anchored aggregates (`*_anchored_v1`, and their "
         "`_backfill` copies) cover the same pairs._",
         "",

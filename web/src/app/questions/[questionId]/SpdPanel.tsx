@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import SpdBarChart from "../../../components/SpdBarChart";
 import type { QuestionBundleResponse } from "../../../lib/types";
 import { forecasterName } from "../../../lib/public_names";
-import { dashboardModel } from "../../../lib/track_record";
+import { publishedModel } from "../../../lib/track_record";
 
 type SpdPanelProps = {
   bundle: QuestionBundleResponse;
@@ -218,12 +218,11 @@ const SpdPanel = ({ bundle }: SpdPanelProps) => {
 
   const defaultSourceKey = useMemo(() => {
     if (!sources.length) return "";
-    // The API names the published aggregate; the page starts on the simple
-    // average in place of BayesMC (lib/track_record.dashboardModel), the
-    // order the home page and the report use, and keeps any other published
-    // choice (the anchored blend, Track 2). Other aggregates stay in the selector.
+    // The API names the published aggregate (the simple average, or the
+    // anchored blend where an override names it); other aggregates stay in
+    // the selector.
     const primary = (forecast as { primary_model?: string | null }).primary_model;
-    const chosen = dashboardModel(primary, sources.map((source) => source.key));
+    const chosen = publishedModel(primary, sources.map((source) => source.key));
     const chosenSource = chosen
       ? sources.find((source) => source.key.toLowerCase() === chosen)
       : undefined;

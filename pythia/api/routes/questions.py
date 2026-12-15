@@ -763,6 +763,11 @@ def _question_bundle_impl(
                 _pa.load_stamps(con), resolved_forecaster_run_id, question_id,
                 (question or {}).get("hazard_code"), (question or {}).get("metric"),
                 (question or {}).get("track"), names,
+                # The page shows the simple average for every run (owner
+                # decision 15 Dec 2026, "mean everywhere"): passing the default
+                # chain as the base takes a stamp only where it is an override
+                # (the anchored blend), never a pre-switch BayesMC stamp.
+                base=_pa.default_chain(),
                 window=str((question or {}).get("window_start_date") or "")[:7] or None)
     except Exception:  # noqa: BLE001
         primary_model = None

@@ -9,7 +9,7 @@ import {
   callLabel,
   chartSeries,
   COUNT_OPTIONS,
-  dashboardModel,
+  publishedModel,
   isResearchTab,
   meaningFor,
   pickDashboardEnsemble,
@@ -33,14 +33,15 @@ describe("the dashboard's default ensemble", () => {
     expect(pickDashboardEnsemble(["ensemble_anchored_v2"])).toBe("ensemble_anchored_v2");
   });
 
-  it("shows the simple average where the API publishes BayesMC, and keeps other choices", () => {
+  it("shows the API's published choice, else the simple average", () => {
     const both = ["ensemble_bayesmc_v2", "ensemble_mean_v2", "ensemble_anchored_v2"];
-    expect(dashboardModel("ensemble_bayesmc_v2", both)).toBe("ensemble_mean_v2");
-    expect(dashboardModel(null, both)).toBe("ensemble_mean_v2");
-    expect(dashboardModel("ensemble_anchored_v2", both)).toBe("ensemble_anchored_v2");
-    expect(dashboardModel("track2_flash", ["track2_flash"])).toBe("track2_flash");
-    expect(dashboardModel("ensemble_bayesmc_v2", ["ensemble_bayesmc_v2"])).toBe("ensemble_bayesmc_v2");
-    expect(dashboardModel(null, [])).toBeNull();
+    expect(publishedModel("ensemble_mean_v2", both)).toBe("ensemble_mean_v2");
+    expect(publishedModel("ensemble_bayesmc_v2", both)).toBe("ensemble_bayesmc_v2");
+    expect(publishedModel(null, both)).toBe("ensemble_mean_v2");
+    expect(publishedModel("ensemble_anchored_v2", both)).toBe("ensemble_anchored_v2");
+    expect(publishedModel("track2_flash", ["track2_flash"])).toBe("track2_flash");
+    expect(publishedModel("ensemble_bayesmc_v2", ["ensemble_bayesmc_v2"])).toBe("ensemble_bayesmc_v2");
+    expect(publishedModel(null, [])).toBeNull();
   });
 });
 

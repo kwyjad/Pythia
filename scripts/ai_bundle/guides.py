@@ -517,7 +517,8 @@ split on it: never pool a partial-input forecast with a complete one.
 
 **`headline.json`** — the figures a report quotes. Per (hazard, metric,
 track) and score type (`brier`; `crps` = RPS for SPD): paired questions and
-pairs, the primary aggregate's mean (bayesmc, else mean, else track2_flash),
+pairs, the primary aggregate's mean (the stamp, else mean, else bayesmc,
+else track2_flash),
 each reference's mean on the same pairs, wins and losses (questions where
 the primary's mean score is below / above the reference's), skill against
 `__ext_climatology` and `__ext_level_volatility` with its interval, and

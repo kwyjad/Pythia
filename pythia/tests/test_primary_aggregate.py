@@ -81,10 +81,10 @@ def test_no_override_leaves_every_choice_as_it_was(con, monkeypatch):
     monkeypatch.delenv(ENV, raising=False)
     assert pa.chain("ACE", "FATALITIES", 1) == pa.DEFAULT_CHAIN
     assert pa.describe()["overrides"] == {}
-    assert _chosen(con) == {"ACE_T1": "ensemble_bayesmc_v2", "ACE_T2": "track2_flash",
-                            "FL_T1": "ensemble_bayesmc_v2"}
-    assert _ordered(con) == {"ACE_T1": "ensemble_bayesmc_v2", "ACE_T2": "track2_flash",
-                             "FL_T1": "ensemble_bayesmc_v2"}
+    assert _chosen(con) == {"ACE_T1": "ensemble_mean_v2", "ACE_T2": "track2_flash",
+                            "FL_T1": "ensemble_mean_v2"}
+    assert _ordered(con) == {"ACE_T1": "ensemble_mean_v2", "ACE_T2": "track2_flash",
+                             "FL_T1": "ensemble_mean_v2"}
 
 
 def test_track2_never_falls_to_sibyl_or_an_anchored_shadow_by_spelling(con, monkeypatch):
@@ -102,10 +102,10 @@ def test_override_moves_ace_fatalities_track1_and_nothing_else(con, monkeypatch)
     assert pa.chain("FL", "PA", 1) == pa.DEFAULT_CHAIN
     # Dashboard SQL readers (risk index, questions index).
     assert _chosen(con) == {"ACE_T1": "ensemble_anchored_v1", "ACE_T2": "track2_flash",
-                            "FL_T1": "ensemble_bayesmc_v2"}
+                            "FL_T1": "ensemble_mean_v2"}
     # Interpreter and bundle SQL readers (routes, anchorcheck, gatecheck, mapviz, provenance).
     assert _ordered(con) == {"ACE_T1": "ensemble_anchored_v1", "ACE_T2": "track2_flash",
-                             "FL_T1": "ensemble_bayesmc_v2"}
+                             "FL_T1": "ensemble_mean_v2"}
     # An Interpreter-style base chain keeps its own order behind the override.
     assert pa.chain("ACE", "FATALITIES", 1, base=("ensemble_mean_v2", "ensemble_bayesmc_v2"))[:2] == (
         "ensemble_anchored_v1", "ensemble_mean_v2")
@@ -127,7 +127,7 @@ def test_python_readers_follow_the_override(con, monkeypatch):
     assert packs._preferred_grid({"ensemble": grids}, ace) == {"g": 2}
     assert packs._preferred_grid({"ensemble": grids}, fl) == {"g": 1}
     assert _standard_chain(con, "ACE_T1")[0] == "ensemble_anchored_v1"
-    assert _standard_chain(con, "FL_T1")[0] == "ensemble_bayesmc_v2"
+    assert _standard_chain(con, "FL_T1")[0] == "ensemble_mean_v2"
 
 
 def test_error_attribution_reads_the_map(con, monkeypatch):
@@ -140,7 +140,7 @@ def test_error_attribution_reads_the_map(con, monkeypatch):
               for m in ("ensemble_bayesmc_v2", "ensemble_mean_v2", "ensemble_anchored_v1")}
     ctx = Context(con=con, include_test=False, qmeta=qmeta, outcomes={}, bundle_qids=list(qmeta), scores=scores)
     ctx.index_scores()
-    assert ctx.primary == {"ACE_T1": "ensemble_anchored_v1", "FL_T1": "ensemble_bayesmc_v2"}
+    assert ctx.primary == {"ACE_T1": "ensemble_anchored_v1", "FL_T1": "ensemble_mean_v2"}
 
 
 def test_a_stamp_keeps_history_as_published_after_a_switch(con, monkeypatch):
@@ -150,10 +150,50 @@ def test_a_stamp_keeps_history_as_published_after_a_switch(con, monkeypatch):
     monkeypatch.setenv(ENV, "ensemble_anchored_v1")
     stamps = pa.load_stamps(con)
     names = ["ensemble_bayesmc_v2", "ensemble_mean_v2", "ensemble_anchored_v1"]
-    assert pa.primary_for(stamps, "fc_2", "ACE_T1", "ACE", "FATALITIES", 1, names) == "ensemble_bayesmc_v2"
+    assert pa.primary_for(stamps, "fc_2", "ACE_T1", "ACE", "FATALITIES", 1, names) == "ensemble_mean_v2"
     # A run forecast after the switch takes the override.
     assert pa.primary_for(stamps, "fc_3", "ACE_T1", "ACE", "FATALITIES", 1, names) == "ensemble_anchored_v1"
-    assert _chosen(con, stamped=True)["ACE_T1"] == "ensemble_bayesmc_v2"
+    assert _chosen(con, stamped=True)["ACE_T1"] == "ensemble_mean_v2"
+
+
+def test_the_default_chain_leads_with_the_simple_average():
+    assert pa.DEFAULT_CHAIN == ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
+    assert pa.LEGACY_DEFAULT_CHAIN[0] == "ensemble_bayesmc_v2"
+    assert pa.default_chain_on("2026-12-13") == pa.LEGACY_DEFAULT_CHAIN
+    assert pa.default_chain_on("2027-01-13")[0] == "ensemble_mean_v2"
+
+
+def test_a_question_stamped_bayesmc_before_the_switch_still_reports_bayesmc(con, monkeypatch):
+    """The mean-first switch (15 Dec 2026) changes no published forecast: a
+    stamp written before it still answers for its run, in Python and SQL."""
+    monkeypatch.delenv(ENV, raising=False)
+    pa.ensure_table(con)
+    con.execute(f"INSERT INTO {pa.TABLE} (run_id, question_id, model_name, source) "
+                "VALUES ('fc_2', 'FL_T1', 'ensemble_bayesmc_v2', 'forecast_run')")
+    names = ["ensemble_bayesmc_v2", "ensemble_mean_v2"]
+    stamps = pa.load_stamps(con)
+    assert pa.primary_for(stamps, "fc_2", "FL_T1", "FL", "PA", 1, names) == "ensemble_bayesmc_v2"
+    assert _chosen(con, stamped=True)["FL_T1"] == "ensemble_bayesmc_v2"
+    # A later run of the same question, with no stamp, takes the new default.
+    assert pa.primary_for(stamps, "fc_9", "FL_T1", "FL", "PA", 1, names) == "ensemble_mean_v2"
+    # stamp_run never rewrites the earlier stamp.
+    pa.stamp_run(con, "fc_2")
+    assert pa.load_stamps(con)[("fc_2", "FL_T1")] == "ensemble_bayesmc_v2"
+
+
+def test_an_unstamped_forecast_from_before_the_switch_is_stamped_bayesmc(con, monkeypatch):
+    """A run created between the map's introduction and the switch that was
+    never stamped is stamped with the chain of its own day, not today's."""
+    monkeypatch.delenv(ENV, raising=False)
+    assert pa.stamp_history(con) == 3  # fixture rows created 2026-12-13
+    model = dict(con.execute(f"SELECT question_id, model_name FROM {pa.TABLE}").fetchall())
+    assert model["FL_T1"] == "ensemble_bayesmc_v2"
+    assert model["ACE_T1"] == "ensemble_bayesmc_v2"
+    con.execute(f"DELETE FROM {pa.TABLE}")
+    con.execute("UPDATE forecasts_ensemble SET created_at = TIMESTAMP '2027-01-13'")
+    pa.stamp_history(con)
+    model = dict(con.execute(f"SELECT question_id, model_name FROM {pa.TABLE}").fetchall())
+    assert model["FL_T1"] == "ensemble_mean_v2"
 
 
 def test_history_before_the_map_is_stamped_with_the_default_chain(con, monkeypatch):
@@ -205,14 +245,14 @@ def test_a_question_with_no_anchored_row_falls_back_and_is_counted(con, monkeypa
     for name in ("ensemble_bayesmc_v2", "ensemble_mean_v2"):
         con.execute("INSERT INTO forecasts_ensemble VALUES ('fc_2', 'ACE_T1B', ?, 1, 1, 0.5, "
                     "TIMESTAMP '2026-12-13', FALSE)", [name])
-    assert _chosen(con)["ACE_T1B"] == "ensemble_bayesmc_v2"
+    assert _chosen(con)["ACE_T1B"] == "ensemble_mean_v2"
     assert _chosen(con)["ACE_T1"] == "ensemble_anchored_v1"
     pa.stamp_run(con, "fc_2")
     rep = pa.fallback_report(con, "fc_2")
     assert rep["n_overridden"] == 2
     assert rep["n_fallback"] == 1
     assert rep["fallbacks"][0] == {"question_id": "ACE_T1B", "override": "ensemble_anchored_v1",
-                                   "published": "ensemble_bayesmc_v2", "reason": "no_row"}
+                                   "published": "ensemble_mean_v2", "reason": "no_row"}
     assert rep["warn"] is False
 
 
