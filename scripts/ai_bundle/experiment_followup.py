@@ -16,6 +16,8 @@ Reads ``docs/experiments_register.yml`` and the scored database, and writes:
   - ``overdue``       in ``decide_now`` two rounds or more, or past ``review_by``
   - ``unregistered``  an arm value or a lane/shadow model nobody registered
   - ``no_data``       registered as running, first run passed, no stamped rows
+  - ``not_running``   a prompt lane the newest lane selection left out (the
+                      gate's reason in ``note``); raises no issue
   - ``none``          decided or abandoned
 
 * ``prompt_lanes.csv``: per lane and track, the paired RPS difference (lane
@@ -41,7 +43,7 @@ FOLLOWUP_FILE = "experiment_followup.csv"
 LANES_FILE = "prompt_lanes.csv"
 BLIND_FILE = "blind_lanes.csv"
 BLIND_COLUMNS = ["base_model", "comparison", "mean", "lo90", "hi90", "n_pairs", "n_questions", "corr", "n"]
-NEXT_ACTIONS = ("wait", "decide_now", "overdue", "unregistered", "no_data", "none")
+NEXT_ACTIONS = ("wait", "decide_now", "overdue", "unregistered", "no_data", "not_running", "none")
 #: Columns on the forecast tables that mark an experiment arm.
 ARM_COLUMNS = ("advice_arm", "rc_shift_arm", "adversarial_arm", "prompt_variant")
 #: The default chain; arm comparisons read the primary per question through
@@ -144,6 +146,23 @@ def _cols(con, t: str) -> set:
         return {str(r[1]).lower() for r in con.execute(f"PRAGMA table_info('{t}')").fetchall()}
     except Exception:  # noqa: BLE001
         return set()
+
+
+def _plain_failure(exc: BaseException, what: str = "query") -> str:
+    """A measure's failure in words. An absent table is the usual cause on a
+    public release (licensed and pipeline-internal tables are left out of it,
+    build_release_db.EXCLUDED_TABLES) or before a writer has run once, and a
+    reader should not have to decode a DuckDB CatalogException to learn it."""
+    import re
+
+    msg = str(exc)
+    m = re.search(r"Table with name ([A-Za-z0-9_\.]+) does not exist", msg)
+    if m:
+        return (f"table {m.group(1)} is not in this database (left out of the public release, "
+                f"or not yet created by its writer)")
+    if type(exc).__name__ == "CatalogException":
+        return f"the {what} names something this database does not hold: {msg.splitlines()[0][:160]}"
+    return f"{what} failed: {type(exc).__name__}: {msg.splitlines()[0][:160] if msg else ''}".rstrip(": ")
 
 
 def _score_col(metric: str) -> str:
@@ -352,16 +371,48 @@ def _tagged(rows, classify) -> Dict[str, List[Tuple[float, Optional[str]]]]:
     return out
 
 
+def _pair_run_clause(con, m: Mapping[str, Any]) -> str:
+    """How ``sa`` (model a) and ``sb`` (model b) rows pair on run.
+
+    * Both carry a run id: the same run.
+    * One is run-less (every ``__ext_*`` reference is scored with ``run_id``
+      NULL): it pairs with the other model's forecast of record
+      (pythia/tools/forecast_of_record.py), so each question counts once and a
+      reference scored retroactively still meets a model that has run ids.
+      Before Dec 2026 the join compared ``COALESCE(run_id, '')`` and paired
+      nothing in that case (sibyl_conflict_vs_reference read 0/0).
+    * Both run-less: they pair.
+    * ``b_any_run``: no run condition (a model from any run of the question).
+    """
+    if m.get("b_any_run"):
+        return ""
+    try:
+        from pythia.tools.forecast_of_record import record_run_subquery
+
+        rec = record_run_subquery(con, "sa.question_id")
+    except Exception:  # noqa: BLE001
+        rec = None
+    if not rec or "run_id" not in _cols(con, "forecasts_ensemble"):
+        return "AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')"
+    return (
+        "AND (sa.run_id = sb.run_id"
+        " OR (COALESCE(sa.run_id, '') = '' AND COALESCE(sb.run_id, '') = '')"
+        f" OR (COALESCE(sb.run_id, '') = '' AND sa.run_id = {rec})"
+        f" OR (COALESCE(sa.run_id, '') = '' AND sb.run_id = {rec}))"
+    )
+
+
 def measure_paired_models(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     scope, sparams = _scope_sql(m)
     sc = _score_col(m.get("score_type") or "crps")
     rows = con.execute(
         f"""
-        SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
+        SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m,
+               COALESCE(NULLIF(sa.run_id, ''), sb.run_id)
         FROM scores sa
         JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
-             {'' if m.get('b_any_run') else "AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')"}
+             {_pair_run_clause(con, m)}
              AND sb.model_name = ?
         JOIN questions q ON q.question_id = sa.question_id
         JOIN resolutions r ON r.question_id = sa.question_id AND r.horizon_m = sa.horizon_m
@@ -381,9 +432,46 @@ def measure_paired_models(con, m: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def measure_paired_suffix(con, m: Mapping[str, Any]) -> Dict[str, Any]:
+    """Corrected minus uncorrected, member by member, from both modes of
+    family recalibration:
+
+    * applied groups: ``<m>`` (corrected) minus ``<m><suffix_b>`` (``__raw``);
+    * shadowed groups: ``<m><shadow_suffix>`` (``__recal``, corrected) minus
+      ``<m>`` (uncorrected).
+
+    Until Dec 2026 only the first pairing was read, and every applied group
+    so far is DR Phase 3+, which no forecast's window had resolved, while the
+    shadowed ACE groups of the 13 October run had 16 resolved questions: the
+    entry read 0/0 beside 16,542 stamped rows. The scorer scores ``__raw`` and
+    ``__recal`` rows like any other (compute_scores reads every model in
+    forecasts_raw); nothing published changes."""
     scope, sparams = _scope_sql(m)
     sc = _score_col(m.get("score_type") or "crps")
     sb = str(m.get("suffix_b") or "__raw")
+    shadow = m.get("shadow_suffix")
+    shadow = str(shadow) if shadow else ""
+
+    def _pairs(corrected_expr: str, uncorrected_expr: str, like: str) -> list:
+        return con.execute(
+            f"""
+            SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
+            FROM scores sa
+            JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
+                 AND sb.score_type = sa.score_type
+                 AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')
+                 AND {uncorrected_expr}
+            JOIN questions q ON q.question_id = sa.question_id
+            JOIN resolutions r ON r.question_id = sa.question_id AND r.horizon_m = sa.horizon_m
+            WHERE sa.score_type = ? AND {corrected_expr}
+              AND NOT COALESCE(q.is_test, FALSE){scope}{_scored_clause(con)}
+            """,
+            [sc, like, *sparams],
+        ).fetchall()
+
+    def _like(suffix: str) -> str:
+        return "%" + suffix.replace("_", "\\_")
+
+    # Applied: sb = sa || '__raw' (the corrected row sa has no suffix).
     rows = con.execute(
         f"""
         SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
@@ -399,13 +487,28 @@ def measure_paired_suffix(con, m: Mapping[str, Any]) -> Dict[str, Any]:
         """,
         [sb, sc, *sparams],
     ).fetchall()
+    n_applied = len(rows)
+    n_shadow = 0
+    if shadow:
+        # Shadowed: sa = '<m>__recal', sb = '<m>' (exact suffix, so
+        # '__recal_rel' copies are not read).
+        srows = _pairs(
+            "sa.model_name LIKE ? ESCAPE '\\'",
+            f"sa.model_name = sb.model_name || '{shadow}'",
+            _like(shadow),
+        )
+        n_shadow = len(srows)
+        rows = list(rows) + list(srows)
     by_q = _diffs_by_q(rows)
-    stamped = con.execute(
-        "SELECT COUNT(*) FROM forecasts_raw WHERE model_name LIKE ? ESCAPE '\\'",
-        ["%" + sb.replace("_", "\\_")],
-    ).fetchone()[0] if _has_table(con, "forecasts_raw") else 0
+    stamped = 0
+    if _has_table(con, "forecasts_raw"):
+        for suf in [sb] + ([shadow] if shadow else []):
+            stamped += con.execute(
+                "SELECT COUNT(*) FROM forecasts_raw WHERE model_name LIKE ? ESCAPE '\\'", [_like(suf)],
+            ).fetchone()[0] or 0
     return {"by_arm": {"corrected": by_q, "uncorrected": by_q}, "paired_diffs": by_q, "rows": rows,
-            "stamped": int(stamped or 0), "paired": True}
+            "stamped": int(stamped or 0), "paired": True,
+            "pairs_by_mode": {"applied": n_applied, "shadowed": n_shadow}}
 
 
 def _lane_like(variant: str) -> str:
@@ -471,7 +574,7 @@ def measure_count_sql(con, m: Mapping[str, Any]) -> Dict[str, Any]:
         rows = con.execute(str(m["sql"])).fetchall()
     except Exception as exc:  # noqa: BLE001
         return {"by_arm": {}, "stamped": 0, "paired": False, "counts_only": True,
-                "reason": f"count query failed: {type(exc).__name__}"}
+                "reason": _plain_failure(exc, "count query"), "table_absent": _is_absent(exc)}
     counts = {str(a): int(n or 0) for a, n in rows}
     return {"by_arm": {}, "counts": counts, "stamped": sum(counts.values()), "paired": False,
             "counts_only": True}
@@ -481,17 +584,107 @@ def measure_paired_sql(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     """A paired comparison whose rows come from SQL returning ``(unit, a_score,
     b_score)``, lower better (Dec 2026, the escalation layer: binary Brier of
     the screen, the pool and the judges on ``escalation_outcomes``). Units are
-    resampled whole; a missing table reads as no data."""
+    resampled whole.
+
+    ``stamped`` is the entry's ``stamped_sql`` (the treatment's own rows,
+    resolved or not) where it gives one: the pairs exist only once outcomes
+    resolve, so counting them read an empty join as "no data" while the
+    treatment had run (escalation_screen: 198 screen rows, 0 outcomes)."""
+    stamped: Optional[int] = None
+    stamped_reason: Optional[str] = None
+    if m.get("stamped_sql"):
+        try:
+            stamped = int(con.execute(str(m["stamped_sql"])).fetchone()[0] or 0)
+        except Exception as exc:  # noqa: BLE001
+            stamped_reason = _plain_failure(exc, "stamped query")
     try:
         rows = con.execute(str(m["sql"])).fetchall()
     except Exception as exc:  # noqa: BLE001
-        return {"by_arm": {}, "stamped": 0, "paired": True, "reason": f"paired query failed: {type(exc).__name__}"}
+        out = {"by_arm": {}, "stamped": stamped or 0, "paired": True,
+               "reason": _plain_failure(exc, "paired query"), "table_absent": _is_absent(exc)}
+        return out
     by_q: Dict[str, List[float]] = {}
     for unit, a_s, b_s in rows:
         if a_s is None or b_s is None:
             continue
         by_q.setdefault(str(unit), []).append(float(a_s) - float(b_s))
-    return {"by_arm": {m["a"]: by_q, m["b"]: by_q}, "paired_diffs": by_q, "stamped": len(rows), "paired": True}
+    out = {"by_arm": {m["a"]: by_q, m["b"]: by_q}, "paired_diffs": by_q,
+           "stamped": stamped if stamped is not None else len(rows), "paired": True,
+           "stamped_from_sql": stamped is not None}
+    if stamped_reason:
+        out["reason"] = stamped_reason
+    return out
+
+
+def measure_episodes(con, m: Mapping[str, Any], cache: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Escalation signals (Dec 2026): how many distinct onset and major
+    escalation episodes (pythia/tools/escalation_events.py) the test period
+    holds within the months the signal covers. A signal is judged only once
+    both events reach ``min_n_per_arm``; the row compares the SMALLER count
+    with it. Counting the feature's own rows (the old count_sql) read
+    "decide_now" on tens of thousands of rows while the test period held 4
+    onsets and 9 major escalations.
+
+    Measure keys: ``coverage_sql`` returning ``(iso3, ym)`` rows (or ``ym``
+    alone, for every country) the feature has a reading for; ``split`` (a
+    name in escalation_signals.SPLITS) or ``test_start`` (YYYY-MM; default
+    escalation_events.TEST_START). An episode counts when its first event
+    month is in the test period and at least one forecast row that sees it
+    has its level month (the month before the forecast) covered."""
+    from pythia.tools import escalation_events as ee
+
+    test_start = str(m.get("test_start") or "")[:7]
+    if m.get("split"):
+        from pythia.tools.escalation_signals import SPLITS
+
+        if str(m["split"]) not in SPLITS:
+            return {"by_arm": {}, "stamped": 0, "paired": False, "counts_only": True,
+                    "reason": f"unknown split {m['split']!r}"}
+        test_start = SPLITS[str(m["split"])][4]
+    test_start = test_start or ee.TEST_START
+    cache = cache if cache is not None else {}
+    try:
+        if "rows" not in cache:
+            cache["rows"] = ee.build_rows(series=ee.load_series(con))
+        rows = cache["rows"]
+    except Exception as exc:  # noqa: BLE001
+        return {"by_arm": {}, "stamped": 0, "paired": False, "counts_only": True,
+                "reason": _plain_failure(exc, "episode count"), "table_absent": _is_absent(exc)}
+    covered: Optional[set] = None
+    all_countries: Optional[set] = None
+    if m.get("coverage_sql"):
+        try:
+            cov = con.execute(str(m["coverage_sql"])).fetchall()
+        except Exception as exc:  # noqa: BLE001
+            return {"by_arm": {}, "stamped": 0, "paired": False, "counts_only": True,
+                    "reason": _plain_failure(exc, "coverage query"), "table_absent": _is_absent(exc)}
+        covered, all_countries = set(), set()
+        for r in cov:
+            if len(r) >= 2 and r[0] is not None and r[1] is not None:
+                covered.add((str(r[0]).upper(), str(r[1])[:7]))
+            elif r and r[0] is not None:
+                all_countries.add(str(r[0])[:7])
+
+    def _is_covered(row: Any) -> bool:
+        if covered is None:
+            return True
+        level = ee.ym_add(row.month, -1)
+        return (row.iso3, level) in covered or level in all_countries
+
+    counts: Dict[str, int] = {}
+    for kind in (ee.ONSET, ee.ESCALATION):
+        n = 0
+        for ep, seen_by in ee.episodes(rows, kind).items():
+            if ep[2] >= test_start and any(_is_covered(r) for r in seen_by):
+                n += 1
+        counts[kind] = n
+    stamped = (len(covered) + len(all_countries)) if covered is not None else len(rows)
+    return {"by_arm": {}, "counts": counts, "stamped": stamped, "paired": False,
+            "counts_only": True, "test_start": test_start}
+
+
+def _is_absent(exc: BaseException) -> bool:
+    return "does not exist" in str(exc) and type(exc).__name__ == "CatalogException"
 
 
 MEASURES = {
@@ -501,6 +694,7 @@ MEASURES = {
     "lane": measure_lane,
     "count_sql": measure_count_sql,
     "paired_sql": measure_paired_sql,
+    "episodes": measure_episodes,
 }
 
 
@@ -539,7 +733,9 @@ def _pending_rounds(con, m: Mapping[str, Any], arm_values: Sequence[str]) -> Dic
             elif kind == "lane":
                 where, wp = "f.model_name LIKE ? ESCAPE '\\'", [_lane_like(str(m["variant"]))]
             else:
-                where, wp = "f.model_name LIKE ? ESCAPE '\\'", ["%" + str(m.get("suffix_b") or "__raw").replace("_", "\\_")]
+                sufs = [str(m.get("suffix_b") or "__raw")] + ([str(m["shadow_suffix"])] if m.get("shadow_suffix") else [])
+                where = "(" + " OR ".join("f.model_name LIKE ? ESCAPE '\\'" for _ in sufs) + ")"
+                wp = ["%" + x.replace("_", "\\_") for x in sufs]
             rows = con.execute(
                 f"SELECT DISTINCT q.question_id, CAST(q.window_start_date AS VARCHAR), f.model_name "
                 f"FROM forecasts_raw f JOIN questions q ON q.question_id = f.question_id "
@@ -641,6 +837,8 @@ def _arm_labels(entry: Mapping[str, Any], res: Mapping[str, Any]) -> Tuple[str, 
         return "corrected", "uncorrected"
     if m.get("kind") == "lane":
         return "lane", str(m.get("vs_variant") or "production")
+    if m.get("kind") == "episodes":
+        return "onset", "escalation"
     keys = sorted((res.get("counts") or {}).keys())
     return (keys[0] if keys else "a"), (keys[1] if len(keys) > 1 else "")
 
@@ -676,8 +874,57 @@ def _break_columns(rows, classify) -> Dict[str, Any]:
     }
 
 
+def _entry_tracks(entry: Mapping[str, Any]) -> List[str]:
+    """The tracks an entry covers: ``measure.track``, else ``scope.track``
+    (``both`` or unset: 1 and 2)."""
+    m = entry.get("measure") or {}
+    t = m.get("track")
+    if t is None:
+        t = (entry.get("scope") or {}).get("track")
+    if str(t) in ("1", "2"):
+        return [str(t)]
+    return ["1", "2"]
+
+
+def lane_not_running_reason(con, entry: Mapping[str, Any]) -> Optional[str]:
+    """Why a lane entry's (variant, model, track) does not run, from the newest
+    production lane selection; None when it runs on one of its tracks, or when
+    no selection carries a per-track decision (nothing to say it was left out)."""
+    m = entry.get("measure") or {}
+    sel = _latest_selection(con)
+    if not sel:
+        return None
+    variant, prov = str(m.get("variant")), str(m.get("provider") or "")
+    d = (sel.get("decisions") or {}).get(variant)
+    live = (sel.get("live_on_track") or {}).get(variant)
+    if live is None and isinstance(d, dict):
+        live = d.get("live_on_track")
+    if not isinstance(live, dict):
+        return None
+    tracks = _entry_tracks(entry)
+    for t in tracks:
+        on = live.get(t) or []
+        if (prov and prov in on) or (not prov and on):
+            return None
+    reasons: List[str] = []
+    d = d if isinstance(d, dict) else {}
+    for t in tracks:
+        slots = [x for x in d.get("slots") or [] if str(x.get("track")) == t
+                 and (not prov or x.get("provider") == prov) and x.get("reason")]
+        if slots:
+            reasons.append(f"track {t}: " + "; ".join(str(x["reason"]) for x in slots))
+            continue
+        g = (d.get("gate") or {}).get(t)
+        if isinstance(g, dict) and g.get("reason"):
+            reasons.append(f"track {t}: gate {g.get('status')}: {g.get('reason')}")
+        else:
+            reasons.append(f"track {t}: not chosen")
+    return f"not running in run {sel.get('run_id')}: " + " | ".join(reasons)
+
+
 def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
-                   classify: Optional[Any] = None) -> Dict[str, Any]:
+                   classify: Optional[Any] = None,
+                   cache: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     eid = entry.get("id")
     status = str(entry.get("status") or "running")
     rule = entry.get("stopping_rule") or {}
@@ -704,16 +951,17 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
     res: Dict[str, Any] = {"by_arm": {}, "stamped": 0, "paired": False}
     if fn is not None:
         try:
-            res = fn(con, m)
+            res = fn(con, m, cache=cache) if fn is measure_episodes else fn(con, m)
         except Exception as exc:  # noqa: BLE001
             res = {"by_arm": {}, "stamped": 0, "paired": False,
-                   "reason": f"{type(exc).__name__}: {exc}"}
-    if m.get("stamped_sql"):
+                   "reason": _plain_failure(exc, "measure"), "table_absent": _is_absent(exc)}
+    if m.get("stamped_sql") and not res.get("stamped_from_sql"):
         # Forecast rows carrying the arm, resolved or not.
         try:
             res["stamped"] = int(con.execute(str(m["stamped_sql"])).fetchone()[0] or 0)
         except Exception as exc:  # noqa: BLE001
-            res.setdefault("reason", f"stamped query failed: {type(exc).__name__}")
+            res.setdefault("reason", _plain_failure(exc, "stamped query"))
+            res["table_absent"] = res.get("table_absent") or _is_absent(exc)
     a, b = _arm_labels(entry, res)
     row["arm_a"], row["arm_b"] = a, b
     row["paired"] = bool(res.get("paired"))
@@ -737,6 +985,11 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
             d, lo, hi = _ci_unpaired(by.get(a) or {}, by.get(b) or {})
         row["diff"], row["lo90"], row["hi90"] = d, lo, hi
     notes = [str(res["reason"])] if res.get("reason") else []
+    if m.get("kind") == "episodes" and res.get("counts") is not None:
+        c = res["counts"]
+        notes.append(f"episodes from {res.get('test_start')} in the months the signal covers: "
+                     f"{c.get('onset', 0)} onsets, {c.get('escalation', 0)} major escalations; "
+                     f"judged once the smaller reaches {min_n}")
     rounds_since = _months_between(_ym(first), round_ym) if first and _ym(first) else None
     row["rounds_since_first_run"] = max(0, rounds_since) if rounds_since is not None else None
     n_vals = [n for n in (row["n_a"], row["n_b"]) if n is not None]
@@ -750,6 +1003,12 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
         first_by_q = _first_months(con, sorted(set(qa) | set(qb)))
         crossed = _crossing_round(first_by_q, qa, qb, min_n, bool(res.get("paired")))
     if crossed:
+        # Historic questions (a reference scored retroactively) can cross the
+        # threshold before the experiment existed: rounds in decide count from
+        # the later of the first run and the crossing month.
+        fr = _ym(first)
+        if fr and fr > crossed:
+            crossed = fr
         row["rounds_in_decide"] = max(0, _months_between(crossed, round_ym))
     if n_min < min_n and not res.get("counts_only") and m.get("kind") != "paired_sql":
         arm_vals = [x for x in (a, b) if x] if m.get("kind") == "arm_column" else []
@@ -790,9 +1049,15 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
     if status == "planned" or not started:
         row["next_action"] = "wait"
         notes.append(f"not started; first run {first}" if first else "not started")
+    elif not res.get("stamped") and m.get("kind") == "lane" and lane_not_running_reason(con, entry):
+        row["next_action"] = "not_running"
+        notes.append(lane_not_running_reason(con, entry))
     elif not res.get("stamped"):
         row["next_action"] = "no_data"
-        notes.append("registered as running, but no stamped rows were found")
+        if res.get("table_absent"):
+            notes.append("the rows this entry reads are not in this database, so it cannot be judged here")
+        else:
+            notes.append("registered as running, but no stamped rows were found")
     elif decide or status == "decide":
         row["next_action"] = "decide_now"
         if row.get("lo90") is None:
@@ -842,21 +1107,18 @@ def unregistered_rows(con, register: Mapping[str, Any]) -> List[Dict[str, Any]]:
         names = [r[0] for r in con.execute(
             "SELECT DISTINCT model_name FROM scores WHERE model_name LIKE '%\\_\\_lane\\_%' ESCAPE '\\' "
             "OR model_name LIKE '%shadow%'").fetchall()]
-        lane_variants = claimed.get("prompt_variant", set())
         model_arms = set()
         for e in register.get("experiments") or []:
             for n in ((e.get("arms") or {}).get("model_name") or []):
                 model_arms.add(str(n))
         for n in names:
             n = str(n)
-            if "__lane_" in n:
-                if n.split("__lane_", 1)[1] in lane_variants:
-                    continue
-            elif n in model_arms:
+            if "__lane_" in n or n in model_arms:
                 continue
             out.append({"id": f"unregistered:model={n}", "status": "unregistered",
                         "next_action": "unregistered",
                         "note": f"scores carry '{n}', which no register entry claims"})
+    out.extend(_unregistered_lanes(con, register))
     seen = set()
     uniq = []
     for r in out:
@@ -866,15 +1128,72 @@ def unregistered_rows(con, register: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return uniq
 
 
+def claimed_lanes(register: Mapping[str, Any]) -> set:
+    """``{(variant, provider, track)}`` every lane entry claims."""
+    out = set()
+    for e in register.get("experiments") or []:
+        m = e.get("measure") or {}
+        if m.get("kind") != "lane":
+            continue
+        provs = [str(m["provider"])] if m.get("provider") else ["anthropic", "google", "openai", ""]
+        for t in _entry_tracks(e):
+            for p in provs:
+                out.add((str(m.get("variant")), p, t))
+    return out
+
+
+def _unregistered_lanes(con, register: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """A lane that runs on a (model, track) no entry claims (13 Dec 2026:
+    ace_dated on claude-opus-5-5, Track 1, beside an entry for the flash model
+    only). Judged per (lane, model, track), never on the lane alone. The track
+    is the run's own (run_questions), else the question's."""
+    if not _has_table(con, "forecasts_raw") or not _has_table(con, "questions"):
+        return []
+    rq = _has_table(con, "run_questions") and {"forecaster_run_id", "track"} <= _cols(con, "run_questions")
+    track = "COALESCE(rq.track, q.track)" if rq else "q.track"
+    join = ("LEFT JOIN (SELECT forecaster_run_id, question_id, MAX(track) AS track FROM run_questions "
+            "GROUP BY 1, 2) rq ON rq.forecaster_run_id = f.run_id AND rq.question_id = f.question_id"
+            if rq else "")
+    rows: set = set()
+    for table in ("forecasts_raw", "scores"):
+        if not _has_table(con, table):
+            continue
+        try:
+            rows |= set(con.execute(
+                rf"""SELECT DISTINCT f.model_name, CAST({track} AS VARCHAR)
+                    FROM {table} f JOIN questions q ON q.question_id = f.question_id {join}
+                    WHERE f.model_name LIKE '%\_\_lane\_%' ESCAPE '\'
+                      AND NOT COALESCE(f.is_test, FALSE)"""
+            ).fetchall())
+        except Exception:  # noqa: BLE001
+            continue
+    claimed = claimed_lanes(register)
+    out = []
+    for name, t in sorted(rows, key=lambda x: (str(x[0]), str(x[1]))):
+        base, variant = str(name).split("__lane_", 1)
+        prov = _provider_of(base)
+        t = str(t) if t is not None else "?"
+        if (variant, prov, t) in claimed:
+            continue
+        out.append({"id": f"unregistered:lane={variant}:{base}:track{t}", "status": "unregistered",
+                    "next_action": "unregistered",
+                    "note": f"lane {variant} runs on {base} ({prov or 'unknown provider'}) on track {t}, "
+                            f"which no register entry claims"})
+    return out
+
+
 def followup_rows(con, register: Mapping[str, Any], *, today: Optional[date] = None) -> List[Dict[str, Any]]:
     today = today or date.today()
     classify = _BreakClassifier(con)
-    rows = [evaluate_entry(con, e, today=today, classify=classify) for e in register.get("experiments") or []]
+    cache: Dict[str, Any] = {}
+    rows = [evaluate_entry(con, e, today=today, classify=classify, cache=cache)
+            for e in register.get("experiments") or []]
     for r in unregistered_rows(con, register):
         full = {k: None for k in FOLLOWUP_COLUMNS}
         full.update(r)
         rows.append(full)
-    order = {"overdue": 0, "decide_now": 1, "unregistered": 2, "no_data": 3, "wait": 4, "none": 5}
+    order = {"overdue": 0, "decide_now": 1, "unregistered": 2, "no_data": 3, "wait": 4,
+             "not_running": 5, "none": 6}
     rows.sort(key=lambda r: (order.get(str(r.get("next_action")), 9), str(r.get("id"))))
     return rows
 
@@ -900,9 +1219,11 @@ KNOWN_LANES = ("ace_v2a", "ace_v2b", "ace_movecall", "ace_dated", "ace_hitrates"
 def _latest_selection(con) -> Optional[Dict[str, Any]]:
     if not _has_table(con, "prompt_lane_selection"):
         return None
+    lot = "live_on_track_json" if "live_on_track_json" in _cols(con, "prompt_lane_selection") else "NULL"
     try:
         row = con.execute(
-            "SELECT run_id, mode, lanes_json, opus_lanes_json, decisions_json FROM prompt_lane_selection "
+            "SELECT run_id, mode, lanes_json, opus_lanes_json, decisions_json, "
+            f"{lot} FROM prompt_lane_selection "
             "WHERE NOT COALESCE(is_test, FALSE) ORDER BY created_at DESC LIMIT 1"
         ).fetchone()
     except Exception:  # noqa: BLE001
@@ -910,7 +1231,8 @@ def _latest_selection(con) -> Optional[Dict[str, Any]]:
     if not row:
         return None
     return {"run_id": row[0], "mode": row[1], "lanes": json.loads(row[2] or "[]"),
-            "opus_lanes": json.loads(row[3] or "[]"), "decisions": json.loads(row[4] or "{}")}
+            "opus_lanes": json.loads(row[3] or "[]"), "decisions": json.loads(row[4] or "{}"),
+            "live_on_track": json.loads(row[5]) if row[5] else {}}
 
 
 def lane_gate(con, variant: str, track: Any) -> Tuple[Optional[str], Optional[str]]:

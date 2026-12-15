@@ -27,6 +27,14 @@
 #     kind paired_suffix  - paired: every member <m><suffix_a> minus <m><suffix_b>
 #     kind lane           - paired: <model>__lane_<variant> minus <model>
 #     kind count_sql      - arm counts only; the difference is judged in the named file
+#     kind paired_sql     - paired: SQL returning (unit, a_score, b_score); stamped_sql counts
+#                           the treatment's own rows while outcomes are still unresolved
+#     kind episodes       - escalation signals: distinct onset and major-escalation episodes
+#                           in the test period (test_start or split; default 2024-01) within
+#                           the months coverage_sql covers; judged on the smaller count
+#     paired_models: a run-less reference (__ext_*) pairs with the other model's forecast
+#                    of record; b_any_run pairs it with every run
+#     paired_suffix: shadow_suffix adds the shadowed groups (<m>__recal minus <m>)
 #     window_from (any kind) - only questions whose window starts on or after
 #                              this month: live pairs for a reference that is
 #                              scored retroactively on every resolved question
@@ -134,7 +142,7 @@ experiments:
       proposed: true
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
-    measure: {kind: paired_suffix, suffix_a: "", suffix_b: "__raw", score_family: spd}
+    measure: {kind: paired_suffix, suffix_a: "", suffix_b: "__raw", shadow_suffix: "__recal", score_family: spd}
 
   - id: sibyl_pack_paired
     title: Sibyl structured-data pack, paired within each question (lane A with the pack, lane B without)
@@ -1597,10 +1605,9 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backfill
     measure:
-      kind: count_sql
+      kind: episodes
       judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
-      sql: |
-        SELECT 'feature' AS arm, COUNT(*) FROM acled_country_month_features
+      coverage_sql: "SELECT DISTINCT iso3, ym FROM acled_country_month_features"
       stamped_sql: "SELECT COUNT(*) FROM acled_country_month_features"
 
   - id: escalation_neighbour_features
@@ -1630,10 +1637,9 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backfill
     measure:
-      kind: count_sql
+      kind: episodes
       judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
-      sql: |
-        SELECT 'border' AS arm, COUNT(*) FROM acled_border_month
+      coverage_sql: "SELECT DISTINCT iso3, ym FROM acled_border_month"
       stamped_sql: "SELECT COUNT(*) FROM acled_border_month"
 
   - id: escalation_stress_features
@@ -1663,10 +1669,9 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backfill
     measure:
-      kind: count_sql
+      kind: episodes
       judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
-      sql: |
-        SELECT 'p3' AS arm, COUNT(*) FROM facts_resolved WHERE lower(metric) = 'phase3plus_in_need'
+      coverage_sql: "SELECT DISTINCT ym FROM facts_resolved WHERE lower(metric) = 'phase3plus_in_need'"
       stamped_sql: "SELECT COUNT(*) FROM facts_resolved WHERE lower(metric) = 'phase3plus_in_need'"
 
   - id: escalation_cf_history
@@ -1696,10 +1701,9 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backfill
     measure:
-      kind: count_sql
+      kind: episodes
       judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
-      sql: |
-        SELECT CAST(backfilled AS VARCHAR) AS arm, COUNT(*) FROM cf_forecast_history GROUP BY 1
+      coverage_sql: "SELECT DISTINCT iso3, period FROM cf_forecast_history"
       stamped_sql: "SELECT COUNT(*) FROM cf_forecast_history"
 
   - id: escalation_calendar_triggers
@@ -1727,10 +1731,9 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backfill
     measure:
-      kind: count_sql
+      kind: episodes
       judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
-      sql: |
-        SELECT event_type AS arm, COUNT(*) FROM conflict_triggers WHERE quote_verified GROUP BY 1
+      coverage_sql: "SELECT DISTINCT strftime(CAST(g AS DATE), '%Y-%m') FROM generate_series((SELECT CAST(MIN(date_first_known) AS TIMESTAMP) FROM conflict_triggers WHERE quote_verified), CAST(current_date AS TIMESTAMP), INTERVAL 1 MONTH) t(g)"
       stamped_sql: "SELECT COUNT(*) FROM conflict_triggers"
 
   - id: escalation_crisiswatch_history
@@ -1758,10 +1761,9 @@ experiments:
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: backfill
     measure:
-      kind: count_sql
+      kind: episodes
       judged_in: "escalation_signal_scores (escalation_signals.yml artifact)"
-      sql: |
-        SELECT CAST(year AS VARCHAR) AS arm, COUNT(*) FROM crisiswatch_entries GROUP BY 1
+      coverage_sql: "SELECT DISTINCT iso3, printf('%04d-%02d', year, month) FROM crisiswatch_entries"
       stamped_sql: "SELECT COUNT(*) FROM crisiswatch_entries"
 
   # --- The escalation layer (prompt 9, Dec 2026) ---------------------------
@@ -1803,6 +1805,7 @@ experiments:
       sql: |
         SELECT iso3, power(screen_probability - outcome, 2), power(pool_calibrated - outcome, 2)
         FROM escalation_outcomes WHERE pool_calibrated IS NOT NULL AND screen_probability IS NOT NULL
+      stamped_sql: "SELECT COUNT(*) FROM escalation_screen"
 
   - id: escalation_judge_shadow
     title: The judge's probability against the screen's, for the screen's top 12 (shadow)

@@ -959,3 +959,24 @@ none: every request asked for a 10-day range and FIRMS accepts 1 to 5 (`HTTP 400
 range. Expects [1..5]`). The fire signal therefore still has no history and no result. The same
 run read ReliefWeb for 154 countries never read before (496 calls). Requests now cover at most
 5 days; the backfill is rerun until the history is complete.
+
+## How many episodes each signal can be judged on (15 Dec 2026)
+
+The experiments follow-up counted each escalation signal's own rows, so five of the six
+signal entries read "decide now" on 2,600 to 110,238 rows. They are now counted in what the
+stopping rule means: distinct onset and major-escalation episodes (`escalation_events`) whose
+first month is in the test period (from 2024-01) and which a forecast row sees with its level
+month covered by the signal. On the canonical DB of 15 Dec 2026:
+
+| signal | onsets | major escalations |
+|---|---|---|
+| ACLED event features | 4 | 9 |
+| neighbour violence | 2 | 9 |
+| drought and food stress | 4 | 9 |
+| conflictforecast.org history | 4 | 9 |
+| calendar triggers | 4 | 9 |
+| CrisisWatch history | 2 | 6 |
+
+Every stopping rule asks for 10 episodes of each event, so none of these signals can be judged
+yet, which is what the results above already said in words. The neighbour and CrisisWatch counts
+are lower because their coverage misses some of the countries where the episodes fell.
