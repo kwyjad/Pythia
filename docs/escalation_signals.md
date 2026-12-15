@@ -949,3 +949,13 @@ the family. Two unverified dates are not a documented cutoff, so
 request that changes the experiments register or a module that scores an
 experiment unless it also changes this note or a `docs/*_results.md`. The label
 `no-results-note` skips it for a pure refactor.
+
+
+## The first FIRMS backfill (15 December 2026)
+
+With `FIRMS_MAP_KEY` set, `escalation_features_backfill.yml` (`parts=early`, run 49504489167) asked
+FIRMS for 36,085 country-months (MODIS from 2000-11, VIIRS from 2012-01, newest first) and read
+none: every request asked for a 10-day range and FIRMS accepts 1 to 5 (`HTTP 400: Invalid day
+range. Expects [1..5]`). The fire signal therefore still has no history and no result. The same
+run read ReliefWeb for 154 countries never read before (496 calls). Requests now cover at most
+5 days; the backfill is rerun until the history is complete.

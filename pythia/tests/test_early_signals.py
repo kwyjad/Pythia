@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import date
+from datetime import date, timedelta
 
 import duckdb
 import pytest
@@ -79,8 +79,35 @@ def test_firms_counts_only_conflict_cells_and_hides_the_key():
         return 200, body
 
     n = es.fetch_firms_month(con, "SDN", "2024-03", key="SECRETKEY", get=get, today=date(2026, 1, 1), pause=0)
-    assert n == 2 * len(urls)                 # each 10-day call returns the same two in-cell fires
+    assert n == 2 * len(urls)                 # each call returns the same two in-cell fires
     assert all("/MODIS_SP/" in u for u in urls)
+    assert len(urls) == 7                     # March in calls of at most 5 days
+
+
+def test_no_firms_request_asks_more_than_five_days():
+    # FIRMS answers HTTP 400 "Invalid day range. Expects [1..5]." to anything
+    # longer; at 10 days the first backfill read nothing.
+    con = duckdb.connect()
+    es.ensure_tables(con)
+    con.execute("CREATE TABLE acled_conflict_cells (iso3 TEXT, ym TEXT, cell TEXT, events INTEGER)")
+    con.execute("INSERT INTO acled_conflict_cells VALUES ('SDN', '2024-02', '13.0,25.0', 3)")
+    ranges, starts = [], []
+
+    def get(url, timeout):
+        parts = url.rstrip("/").split("/")
+        ranges.append(int(parts[-2]))
+        starts.append(date.fromisoformat(parts[-1]))
+        return 200, "latitude,longitude,brightness,acq_date\n"
+
+    for ym in ("2024-02", "2024-03", "2024-04"):
+        ranges.clear(); starts.clear()
+        assert es.fetch_firms_month(con, "SDN", ym, key="K", get=get, today=date(2026, 1, 1), pause=0) == 0
+        assert ranges and all(1 <= r <= 5 for r in ranges)
+        # the calls cover the whole month, each day once
+        days = {s + timedelta(days=i) for s, r in zip(starts, ranges) for i in range(r)}
+        first = date(int(ym[:4]), int(ym[5:]), 1)
+        assert min(days) == first and len(days) == sum(ranges) == (max(days) - first).days + 1
+        assert max(days).month == first.month and (max(days) + timedelta(days=1)).month != first.month
     bad = es.fetch_firms_month(con, "SDN", "2024-04", key="SECRETKEY",
                                get=lambda u, t: (403, "Invalid MAP_KEY SECRETKEY"), today=date(2026, 1, 1), pause=0)
     assert bad is None
