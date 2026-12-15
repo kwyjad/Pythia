@@ -236,7 +236,8 @@ def test_compute_questions_forecast_summary_falls_back_without_centroids() -> No
     conn.close()
 
 
-def test_compute_questions_forecast_summary_prefers_bayesmc() -> None:
+def test_compute_questions_forecast_summary_prefers_mean() -> None:
+    # The simple average leads the primary map's default chain since 15 Dec 2026.
     conn = duckdb.connect(":memory:")
     conn.execute(
         """
@@ -303,10 +304,10 @@ def test_compute_questions_forecast_summary_prefers_bayesmc() -> None:
             probability
         )
         VALUES
-            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 1, 1, 0.1),
-            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 2, 2, 0.9),
-            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 1, 1, 0.5),
-            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 2, 2, 0.5);
+            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 1, 1, 0.1),
+            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_mean_v2', 'ok', 'TC', 'PIN', 2, 2, 0.9),
+            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 1, 1, 0.5),
+            ('q4', 'run_new', '2024-02-12 00:00:00', 'ensemble_bayesmc_v2', 'ok', 'TC', 'PIN', 2, 2, 0.5);
         """
     )
 
