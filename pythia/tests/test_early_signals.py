@@ -108,11 +108,77 @@ def test_no_firms_request_asks_more_than_five_days():
         first = date(int(ym[:4]), int(ym[5:]), 1)
         assert min(days) == first and len(days) == sum(ranges) == (max(days) - first).days + 1
         assert max(days).month == first.month and (max(days) + timedelta(days=1)).month != first.month
+    # A refusal of the key is not a failed month: it raises and logs nothing.
+    with pytest.raises(es.FirmsRefused) as refused:
+        es.fetch_firms_month(con, "SDN", "2024-04", key="SECRETKEY",
+                             get=lambda u, t: (403, "Invalid MAP_KEY SECRETKEY"), today=date(2026, 1, 1), pause=0)
+    assert refused.value.kind == "invalid_map_key" and "SECRETKEY" not in str(refused.value)
+    assert con.execute(f"SELECT COUNT(*) FROM {es.FETCH_LOG_TABLE} WHERE NOT ok").fetchone()[0] == 0
     bad = es.fetch_firms_month(con, "SDN", "2024-04", key="SECRETKEY",
-                               get=lambda u, t: (403, "Invalid MAP_KEY SECRETKEY"), today=date(2026, 1, 1), pause=0)
+                               get=lambda u, t: (500, "server error SECRETKEY"), today=date(2026, 1, 1), pause=0)
     assert bad is None
     err = con.execute(f"SELECT error FROM {es.FETCH_LOG_TABLE} WHERE NOT ok").fetchone()[0]
     assert "SECRETKEY" not in err
+
+
+def _firms_db():
+    con = duckdb.connect()
+    es.ensure_tables(con)
+    con.execute("CREATE TABLE acled_conflict_cells (iso3 TEXT, ym TEXT, cell TEXT, events INTEGER)")
+    for ym in ("2024-01", "2024-02", "2024-03"):
+        con.execute("INSERT INTO acled_conflict_cells VALUES ('SDN', ?, '13.0,25.0', 1)", [ym])
+    return con
+
+
+def test_a_refusal_is_waited_out_and_the_month_asked_again(monkeypatch):
+    """The second backfill read 838 months and then kept asking while refused,
+    so the window never reset: 15,836 months failed. A refusal now waits and
+    the same month is asked again; nothing is logged as failed."""
+    slept = []
+    monkeypatch.setattr(es.time, "sleep", lambda s: slept.append(s))
+    monkeypatch.setenv("FIRMS_MAP_KEY", "K")
+    con = _firms_db()
+    answers = iter([(400, "Exceeding allowed transaction limit."), (400, "Invalid MAP_KEY.")])
+
+    def get(url, timeout):
+        return next(answers, (200, "latitude,longitude,acq_date\n"))
+
+    rep = es.fetch(con, since="2024-03", sources=["firms"], today=date(2024, 4, 15), countries=["SDN"], get=get)
+    r = rep["firms"]["MODIS"]
+    assert r["months_read"] == 1 and r["months_not_read"] == 0 and rep["stopped_by"] is None
+    assert r["refusals"] == {"transaction_limit": 1, "invalid_map_key": 1}
+    assert slept.count(es.FIRMS_REFUSAL_WAIT_SEC) == 2
+    assert con.execute(f"SELECT COUNT(*) FROM {es.FETCH_LOG_TABLE} WHERE NOT ok").fetchone()[0] == 0
+
+
+def test_refusals_in_a_row_stop_the_run_and_leave_the_month_unread(monkeypatch):
+    monkeypatch.setattr(es.time, "sleep", lambda s: None)
+    monkeypatch.setenv("FIRMS_MAP_KEY", "K")
+    con = _firms_db()
+    n = []
+
+    def get(url, timeout):
+        n.append(url)
+        return 400, "Invalid MAP_KEY."
+
+    rep = es.fetch(con, since="2024-03", sources=["firms"], today=date(2024, 4, 15), countries=["SDN"], get=get)
+    assert rep["stopped_by"] == "firms_refused (invalid_map_key)"
+    assert len(n) == es.FIRMS_MAX_REFUSALS
+    assert con.execute(f"SELECT COUNT(*) FROM {es.FETCH_LOG_TABLE}").fetchone()[0] == 0
+
+
+def test_the_pacer_keeps_requests_under_the_window_limit(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(es, "_now", lambda: clock[0])
+    monkeypatch.setattr(es, "_sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    pacer = es.FirmsPacer(limit=10, window=600.0)
+    stamps = []
+    for _ in range(35):
+        pacer.before_request()
+        stamps.append(clock[0])
+        clock[0] += 0.2
+    for t in stamps:
+        assert sum(1 for u in stamps if t <= u < t + 600.0) <= 10
 
 
 def test_the_firms_anomaly_needs_two_earlier_years():
