@@ -34,10 +34,14 @@ const bundle = (primary: string | null): QuestionBundleResponse =>
   }) as unknown as QuestionBundleResponse;
 
 describe("the question page's forecast", () => {
-  it("shows the simple average where the API publishes BayesMC", () => {
-    const f = publishedForecast(bundle("ensemble_bayesmc_v2"));
+  it("shows the simple average the API publishes", () => {
+    const f = publishedForecast(bundle("ensemble_mean_v2"));
     expect(f.model).toBe("ensemble_mean_v2");
     expect(f.months[0]).toEqual([0.2, 0.8]);
+  });
+  it("follows the API, which leads with the simple average since 15 Dec 2026", () => {
+    // The API's map now names the mean; a BayesMC answer is shown as named.
+    expect(publishedForecast(bundle("ensemble_bayesmc_v2")).model).toBe("ensemble_bayesmc_v2");
   });
   it("shows the simple average when the API names none", () => {
     expect(publishedForecast(bundle(null)).model).toBe("ensemble_mean_v2");

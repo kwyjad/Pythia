@@ -199,6 +199,9 @@ function LegendKey({ item }: { item: LegendItem }) {
   );
 }
 
+/** A card's help: a plain half and a technical half (Dec 2026 review). */
+export type CardTip = { plain: string; technical: string };
+
 /** One card header style: title, info tooltip, controls on the right. */
 export function CardHeader({
   title,
@@ -207,7 +210,7 @@ export function CardHeader({
   as = "h2",
 }: {
   title: ReactNode;
-  tip?: string;
+  tip?: CardTip;
   children?: ReactNode;
   as?: "h2" | "h3";
 }) {
@@ -216,7 +219,13 @@ export function CardHeader({
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <Tag className="flex items-center gap-1 text-sm font-semibold uppercase tracking-wide text-fred-text">
         {title}
-        {tip ? <InfoTooltip text={tip} /> : null}
+        {tip ? (
+          <InfoTooltip
+            label={typeof title === "string" ? title : undefined}
+            plain={tip.plain}
+            technical={tip.technical}
+          />
+        ) : null}
       </Tag>
       {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
     </div>

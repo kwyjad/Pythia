@@ -60,7 +60,7 @@ describe("movement scale", () => {
     const labels = legend.map((l) => l.label.toLowerCase());
     expect(labels.some((l) => l.includes("above its usual level"))).toBe(true);
     expect(labels.some((l) => l.includes("below its usual level"))).toBe(true);
-    expect(labels.some((l) => l.includes("no forecast"))).toBe(true);
+    expect(labels.some((l) => l.includes("not forecast this month"))).toBe(true);
     const colors = legend.map((l) => l.color);
     expect(new Set(colors).size).toBe(colors.length);
   });

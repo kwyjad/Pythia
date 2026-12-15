@@ -312,7 +312,7 @@ export const ShadowArm = ({
     <div className="rounded-lg border border-fred-secondary bg-fred-surface p-4">
       <div className="flex items-center gap-1 text-xs uppercase text-fred-muted">
         Shadow arm ({run.shadow_model ?? shadow?.model ?? "second model"})
-        <InfoTooltip text="One extra research trial per question on a second model family. Its pool (with Claude's lane C trial swapped for it) is scored apart and never published. Differences are shadow minus Sibyl; negative means the shadow arm scored better. 90% intervals resample questions." />
+        <InfoTooltip label="Shadow arm" plain="A test of a second AI model on the same research; never published." technical="One extra research trial per question on a second model family. Its pool (with Claude's lane C trial swapped for it) is scored apart and never published. Differences are shadow minus Sibyl; negative means the shadow arm scored better. 90% intervals resample questions." />
       </div>
       <div className="mt-1 text-sm text-fred-text">
         This run: {status}
@@ -366,7 +366,7 @@ export const PackPaired = ({ pack }: { pack: SibylPackComparison | null | undefi
     <div className="rounded-lg border border-fred-secondary bg-fred-surface p-4">
       <div className="flex items-center gap-1 text-xs uppercase text-fred-muted">
         Structured-data pack, paired trials
-        <InfoTooltip text="Since 14 October 2026 each question runs two trials: the first is shown the pipeline's own feeds and the second is not. Each figure is the pack trial minus the no-pack trial, averaged over questions, with a 90% interval that resamples questions. Immediate measures show from five paired questions, the Brier difference from ten scored ones; negative Brier means the pack helped." />
+        <InfoTooltip label="Structured-data starting pack" plain="Does giving the research Fred's own data first help? Each question is tried with and without it." technical="Since 14 October 2026 each question runs two trials: the first is shown the pipeline's own feeds and the second is not. Each figure is the pack trial minus the no-pack trial, averaged over questions, with a 90% interval that resamples questions. Immediate measures show from five paired questions, the Brier difference from ten scored ones; negative Brier means the pack helped." />
       </div>
       <div className="mt-2 text-xs text-fred-text">
         <div>{p.n_paired} paired questions, {p.n_scored} scored</div>
@@ -401,7 +401,7 @@ export const PackArms = ({ pack }: { pack: SibylPackComparison | null | undefine
     <div className="rounded-lg border border-fred-secondary bg-fred-surface p-4">
       <div className="flex items-center gap-1 text-xs uppercase text-fred-muted">
         Structured-data starting pack (earlier design, 9 to 13 October 2026)
-        <InfoTooltip text="Until 13 October 2026 half the questions (by a hash of the question id) started from the pipeline's own feeds. Immediate measures show from ten questions an arm. The outcome is Sibyl's Brier minus its own reference's, per question; negative means the research beat the reference. Pack minus no pack is shown from twenty scored questions an arm, with a 90% interval that resamples questions." />
+        <InfoTooltip label="the earlier pack test" plain="The earlier version of the same test, where half the questions got Fred's data first." technical="Until 13 October 2026 half the questions (by a hash of the question id) started from the pipeline's own feeds. Immediate measures show from ten questions an arm. The outcome is Sibyl's Brier minus its own reference's, per question; negative means the research beat the reference. Pack minus no pack is shown from twenty scored questions an arm, with a 90% interval that resamples questions." />
       </div>
       {Object.entries(pack.groups).map(([group, g]) => (
         <div key={group} className="mt-2 text-xs text-fred-text">
@@ -438,8 +438,25 @@ export const PackArms = ({ pack }: { pack: SibylPackComparison | null | undefine
 const fmtNum = (v: number | null | undefined) =>
   v === null || v === undefined ? "—" : v.toFixed(1);
 
+/** Plain halves of the "How this run researched" tooltips. */
+const PROCESS_PLAIN: Record<string, string> = {
+  "Resolver slot done": "How often the research found how the question is settled.",
+  "Nowcast slot done": "How often the research estimated what has happened so far.",
+  "Live ACLED reads": "Live conflict counts read for this run.",
+  "Documents per trial": "How much each research attempt read.",
+  "Median documents": "How much a typical research attempt read.",
+  "Trials under the gate": "How often research stopped before reading enough.",
+  "Steps per trial": "How many steps a research attempt took.",
+  "Tool calls per trial": "How many searches and reads a research attempt made.",
+  "Wikipedia share": "How much of the reading came from Wikipedia.",
+  "Dated figures in ledger": "How much of the evidence carried a date and a number.",
+  "Forecasts at the floor": "How often a forecast put the lowest allowed chance on a range.",
+  "Divergence from reference": "How far the research moved away from the historical starting point.",
+  "Reference weight": "How much the historical starting point counts in the published forecast.",
+};
+
 export const ProcessMeasures = ({ run }: { run: SibylRun }) => {
-  const items: { label: string; value: string; tip: string }[] = [
+  const items: { label: string; value: string; tip: string; plain?: string }[] = [
     {
       label: "Resolver slot done",
       value: fmtShare(run.share_resolver_done),
@@ -523,7 +540,7 @@ export const ProcessMeasures = ({ run }: { run: SibylRun }) => {
           <div key={it.label}>
             <div className="flex items-center gap-1 text-[11px] text-fred-muted">
               {it.label}
-              <InfoTooltip text={it.tip} />
+              <InfoTooltip label={it.label} plain={it.plain ?? PROCESS_PLAIN[it.label] ?? it.tip} technical={it.tip} />
             </div>
             <div className="text-sm font-semibold text-fred-text">{it.value}</div>
           </div>
@@ -721,7 +738,7 @@ const SibylClient = ({
     router.push(`/how-it-works/deep-research?${params.toString()}`);
   };
 
-  const sortHeader = (key: SortKey, label: string, tooltip?: string) => (
+  const sortHeader = (key: SortKey, label: string, tooltip?: string, plain?: string) => (
     <th className="px-3 py-2 text-right text-xs font-semibold text-fred-muted">
       <span className="inline-flex items-center justify-end gap-1">
         <span
@@ -731,7 +748,7 @@ const SibylClient = ({
           {label}
           {sortKey === key ? (sortDesc ? " ↓" : " ↑") : ""}
         </span>
-        {tooltip ? <InfoTooltip text={tooltip} /> : null}
+        {tooltip ? <InfoTooltip label={label} plain={plain ?? label} technical={tooltip} /> : null}
       </span>
     </th>
   );
@@ -878,13 +895,15 @@ const SibylClient = ({
                 "js_divergence_vs_standard",
                 "Difference from main forecast",
                 TOOLTIP_JSD_STANDARD,
+                "How different deep research's forecast is from Fred's main forecast.",
               )}
               {sortHeader(
                 "js_divergence_inter_trial",
                 "Disagreement between trials",
                 TOOLTIP_JSD_INTER_TRIAL,
+                "How much the separate research attempts disagreed with each other.",
               )}
-              {sortHeader("volatility_score", "Break score", TOOLTIP_VOLATILITY)}
+              {sortHeader("volatility_score", "Break score", TOOLTIP_VOLATILITY, "How likely a break from the usual pattern looked when the question was chosen.")}
               {sortHeader("cost_usd", "Cost")}
             </tr>
           </thead>

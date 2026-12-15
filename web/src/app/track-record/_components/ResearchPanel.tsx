@@ -14,12 +14,11 @@ import {
   pickDashboardEnsemble,
   type ResearchTab,
 } from "../../../lib/track_record";
+import type { GlossaryKey } from "../../../lib/public_names";
 import {
   TOOLTIP_BRIER_BINARY,
   TOOLTIP_BRIER_SPD,
-  TOOLTIP_CRPS,
   TOOLTIP_EXTERNAL_BENCHMARK,
-  TOOLTIP_LOG,
   TOOLTIP_SAMPLES,
   TOOLTIP_ACTIVE_MODEL,
   TOOLTIP_LOWER_IS_BETTER,
@@ -28,6 +27,15 @@ import {
   TOOLTIP_SKILL_BAR,
   TOOLTIP_TRACK2_NAME,
   TOOLTIP_TRACK_SPLIT,
+  TOOLTIP_RESOLVED_QUESTIONS,
+  TOOLTIP_SCORED_QUESTIONS,
+  PLAIN_EXTERNAL_BENCHMARK,
+  PLAIN_MODELS_KPI,
+  PLAIN_RESOLVED_QUESTIONS,
+  PLAIN_SAMPLES,
+  PLAIN_SCORED_QUESTIONS,
+  PLAIN_TRACK2_NAME,
+  PLAIN_TRACK_SPLIT,
   ACE_PA_INDICATIVE_NOTE,
   isAcePa,
 } from "../../../lib/score_glossary";
@@ -320,7 +328,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
         >
           {row.status === "active" ? <ActiveBadge /> : null}
           {row.label}
-          {row.key === "track2_flash" ? <InfoTooltip text={TOOLTIP_TRACK2_NAME} /> : null}
+          {row.key === "track2_flash" ? <InfoTooltip label="Single model (Track 2)" plain={PLAIN_TRACK2_NAME} technical={TOOLTIP_TRACK2_NAME} /> : null}
           {retired ? <span className="ml-1.5 text-[10px] uppercase tracking-wide">retired</span> : null}
           {superseded && row.supersededBy ? (
             <span className="ml-1.5 text-[10px] tracking-wide" title={TOOLTIP_ACTIVE_MODEL}>
@@ -328,7 +336,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
             </span>
           ) : null}
           {isExternal ? (
-            <InfoTooltip text={TOOLTIP_EXTERNAL_BENCHMARK} />
+            <InfoTooltip label="external benchmark" plain={PLAIN_EXTERNAL_BENCHMARK} technical={TOOLTIP_EXTERNAL_BENCHMARK} />
           ) : null}
           {isSibyl ? (
             <span
@@ -425,7 +433,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
     key: "n_samples",
     label: (
       <span className="inline-flex items-center gap-1">
-        Samples <InfoTooltip text={TOOLTIP_SAMPLES} />
+        Samples <InfoTooltip label="Samples" plain={PLAIN_SAMPLES} technical={TOOLTIP_SAMPLES} />
       </span>
     ),
     sortValue: (row) => row.n_samples,
@@ -612,7 +620,7 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
     key: "n_samples",
     label: (
       <span className="inline-flex items-center gap-1">
-        Samples <InfoTooltip text={TOOLTIP_SAMPLES} />
+        Samples <InfoTooltip label="Samples" plain={PLAIN_SAMPLES} technical={TOOLTIP_SAMPLES} />
       </span>
     ),
     sortValue: (row) => row.n_samples,
@@ -684,11 +692,8 @@ function HeadlineValue({
 const formatScore3 = (v: number | null | undefined) =>
   v == null || !Number.isFinite(v) ? "—" : v.toFixed(3);
 
-const SCORE_TOOLTIPS: Record<ScoreType, string> = {
-  brier: `${TOOLTIP_BRIER_SPD}\n\n${TOOLTIP_BRIER_BINARY}`,
-  log: TOOLTIP_LOG,
-  crps: TOOLTIP_CRPS,
-};
+/** The glossary term behind each score column's tooltip (plain + technical). */
+const SCORE_TERMS: Record<ScoreType, GlossaryKey> = { brier: "brier", log: "log_score", crps: "crps" };
 
 /** Pivot rows for the overall (cross-hazard) block, keyed by model. */
 function overallAsSummary(
@@ -1502,7 +1507,10 @@ export default function ResearchPanel({
           <CardHeader
             as="h3"
             title={`Ensemble skill${activeEnsemble ? ` · ${displayModelName(activeEnsemble)}` : ""}`}
-            tip={`${TOOLTIP_LOWER_IS_BETTER}\n\n${TOOLTIP_PAIRED_REFERENCE}`}
+            tip={{
+              plain: "How much less error Fred's forecast made than each benchmark; lower error is better.",
+              technical: `${TOOLTIP_LOWER_IS_BETTER}\n\n${TOOLTIP_PAIRED_REFERENCE}`,
+            }}
           >
             <span className="text-xs text-fred-muted">Lower is better for all three.</span>
             {ensembleSelector}
@@ -1527,7 +1535,7 @@ export default function ResearchPanel({
               {headline.map((h) => (
                 <div key={h.st} className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
                   <div className="mb-2 flex items-center gap-1 text-xs uppercase tracking-wide text-fred-muted">
-                    {SCORE_TYPE_LABELS[h.st]} <InfoTooltip text={SCORE_TOOLTIPS[h.st]} />
+                    {SCORE_TYPE_LABELS[h.st]} <InfoTooltip term={SCORE_TERMS[h.st]} />
                   </div>
                   <div className="space-y-2">
                     <HeadlineValue cell={h.spd} family="spd" best={h.bestSpd} stat={headlineStat} large />
@@ -1606,12 +1614,9 @@ export default function ResearchPanel({
               <span className="inline-flex items-center gap-1">
                 Resolved Questions{" "}
                 <InfoTooltip
-                  text={
-                    "Questions with at least one resolved horizon (ground " +
-                    "truth from the Resolver). Excludes blocked hazards " +
-                    "(DI/HW/CU/ACO). Pending questions whose earliest " +
-                    "horizon is in the future are not counted here."
-                  }
+                  label="Resolved Questions"
+                  plain={PLAIN_RESOLVED_QUESTIONS}
+                  technical={TOOLTIP_RESOLVED_QUESTIONS}
                 />
               </span>
             }
@@ -1628,11 +1633,9 @@ export default function ResearchPanel({
               <span className="inline-flex items-center gap-1">
                 Scored Questions{" "}
                 <InfoTooltip
-                  text={
-                    "Distinct questions with at least one row in the scores " +
-                    "table. Includes legacy pre-Track questions that don't " +
-                    "carry a track tag."
-                  }
+                  label="Scored Questions"
+                  plain={PLAIN_SCORED_QUESTIONS}
+                  technical={TOOLTIP_SCORED_QUESTIONS}
                 />
               </span>
             }
@@ -1642,9 +1645,7 @@ export default function ResearchPanel({
             label={
               <span className="inline-flex items-center gap-1">
                 Track Split{" "}
-                <InfoTooltip
-                  text={TOOLTIP_TRACK_SPLIT}
-                />
+                <InfoTooltip label="Track Split" plain={PLAIN_TRACK_SPLIT} technical={TOOLTIP_TRACK_SPLIT} />
               </span>
             }
             value={`T1 ${formatInt(data.track_counts?.track1 ?? 0)} / T2 ${formatInt(data.track_counts?.track2 ?? 0)}`}
@@ -1653,7 +1654,7 @@ export default function ResearchPanel({
           <KpiCard
             label={
               <span className="inline-flex items-center gap-1">
-                Models <InfoTooltip text={TOOLTIP_MODELS_KPI} />
+                Models <InfoTooltip label="Models" plain={PLAIN_MODELS_KPI} technical={TOOLTIP_MODELS_KPI} />
               </span>
             }
             value={

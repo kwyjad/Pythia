@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 
 import RiskIndexMap from "../../components/RiskIndexMap";
+import { plainTitle } from "../../lib/plain_titles";
 import type { InterpreterAttentionMapRow } from "../../lib/types";
 import { movementColor, movementLabel, movementLegend } from "../interpreter/lib";
 
@@ -26,6 +27,16 @@ export default function HomeMap({
     });
     return out;
   }, [rows]);
+  // The measure each country is coloured by, for the hover box.
+  const measureByIso3 = useMemo(() => {
+    const out: Record<string, string> = {};
+    rows.forEach((row) => {
+      if (row.movement != null && row.hazard_code && row.metric) {
+        out[row.iso3.toUpperCase()] = plainTitle(row.hazard_code, row.metric);
+      }
+    });
+    return out;
+  }, [rows]);
   const legend = useMemo(() => movementLegend(), []);
   return (
     <RiskIndexMap
@@ -35,6 +46,7 @@ export default function HomeMap({
       valuesByIso3={valuesByIso3}
       colorFor={movementColor}
       valueLabelFor={movementLabel}
+      measureLabel={(iso3) => measureByIso3[iso3]}
       legendItems={legend}
       onCountryClick={(iso3) =>
         router.push(

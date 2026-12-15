@@ -159,6 +159,7 @@ export function windowWords(code: string | null | undefined, windowStart: string
   if (!start || ymIndex(start) == null) return `in ${span} of the window`;
   const first = addMonths(start, a - 1);
   const last = addMonths(start, b - 1);
+  if (!first || !last) return `in ${span} of the window`;
   const year = (ym: string) => ym.slice(0, 4);
   const cal =
     a === b
