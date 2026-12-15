@@ -11,6 +11,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # labeled/unlabeled: the results-note check reads the PR's labels.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -103,6 +105,22 @@ jobs:
           git fetch --no-tags --quiet origin "${BASE_REF}"
           git fetch --no-tags --quiet --unshallow origin || true
           python -m scripts.decks.check_deck_sync --base "origin/${BASE_REF}"
+
+      # A PR that adds or changes a scored experiment changes a results note
+      # too (docs/escalation_signals.md or docs/*_results.md), unless it is
+      # labelled no-results-note (prompt 10b Part E).
+      - name: Scored experiments carry a results note
+        if: github.event_name == 'pull_request'
+        env:
+          PYTHONPATH: .
+          BASE_REF: ${{ github.base_ref }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -e
+          git fetch --no-tags --quiet origin "${BASE_REF}"
+          git fetch --no-tags --quiet --unshallow origin || true
+          pytest -vv --noconftest scripts/ci/tests/test_check_results_note.py
+          python scripts/ci/check_results_note.py --base "origin/${BASE_REF}"
 
       - name: Set up Go
         uses: actions/setup-go@v5
