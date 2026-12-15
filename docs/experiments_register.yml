@@ -743,7 +743,7 @@ experiments:
 
   - id: early_signal_onset_watch
     title: ReliefWeb early signals as onset alerts, retested on a country set chosen without hindsight
-    status: running
+    status: decided
     hypothesis: "On the long split with the extended pool (8 Dec 2026, after the span-coverage fix), OCHA flash updates and IOM emergency tracking reports caught 97% of 20 onset episodes at 15 alerts a month against the pool's 61% on the same rows (+36% [+19%, +54%]). The country set was chosen with hindsight (25+ ACLED deaths in some year of the record), so every onset country is in it by construction; the result may be that selection."
     origin: "prompt 10b Part E (8 Dec 2026); clean retest prompt 13 Part C"
     scope: {hazard: ACE, metric: FATALITIES, track: both}
@@ -759,7 +759,7 @@ experiments:
       review_by: "2027-03-15"
       proposed: false
       note: "A watch item, not a use: nothing reads these signals in production. Prompt 13: the clean backfill reads every covered country (about 250), a new country in one paged query, at most 800 ReliefWeb calls a run, in the monthly Resolver Update and in escalation_features_backfill.yml (parts=early); the test is judged only once 95% of at-risk country-months carry a reading. If an onset recall gain survives with its interval clear of zero on the clean set, propose adding the sources to the escalation screen's inputs and showing them in the conflict prompt for Track 2; if not, close the item. On 8 Dec 2026 the canonical DB held readings for the old set's 61 countries only, so the clean test was not yet judged. First clean result (run 49504489167, 15 Dec 2026): fetch coverage 100% of at-risk onset rows, and no source beats the pool on onset (best clean:rw_ocha_conflict_level_any -9% recall [-27%, +9%], 29 episodes); every escalation signal is below the pool. The rule says close the item; the owner decides."
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-15", outcome: "drop: every ReliefWeb source catches fewer onsets than the pool on the present split and on the clean country set (best -9% recall [-27%, +9%], 29 episodes); nothing added beside the pool on the long split; history complete (runs 49544798037 (present) and 49544802950 (history=extended, split=long), docs/escalation_features_results.md)", commit: bc77c94}
     evidence: backtest
     measure:
       kind: count_sql
@@ -1691,7 +1691,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
+    decision: {owner: Kevin Wyjad, date: "2026-12-15", outcome: "keep as watch, no use: no feature catches more episodes than the pool on either split; beside the pool 16 of 45 add skill on escalation on the long split and none on the present split, whose test period holds 4 onsets and 9 escalations, so the candidate rule (10+ episodes and the added interval in favour on both splits) is not met (runs 49544798037 (present) and 49544802950 (history=extended, split=long), docs/escalation_features_results.md)", commit: bc77c94}
     evidence: backfill
     measure:
       kind: episodes
@@ -1728,7 +1728,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
+    decision: {owner: Kevin Wyjad, date: "2026-12-15", outcome: "keep as watch, no use: all 9 catch fewer escalations than the pool on the long split; 6 add skill beside it there (neighbour deaths summed +0.107), none on the present split; not a candidate (runs 49544798037 (present) and 49544802950 (history=extended, split=long), docs/escalation_features_results.md)", commit: bc77c94}
     evidence: backfill
     measure:
       kind: episodes
@@ -1738,7 +1738,7 @@ experiments:
 
   - id: escalation_stress_features
     title: Drought and food-insecurity stress as an escalation signal
-    status: running
+    status: decided
     hypothesis: >-
       A rise in IPC Phase 3+, a GDACS drought alert, FEWS NET projected deterioration or a WFP
       market alert adds to the reference pool's probability of onset and major escalation.
@@ -1765,7 +1765,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
+    decision: {owner: Kevin Wyjad, date: "2026-12-15", outcome: "drop: every signal catches fewer onsets than the pool on both splits (WFP market alert -32%); no history before 2018, so the long split adds no test; one tiny favourable added result in 10 (runs 49544798037 (present) and 49544802950 (history=extended, split=long), docs/escalation_features_results.md)", commit: bc77c94}
     evidence: backfill
     measure:
       kind: episodes
@@ -1775,7 +1775,7 @@ experiments:
 
   - id: escalation_cf_history
     title: conflictforecast.org's per-period history as an onset and escalation signal
-    status: running
+    status: decided
     hypothesis: >-
       conflictforecast.org's news-based risk and intensity, read from its per-period history,
       catch onsets in quiet countries and major escalations better than, or in addition to, the
@@ -1802,7 +1802,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
+    decision: {owner: Kevin Wyjad, date: "2026-12-15", outcome: "drop: no recall gain on either event or split; beside the pool 0 favourable on the present split, 2 favourable and 3 against on escalation on the long split; history backfilled and optimistic (runs 49544798037 (present) and 49544802950 (history=extended, split=long), docs/escalation_features_results.md)", commit: bc77c94}
     evidence: backfill
     measure:
       kind: episodes
@@ -1867,7 +1867,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
+    decision: {owner: Kevin Wyjad, date: "2026-12-15", outcome: "keep as watch, no use: not testable, only 24-26 editions held (4-5 onsets, 7-8 escalations in those months); the five-year history needs the owner's local run (runs 49544798037 (present) and 49544802950 (history=extended, split=long), docs/escalation_features_results.md)", commit: bc77c94}
     evidence: backfill
     measure:
       kind: episodes
