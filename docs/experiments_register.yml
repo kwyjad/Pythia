@@ -522,7 +522,7 @@ experiments:
         blend beats the pool, register a shadow blend; do not publish it. No selection
         setting changes before that scoring. Pairs Sibyl's score with the reference on
         the question's forecast of record (run-less references, #1088).
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "running; judged at the 11 January 2027 scoring under the rule in the note", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "running; judged at the 11 January 2027 scoring under the rule in the note", commit: 4a9a0a2}
     evidence: backfill
     measure: {kind: paired_models, a: sibyl, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
 
@@ -561,7 +561,7 @@ experiments:
         blend beats the pool, register a shadow blend; do not publish it. No selection
         setting changes before that scoring. Pairs Sibyl's score with the reference on
         the question's forecast of record (run-less references, #1088).
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "running; judged at the 11 January 2027 scoring under the rule in the note", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "running; judged at the 11 January 2027 scoring under the rule in the note", commit: 4a9a0a2}
     evidence: backfill
     measure: {kind: paired_models, a: sibyl, b: __ext_ref_pool_v2, score_type: crps, hazard: ACE, metric: FATALITIES}
 
@@ -881,7 +881,7 @@ experiments:
       review_by: "2027-05-15"
       proposed: false
       note: "Registered 14 Dec 2026: live since the 13 Dec 2026 run (fc_1797159083: 588 member rows on 14 questions), one of the two lanes the Track 1 restriction keeps (every fitted Track 1 member weight is below 0.15), but no entry claimed it. Judged like the other lanes: on all months and on break months against ref_pool_v2 (lane_selection.combined_gate; prompt_lanes.csv gate columns). Hindcast evidence alone cannot promote it."
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "registered; judged on all months and break months against ref_pool_v2", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "registered; judged on all months and break months against ref_pool_v2", commit: 4a9a0a2}
     evidence: both
     measure: {kind: lane, variant: ace_dated, vs_model: __ext_ref_pool_v2, provider: anthropic, track: 1, score_type: crps}
 
@@ -1453,7 +1453,7 @@ experiments:
         forecast (the first snapshot is the 11 Dec 2026 Resolver Update), so the first
         scored pairs are the 13 Dec 2026 run's January 2027 windows, written by the
         scoring round of 11 Feb 2027.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "one-scale reading, v1 chosen (nowcast_backtest.choose on all months); judged on all months, the break-month check kept as the watch", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "one-scale reading, v1 chosen (nowcast_backtest.choose on all months); judged on all months, the break-month check kept as the watch", commit: 4a9a0a2}
     evidence: live
     measure: {kind: paired_models, a: __ext_nowcast_pool, b: __ext_ref_pool_v2, score_type: crps, hazard: ACE, metric: FATALITIES}
 
@@ -1517,7 +1517,7 @@ experiments:
         and ref_pool_v2, not ref_pool, is the published anchor, so a gain over ref_pool is
         not a gain over what Fred publishes. __ext_rc_conditional stays scored. Reopen only
         if the flag starts to separate outcomes (rc_transition, rc_movement).
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "closed, not promoted", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "closed, not promoted", commit: 4a9a0a2}
     evidence: live
     measure: {kind: paired_models, a: __ext_rc_conditional, b: __ext_ref_pool, score_type: crps, hazard: ACE, metric: FATALITIES}
 
@@ -1691,7 +1691,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
     evidence: backfill
     measure:
       kind: episodes
@@ -1728,7 +1728,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
     evidence: backfill
     measure:
       kind: episodes
@@ -1765,7 +1765,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
     evidence: backfill
     measure:
       kind: episodes
@@ -1802,7 +1802,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
     evidence: backfill
     measure:
       kind: episodes
@@ -1867,7 +1867,7 @@ experiments:
         unless 10 or more episodes of an event fall in the months the feature covers; the
         long-history split of #1075 (escalation_signals --history extended --split long) may
         reopen it.
-    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "stopping rule approved (episodes); no production use expected unless 10 or more episodes of an event fall in the months the feature covers", commit: 4a9a0a2}
     evidence: backfill
     measure:
       kind: episodes
