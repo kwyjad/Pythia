@@ -87,13 +87,13 @@ def _make_db(db_path: Path, *, with_scores: bool) -> None:
         for hz in (1, 2):
             for st, base in [("brier", 0.40), ("log", 0.90), ("crps", 0.20)]:
                 rows.append((q, hz, metric, st, "sibyl", base - 0.05, "run1", False))
-                rows.append((q, hz, metric, st, "ensemble_bayesmc_v2", base, "run1", False))
-                rows.append((q, hz, metric, st, "ensemble_mean_v2", base + 0.10, "run1", False))
+                rows.append((q, hz, metric, st, "ensemble_mean_v2", base, "run1", False))
+                rows.append((q, hz, metric, st, "ensemble_bayesmc_v2", base + 0.10, "run1", False))
     # Q3 ensemble-only brier row (must be excluded — no sibyl score).
-    rows.append(("Q3", 1, "PA", "brier", "ensemble_bayesmc_v2", 0.30, "run1", False))
+    rows.append(("Q3", 1, "PA", "brier", "ensemble_mean_v2", 0.30, "run1", False))
     # A test-mode sibyl+ensemble pair that must be hidden unless include_test.
     rows.append(("QT", 1, "FATALITIES", "brier", "sibyl", 0.10, "run1", True))
-    rows.append(("QT", 1, "FATALITIES", "brier", "ensemble_bayesmc_v2", 0.20, "run1", True))
+    rows.append(("QT", 1, "FATALITIES", "brier", "ensemble_mean_v2", 0.20, "run1", True))
     con.executemany(
         "INSERT INTO scores VALUES (?,?,?,?,?,?,?,?)",
         [(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows],
@@ -134,10 +134,11 @@ def test_covered_set_and_best_available_baseline(api_env) -> None:
     assert qids == {"Q1", "Q2"}
     # 2 questions x 2 horizons x 3 score types = 12 pairs.
     assert len(body["pairs"]) == 12
-    # Best-available prefers bayesmc.
-    assert {p["standard_model_name"] for p in body["pairs"]} == {"ensemble_bayesmc_v2"}
+    # Best-available prefers the simple average (the default chain since
+    # 15 Dec 2026).
+    assert {p["standard_model_name"] for p in body["pairs"]} == {"ensemble_mean_v2"}
     assert body["baseline_used"] == "best_available"
-    assert body["available_baselines"] == ["ensemble_bayesmc_v2", "ensemble_mean_v2"]
+    assert body["available_baselines"] == ["ensemble_mean_v2", "ensemble_bayesmc_v2"]
 
     spd = body["aggregate"]["spd"]
     # Sibyl is uniformly 0.05 better → negative delta, 100% win rate.
@@ -160,13 +161,13 @@ def test_covered_set_and_best_available_baseline(api_env) -> None:
 def test_pinned_baseline(api_env) -> None:
     client = api_env(True)
     resp = client.get(
-        "/v1/performance/sibyl_comparison", params={"baseline": "ensemble_mean_v2"}
+        "/v1/performance/sibyl_comparison", params={"baseline": "ensemble_bayesmc_v2"}
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["baseline_used"] == "ensemble_mean_v2"
-    assert {p["standard_model_name"] for p in body["pairs"]} == {"ensemble_mean_v2"}
-    # vs mean, Sibyl is 0.15 better on brier.
+    assert body["baseline_used"] == "ensemble_bayesmc_v2"
+    assert {p["standard_model_name"] for p in body["pairs"]} == {"ensemble_bayesmc_v2"}
+    # vs BayesMC, Sibyl is 0.15 better on brier.
     assert body["aggregate"]["spd"]["brier"]["mean_delta"] == pytest.approx(-0.15, abs=1e-9)
 
 
@@ -215,7 +216,7 @@ def test_an_earlier_run_of_a_rerun_question_is_ignored(api_env, tmp_path) -> Non
         "INSERT INTO scores VALUES (?,?,?,?,?,?,?,?)",
         [
             ("Q1", 1, "FATALITIES", "brier", "sibyl", 1.90, "run0", False),
-            ("Q1", 1, "FATALITIES", "brier", "ensemble_bayesmc_v2", 0.01, "run0", False),
+            ("Q1", 1, "FATALITIES", "brier", "ensemble_mean_v2", 0.01, "run0", False),
         ],
     )
     con.close()

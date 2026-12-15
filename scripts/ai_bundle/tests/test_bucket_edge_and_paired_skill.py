@@ -123,8 +123,9 @@ def test_digest_pools_paired_sums_and_reports_sharpness(tmp_path):
     assert "| spd | T1 | ensemble_mean_v2 | 5 |" in text
     assert "-0.083" in text
     assert "## Sharpness of the primary aggregate (SPD)" in text
-    # bayesmc stands for the question, not mean.
-    assert "| ACE | FATALITIES | T1 | primary | 1 | 0.600 | 0.400 |" in text
+    # The simple average stands for the question (the default chain's head
+    # since 15 Dec 2026), not BayesMC.
+    assert "| ACE | FATALITIES | T1 | primary | 1 | 0.500 | 0.200 |" in text
     assert "| ACE | FATALITIES | T2 | primary | 1 | 0.700 | 0.700 |" in text
 
 

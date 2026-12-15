@@ -182,10 +182,10 @@ def test_the_flag_is_held_equal_in_config_and_both_workflows():
 
 def test_the_phase3_switch_waits_for_its_window():
     have = ["ensemble_bayesmc_v2", "ensemble_mean_v2", ae.P3_T1]
-    assert pa.choose("DR", "PHASE3PLUS_IN_NEED", 1, have, window="2027-01") == "ensemble_bayesmc_v2"
+    assert pa.choose("DR", "PHASE3PLUS_IN_NEED", 1, have, window="2027-01") == "ensemble_mean_v2"
     assert pa.choose("DR", "PHASE3PLUS_IN_NEED", 1, have, window="2027-02") == ae.P3_T1
     assert pa.choose("DR", "PHASE3PLUS_IN_NEED", 2, have + ["track2_flash"], window="2027-03") != ae.P3_T1
-    assert pa.choose("DR", "EVENT_OCCURRENCE", 1, have + [ae.BIN_T1], window="2027-03") == "ensemble_bayesmc_v2"
+    assert pa.choose("DR", "EVENT_OCCURRENCE", 1, have + [ae.BIN_T1], window="2027-03") == "ensemble_mean_v2"
     d = pa.describe()
     assert "DR/PHASE3PLUS_IN_NEED/1" in d["scheduled"] or "DR/PHASE3PLUS_IN_NEED/1" in d["overrides"]
 
