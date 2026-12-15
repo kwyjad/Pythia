@@ -110,6 +110,8 @@ on:
       - "pythia/api/routes/risk_index.py"
       - "pythia/api/routes/performance.py"
       - "pythia/tests/test_api_performance_timeseries.py"
+      - "pythia/api/routes/track_record.py"
+      - "pythia/tests/test_api_track_record.py"
       - "pythia/tests/test_api_country_outlook.py"
       - "pythia/tests/test_api_forecast_overview.py"
       - "pythia/api/routes/forecast_overview.py"
@@ -772,6 +774,7 @@ jobs:
             pythia/tests/test_forecast_of_record.py \
             pythia/tests/test_api_sibyl_comparison.py \
             pythia/tests/test_api_performance_timeseries.py \
+            pythia/tests/test_api_track_record.py \
             pythia/tests/test_api_country_outlook.py \
             pythia/tests/test_api_forecast_overview.py \
             pythia/tests/test_scored_only_exclusions.py \

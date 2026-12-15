@@ -656,10 +656,12 @@ from pythia.api.routes import (  # noqa: E402
     resolver_explorer as _resolver_explorer_routes,
     risk_index as _risk_index_routes,
     sibyl as _sibyl_routes,
+    track_record as _track_record_routes,
 )
 
 app.include_router(_questions_routes.router)
 app.include_router(_performance_routes.router)
+app.include_router(_track_record_routes.router)
 app.include_router(_forecast_overview_routes.router)
 app.include_router(_forecasts_routes.router)
 app.include_router(_risk_index_routes.router)
