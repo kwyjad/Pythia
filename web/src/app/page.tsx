@@ -3,19 +3,20 @@
 // "This month's forecast": the home page. The same sources the full report
 // uses (/interpreter/latest kind=combined, /interpreter/attention_map, the
 // PDF URL from /version), plus the multiples of the usual level
-// (/interpreter/country_outlook) and the per-hazard track record
-// (/performance/hazard_verdicts). Every fetch is independent; a failed one
+// (/interpreter/country_outlook) and the track record card, which reads the
+// Track record page's own response (/performance/track_record) so the two
+// pages show the same verdicts. Every fetch is independent; a failed one
 // is named in a visible banner rather than shown as "no data".
 
 import { apiGet } from "../lib/api";
 import type {
   CountryOutlookResponse,
-  HazardVerdictsResponse,
   InterpreterAttentionMapResponse,
   InterpreterLatestResponse,
   InterpreterReport,
   VersionResponse,
 } from "../lib/types";
+import type { TrackRecordResponse } from "../lib/track_record";
 import HomeView from "./_home/HomeView";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ export default async function HomePage({
     apiGet<InterpreterAttentionMapResponse>("/interpreter/attention_map", { include_test: test }),
     apiGet<VersionResponse>("/version", { include_test: test }),
     apiGet<CountryOutlookResponse>("/interpreter/country_outlook", { include_test: test }),
-    apiGet<HazardVerdictsResponse>("/performance/hazard_verdicts", { include_test: test }),
+    apiGet<TrackRecordResponse>("/performance/track_record", { include_test: test }),
   ]);
 
   const degraded: string[] = [];
@@ -54,7 +55,7 @@ export default async function HomePage({
       report={report}
       attentionMap={map.status === "fulfilled" ? map.value : null}
       outlookRows={outlook.status === "fulfilled" ? outlook.value.rows ?? [] : []}
-      verdicts={verdicts.status === "fulfilled" ? verdicts.value : null}
+      trackRecord={verdicts.status === "fulfilled" ? verdicts.value : null}
       reportPdfUrl={reportPdfUrl}
       degraded={degraded}
       reportPublishedButMissing={Boolean(reportPdfUrl) && report === null && latest.status === "fulfilled"}

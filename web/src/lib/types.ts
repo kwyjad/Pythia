@@ -992,7 +992,7 @@ export type SibylFailureRates = {
 };
 
 // ---------------------------------------------------------------------------
-// /v1/interpreter/country_outlook and /v1/performance/hazard_verdicts (Dec 2026)
+// /v1/interpreter/country_outlook (Dec 2026)
 // ---------------------------------------------------------------------------
 
 export type CountryOutlookRow = {
@@ -1019,25 +1019,6 @@ export type CountryOutlookResponse = {
   run_id: string | null;
   rows: CountryOutlookRow[];
   flag_history: Array<{ run_id: string | null; hs_run_id: string | null; flagged: string[] }>;
-};
-
-export type HazardVerdict = {
-  hazard_code: string;
-  n_questions: number;
-  skill: number | null;
-  recent_skill?: number | null;
-  earlier_skill?: number | null;
-  verdict: string;
-};
-
-export type HazardVerdictsResponse = {
-  n_checked: number;
-  /** Questions whose first month has ended (the Track record denominator). */
-  n_checkable?: number;
-  hazards: HazardVerdict[];
-  score_type?: string;
-  score_family?: string;
-  min_questions?: number;
 };
 
 // /v1/forecasts/overview (the All forecasts page; Dec 2026)

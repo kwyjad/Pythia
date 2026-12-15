@@ -140,6 +140,10 @@ export type TrackRecordResponse = {
   runs: TrackRecordRun[];
   last_scored_at: string | null;
   country_names?: Record<string, string>;
+  /** Questions with a resolved month, and those whose first month has
+   *  ended (the one "checked" definition, performance.checked_counts). */
+  n_checked?: number;
+  n_checkable?: number;
 };
 
 const n = (row: SumRow, key: string): number => {
@@ -257,6 +261,19 @@ export function reportCard(byMonth: MonthSumRow[]): ReportCardRow[] {
     const base = { nQuestions: usual.questions, skill: s, months, verdict };
     return { type, fred: mean(fred), usual: mean(usual), ...base, meaning: meaningFor(base) };
   });
+}
+
+/** The most report-card rows the home page's track-record card lists. */
+export const HOME_CARD_MAX_ROWS = 6;
+
+/** The home page's track-record card: the report card's own rows (same
+ *  forecast types, verdicts and counts), leaving out "Too early", in the
+ *  report card's order, at most HOME_CARD_MAX_ROWS. One verdict engine for
+ *  both pages (Dec 2026 post-redesign review). */
+export function homeCardRows(byMonth: MonthSumRow[]): ReportCardRow[] {
+  return reportCard(byMonth)
+    .filter((r) => r.verdict !== "Too early")
+    .slice(0, HOME_CARD_MAX_ROWS);
 }
 
 const joinWords = (items: string[]): string =>

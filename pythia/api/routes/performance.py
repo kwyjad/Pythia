@@ -622,45 +622,6 @@ def _month_cutoff(months: int, today: Optional[str] = None) -> str:
     return f"{idx // 12:04d}-{idx % 12 + 1:02d}"
 
 
-#: Hazards the home page's track-record card reports, in display order.
-VERDICT_HAZARDS = ("DR", "ACE", "FL", "TC")
-#: Below this many paired questions a hazard is "too few checked yet".
-VERDICT_MIN_QUESTIONS = 10
-#: Within this much skill either side of zero, the forecast and history are
-#: called about the same; a larger gap is "better" or "worse".
-VERDICT_SAME_BAND = 0.05
-#: How many of the newest forecast months count as "recent" for the trend.
-VERDICT_RECENT_MONTHS = 3
-
-
-def hazard_verdict(n_questions: int, skill: Optional[float],
-                   recent_skill: Optional[float], earlier_skill: Optional[float],
-                   recent_n: int) -> str:
-    """One verdict word per hazard, from paired skill against climatology.
-
-    Pure, so the rule is pinned by a test. ``recent_*`` compare the newest
-    forecast months with the earlier ones; the gap is "closing" only when the
-    recent months hold enough questions to say so and their skill is higher.
-    """
-    if skill is None or n_questions < VERDICT_MIN_QUESTIONS:
-        return "Too few checked yet"
-    if skill >= VERDICT_SAME_BAND:
-        return "Better than history"
-    if skill > -VERDICT_SAME_BAND:
-        return "About the same as history"
-    closing = (
-        recent_skill is not None and earlier_skill is not None
-        and recent_n >= VERDICT_MIN_QUESTIONS and recent_skill > earlier_skill
-    )
-    return "Worse, gap closing" if closing else "Clearly worse"
-
-
-def _skill(model: Optional[float], ref: Optional[float]) -> Optional[float]:
-    if model is None or ref is None or ref <= 0:
-        return None
-    return 1.0 - float(model) / float(ref)
-
-
 def checked_counts(include_test: bool = False) -> tuple[int, int]:
     """(checked, checkable): the one definition of "forecasts checked".
 
@@ -668,8 +629,8 @@ def checked_counts(include_test: bool = False) -> tuple[int, int]:
     has been resolved against what happened, and checkable once its first
     month has ended. Retired questions and blocked hazards are left out. These
     are exactly the sums of ``/v1/diagnostics/resolution_rates``, which the
-    Track record page reads, so the home page and Track record print the same
-    two numbers (Dec 2026 review: 639 on one, "658 of 841" on the other,
+    Track record page reads and ``/v1/performance/track_record`` returns, so the
+    home page and Track record print the same two numbers (Dec 2026 review: 639 on one, "658 of 841" on the other,
     because the home page counted questions with a score, a narrower set).
     """
     from pythia.api.routes.diagnostics import resolution_rates  # noqa: PLC0415
@@ -688,92 +649,6 @@ def checked_counts(include_test: bool = False) -> tuple[int, int]:
         for r in rows
     )
     return checked, checkable
-
-
-@router.get("/v1/performance/hazard_verdicts")
-@_heavy
-def performance_hazard_verdicts(include_test: bool = Query(False)):
-    """Per hazard, how Fred's published forecast has done against the
-    country's usual level (climatology), in one verdict word.
-
-    Paired: the published forecast of each scored question (the primary
-    aggregate map, ``pythia/primary_aggregate.py``) against
-    ``__ext_climatology`` on the (question, horizon) cells both scored, range
-    forecasts only (SPD Brier; never blended with the yes/no family). The
-    trend compares the newest ``VERDICT_RECENT_MONTHS`` forecast months with
-    the earlier ones. ``n_checked`` / ``n_checkable`` are ``checked_counts``:
-    the one definition the home page and Track record both print.
-    """
-    empty = {"n_checked": 0, "n_checkable": 0, "hazards": [], "score_type": "brier", "score_family": "spd"}
-    con = _con()
-    if not _table_exists(con, "scores") or not _table_exists(con, "questions"):
-        return empty
-    f = _score_filters(con, metric=None, track=None, include_test=include_test)
-    n_checked, n_checkable = checked_counts(include_test)
-
-    month_sql = _forecast_month_sql(con, include_test) or "NULL"
-    try:
-        from pythia.primary_aggregate import sql_chosen_model_cte  # noqa: PLC0415
-
-        track_expr = "_pq.track" if f["has_track"] else "NULL"
-        chosen = sql_chosen_model_cte("chosen", "sc", track_expr=track_expr)
-        rows = _rows_from_cursor(_execute(con, f"""
-            WITH sc AS (
-              SELECT s.question_id, s.horizon_m, s.model_name, s.value,
-                     UPPER(q.hazard_code) AS hazard_code, {month_sql} AS month
-              FROM scores s
-              JOIN questions q ON q.question_id = s.question_id
-              WHERE s.value IS NOT NULL AND s.model_name IS NOT NULL
-                AND s.score_type = 'brier'
-                AND UPPER(q.metric) <> 'EVENT_OCCURRENCE'
-                {f["metric_filter"]}{f["test_filter"]}{f["scored"]}{f["record"]}
-            ),
-            {chosen}
-            SELECT a.hazard_code, a.month, a.question_id,
-                   a.value AS model_value, b.value AS ref_value
-            FROM sc a
-            JOIN chosen c ON c.question_id = a.question_id AND c.chosen_model = a.model_name
-            JOIN sc b ON b.question_id = a.question_id AND b.horizon_m = a.horizon_m
-                     AND b.model_name = '{CLIMATOLOGY_MODEL}'
-            LIMIT 200000
-        """, f["params"] or None))
-    except Exception:  # noqa: BLE001 - additive; an empty card over a 500
-        logger.debug("hazard verdict pairs failed", exc_info=True)
-        rows = []
-
-    by_hz: Dict[str, List[Dict[str, Any]]] = {}
-    for r in rows:
-        by_hz.setdefault(str(r.get("hazard_code") or ""), []).append(r)
-
-    def _means(rs: List[Dict[str, Any]]):
-        if not rs:
-            return None, None, 0
-        m = sum(float(x["model_value"]) for x in rs) / len(rs)
-        c = sum(float(x["ref_value"]) for x in rs) / len(rs)
-        return m, c, len({x["question_id"] for x in rs})
-
-    hazards = []
-    for hz in VERDICT_HAZARDS:
-        rs = by_hz.get(hz, [])
-        m, c, nq = _means(rs)
-        skill = _skill(m, c)
-        months = sorted({x["month"] for x in rs if x.get("month")})
-        recent_set = set(months[-VERDICT_RECENT_MONTHS:]) if len(months) > VERDICT_RECENT_MONTHS else set()
-        rm, rc, rn = _means([x for x in rs if x.get("month") in recent_set])
-        em, ec, _ = _means([x for x in rs if x.get("month") and x["month"] not in recent_set])
-        recent_skill = _skill(rm, rc) if recent_set else None
-        earlier_skill = _skill(em, ec) if recent_set else None
-        hazards.append({
-            "hazard_code": hz,
-            "n_questions": nq,
-            "skill": skill,
-            "recent_skill": recent_skill,
-            "earlier_skill": earlier_skill,
-            "verdict": hazard_verdict(nq, skill, recent_skill, earlier_skill, rn),
-        })
-    return {"n_checked": n_checked, "n_checkable": n_checkable,
-            "hazards": hazards, "score_type": "brier",
-            "score_family": "spd", "min_questions": VERDICT_MIN_QUESTIONS}
 
 
 @router.get("/v1/performance/timeseries")

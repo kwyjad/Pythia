@@ -11,12 +11,11 @@ import DecisionBox from "../../components/DecisionBox";
 import { Term } from "../../components/InfoTooltip";
 import MiniTimeline, { TimelineLegend } from "../../components/MiniTimeline";
 import { GLOSSARY } from "../../lib/public_names";
-import { HAZARD_FILTER_LABELS, plainTitle } from "../../lib/plain_titles";
+import { plainTitle } from "../../lib/plain_titles";
 import { safeHref } from "../../lib/safe_href";
 import type {
   CountryOutlookRow,
   EntryChanges,
-  HazardVerdictsResponse,
   InterpreterAttentionEntry,
   InterpreterAttentionMapResponse,
   InterpreterReport,
@@ -31,6 +30,7 @@ import {
   monthLabel,
   againstUsualLevel,
 } from "../interpreter/lib";
+import { homeCardRows, type TrackRecordResponse } from "../../lib/track_record";
 import HomeMap from "./HomeMap";
 import { entryChangeLines, ratioLabel, windowLabel, withTest } from "./format";
 
@@ -40,7 +40,8 @@ export type HomeViewProps = {
   entryChanges?: EntryChanges | null;
   attentionMap: InterpreterAttentionMapResponse | null;
   outlookRows: CountryOutlookRow[];
-  verdicts: HazardVerdictsResponse | null;
+  /** /v1/performance/track_record: the Track record page's own response. */
+  trackRecord: TrackRecordResponse | null;
   reportPdfUrl: string | null;
   degraded: string[];
   reportPublishedButMissing?: boolean;
@@ -196,7 +197,7 @@ export default function HomeView({
   entryChanges = null,
   attentionMap,
   outlookRows,
-  verdicts,
+  trackRecord,
   reportPdfUrl,
   degraded,
   reportPublishedButMissing = false,
@@ -204,6 +205,7 @@ export default function HomeView({
   todayMonth = null,
 }: HomeViewProps) {
   const content = report ? report.content_resolved ?? report.content : null;
+  const cardRows = trackRecord ? homeCardRows(trackRecord.by_month ?? []) : [];
   // Generated from the list beside it when the API supplies the changes; the
   // model's prose only for an older API that does not.
   const generatedChanges = entryChangeLines(entryChanges);
@@ -386,28 +388,32 @@ export default function HomeView({
                 <h2 className="text-base font-semibold text-fred-primary">
                   How good have past forecasts been?
                 </h2>
-                {verdicts && verdicts.n_checked > 0 ? (
+                {trackRecord && (trackRecord.n_checked ?? 0) > 0 ? (
                   <>
                     <p className="text-sm text-fred-text">
                       <span className="text-2xl font-semibold text-fred-primary">
-                        {verdicts.n_checked.toLocaleString("en-GB")}
+                        {(trackRecord.n_checked ?? 0).toLocaleString("en-GB")}
                       </span>{" "}
-                      {verdicts.n_checkable
-                        ? `of ${verdicts.n_checkable.toLocaleString("en-GB")} forecasts whose first month has ended have been checked against what happened.`
+                      {trackRecord.n_checkable
+                        ? `of ${trackRecord.n_checkable.toLocaleString("en-GB")} forecasts whose first month has ended have been checked against what happened.`
                         : "forecasts checked against what happened."}{" "}
                       Compared with each country&apos;s{" "}
                       <Term term="usual_level">usual level</Term>:
                     </p>
-                    <ul className="space-y-1 text-sm">
-                      {verdicts.hazards.map((h) => (
-                        <li key={h.hazard_code} className="flex justify-between gap-3">
-                          <span className="text-fred-text">
-                            {HAZARD_FILTER_LABELS[h.hazard_code] ?? h.hazard_code}
-                          </span>
-                          <span className="font-medium text-fred-text">{h.verdict}</span>
-                        </li>
-                      ))}
-                    </ul>
+                    {cardRows.length ? (
+                      <ul className="space-y-1 text-sm">
+                        {cardRows.map((r) => (
+                          <li key={r.type.key} className="flex justify-between gap-3">
+                            <span className="text-fred-text">
+                              {r.type.label} <span className="text-fred-muted">({r.nQuestions})</span>
+                            </span>
+                            <span className="font-medium text-fred-text">{r.verdict}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-fred-muted">Too early to judge any kind of forecast.</p>
+                    )}
                   </>
                 ) : content.performance?.plain_summary ? (
                   <p className="text-sm text-fred-text">{content.performance.plain_summary}</p>
