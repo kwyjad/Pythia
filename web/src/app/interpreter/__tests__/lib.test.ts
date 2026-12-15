@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SCORE_GLOSSARY } from "../../../lib/score_glossary";
-import { NAV_LINKS } from "../../../components/Nav";
+import { MORE_LINKS, NAV_LINKS } from "../../../components/Nav";
 import type { InterpreterVersionRow } from "../../../lib/types";
 import {
   LEXICON_TABLE,
@@ -199,24 +199,25 @@ describe("run grouping for the selector", () => {
 
 describe("navigation", () => {
   it("is a single source of truth (no desktop/mobile duplicate lists)", () => {
-    const hrefs = NAV_LINKS.map((l) => l.href);
+    const hrefs = [...NAV_LINKS, ...MORE_LINKS].map((l) => l.href);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
-  it("links to the report under its full name", () => {
+  it("links to the report as this month's forecast", () => {
     const report = NAV_LINKS.find((l) => l.href === "/interpreter");
-    expect(report?.label).toBe("Fred's Monthly Forecast Report");
+    expect(report?.label).toBe("This month's forecast");
   });
 
   it("keeps every pre-existing destination", () => {
-    const hrefs = NAV_LINKS.map((l) => l.href);
+    const hrefs = [...NAV_LINKS, ...MORE_LINKS].map((l) => l.href);
     for (const href of [
       "/", "/interpreter", "/countries", "/hs-triage", "/questions",
-      "/resolver", "/sibyl", "/costs", "/performance", "/downloads", "/about",
+      "/resolver", "/sibyl", "/costs", "/performance", "/performance-analysis",
+      "/downloads", "/about",
     ]) {
       expect(hrefs).toContain(href);
     }
-    expect(NAV_LINKS.find((l) => l.label === "Substack")?.external).toBe(true);
+    expect(hrefs.some((h) => h.includes("substack"))).toBe(false);
   });
 });
 

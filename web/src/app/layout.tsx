@@ -3,6 +3,7 @@ import "../styles/globals.css";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 
+import Footer from "../components/Footer";
 import Nav from "../components/Nav";
 
 export const metadata: Metadata = {
@@ -17,11 +18,12 @@ type RootLayoutProps = {
 const RootLayout = ({ children }: RootLayoutProps) => {
   return (
     <html lang="en">
-      <body>
+      <body className="flex min-h-screen flex-col">
         <Suspense>
           <Nav />
         </Suspense>
-        <main>{children}</main>
+        <main className="flex-1">{children}</main>
+        <Footer />
         {process.env.NODE_ENV === "development" ? (
           <script
             dangerouslySetInnerHTML={{
