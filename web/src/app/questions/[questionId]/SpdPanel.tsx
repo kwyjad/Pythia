@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import SpdBarChart from "../../../components/SpdBarChart";
 import type { QuestionBundleResponse } from "../../../lib/types";
+import { forecasterName } from "../../../lib/public_names";
 import { dashboardModel } from "../../../lib/track_record";
 
 type SpdPanelProps = {
@@ -45,16 +46,17 @@ const addMonths = (ym: string | null | undefined, months: number): string | null
   return `${nextYear}-${String(nextMonth).padStart(2, "0")}`;
 };
 
+// Public names (lib/public_names.ts): ensemble_mean_v2 is "Fred's forecast",
+// ensemble_bayesmc_v2 "Weighted blend (BayesMC)".
 const getSourceLabel = (key: string) => {
   const lowered = key.toLowerCase();
+  const named = forecasterName(key);
+  if (named.isPublic) return named.label;
   if (lowered.includes("bayes")) {
-    return "Ensemble (BayesMC)";
+    return "Weighted blend (BayesMC)";
   }
-  if (lowered.includes("mean")) {
-    return "Ensemble (Mean)";
-  }
-  if (lowered === "ensemble") {
-    return "Ensemble";
+  if (lowered.includes("mean") || lowered === "ensemble") {
+    return "Fred's forecast";
   }
   return `Model: ${key}`;
 };
@@ -367,10 +369,10 @@ const SpdPanel = ({ bundle }: SpdPanelProps) => {
             />
             {metric.toUpperCase() === "FATALITIES"
               ? "Show 6-Month cumulative expected deaths"
-              : "Show 6-Month EIV (peak month)"}
+              : "Show the expected figure in the peak month"}
           </label>
           <div className="text-sm text-fred-text">
-            EIV: {numberFormatter.format(Math.round(eivMonth))}
+            Expected figure: {numberFormatter.format(Math.round(eivMonth))}
             {showTotalEiv
               ? ` • ${
                   metric.toUpperCase() === "FATALITIES"
@@ -426,7 +428,7 @@ const SpdPanel = ({ bundle }: SpdPanelProps) => {
                   );
                 })}
                 <tr className="font-semibold text-fred-secondary">
-                  <td className="py-2 pr-4">EIV</td>
+                  <td className="py-2 pr-4">Expected figure</td>
                   <td className="py-2 pr-4">—</td>
                   <td className="py-2 pr-4">—</td>
                   <td className="py-2">

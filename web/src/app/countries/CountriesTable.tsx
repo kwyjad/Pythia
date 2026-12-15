@@ -55,7 +55,12 @@ export default function CountriesTable({ rows }: CountriesTableProps) {
         key: "highest_rc_score",
         label: (
           <span className="inline-flex items-center gap-1">
-            Highest RC Score <InfoTooltip text={rcTooltip} />
+            Strongest break check{" "}
+            <InfoTooltip
+              label="the break-check score"
+              plain="The strongest break-check result across this country's hazards in the latest scan: how likely and how large a break from the usual pattern looks."
+              technical={rcTooltip}
+            />
           </span>
         ),
         headerClassName: "text-right",

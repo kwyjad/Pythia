@@ -876,15 +876,15 @@ const SibylClient = ({
               </th>
               {sortHeader(
                 "js_divergence_vs_standard",
-                "JSD vs standard",
+                "Difference from main forecast",
                 TOOLTIP_JSD_STANDARD,
               )}
               {sortHeader(
                 "js_divergence_inter_trial",
-                "Inter-trial JSD",
+                "Disagreement between trials",
                 TOOLTIP_JSD_INTER_TRIAL,
               )}
-              {sortHeader("volatility_score", "Volatility", TOOLTIP_VOLATILITY)}
+              {sortHeader("volatility_score", "Break score", TOOLTIP_VOLATILITY)}
               {sortHeader("cost_usd", "Cost")}
             </tr>
           </thead>

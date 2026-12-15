@@ -81,7 +81,7 @@ describe("RiskIndexPanel", () => {
     ).not.toBeDisabled();
     expect(
       screen.getByRole("option", {
-        name: "Fatalities (per capita)",
+        name: "Conflict deaths (per capita)",
       })
     ).not.toBeDisabled();
   });

@@ -22,13 +22,13 @@ import RunSummaryView from "./RunSummaryView";
 
 const VIEW_OPTIONS: Array<{ value: RiskView; label: string }> = [
   { value: "ALL_METRICS_SUMMARY", label: "All metrics (summary)" },
-  { value: "PA_EIV", label: "People affected (absolute)" },
+  { value: "PA_EIV", label: "People affected (number)" },
   { value: "PA_PC", label: "People affected (per capita)" },
-  { value: "FATALITIES_EIV", label: "Fatalities (absolute)" },
-  { value: "FATALITIES_PC", label: "Fatalities (per capita)" },
-  { value: "EVENT_OCCURRENCE", label: "Event probability" },
-  { value: "PHASE3PLUS_EIV", label: "Phase 3+ population (absolute)" },
-  { value: "PHASE3PLUS_PC", label: "Phase 3+ (% of population)" },
+  { value: "FATALITIES_EIV", label: "Conflict deaths (number)" },
+  { value: "FATALITIES_PC", label: "Conflict deaths (per capita)" },
+  { value: "EVENT_OCCURRENCE", label: "Chance of a disaster alert" },
+  { value: "PHASE3PLUS_EIV", label: "People in crisis-level hunger (number)" },
+  { value: "PHASE3PLUS_PC", label: "People in crisis-level hunger (% of population)" },
 ];
 
 type RiskIndexPanelProps = {

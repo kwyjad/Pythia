@@ -59,12 +59,27 @@ const formatScore = (value: number | null) =>
 const formatDirection = (value: string | null | undefined) =>
   value == null || value === "" ? "—" : value;
 
-const RC_PROB_TOOLTIP =
-  "Likelihood (0–1) that an out-of-pattern shift occurs in the 1–6 month window.";
-const RC_DIR_TOOLTIP = "Direction of change: up/down/mixed/unclear.";
-const RC_MAG_TOOLTIP =
-  "Conditional impact size (0–1) if the shift occurs.";
-const RC_SCORE_TOOLTIP = "Probability × magnitude (0–1).";
+// Each break-check column carries a plain and a technical explanation.
+const RC_PROB_TIP = {
+  label: "break chance",
+  plain: "How likely the model thinks it is that the next six months break from the usual pattern (0 to 1).",
+  technical: "Regime-change likelihood (0–1) that an out-of-pattern shift occurs in the 1–6 month window.",
+};
+const RC_DIR_TIP = {
+  label: "break direction",
+  plain: "Which way a break would go: up (worse), down (better), mixed or unclear.",
+  technical: "Regime-change direction: up / down / mixed / unclear.",
+};
+const RC_MAG_TIP = {
+  label: "break size",
+  plain: "How large a break would be if it happened (0 to 1).",
+  technical: "Regime-change magnitude (0–1), conditional on the shift occurring.",
+};
+const RC_SCORE_TIP = {
+  label: "break score",
+  plain: "Chance times size: the higher it is, the more the break check flags the hazard.",
+  technical: "RC score = likelihood × magnitude (0–1); the RC level (0–3) is set by likelihood thresholds.",
+};
 
 const monthNames = [
   "January",
@@ -223,7 +238,7 @@ export default function HsTriageClient({
     () => [
       {
         key: "triage_date",
-        label: "Triage Date",
+        label: "Scan date",
         headerClassName: "text-xs uppercase tracking-wide",
         cellClassName: "text-xs truncate",
         render: (row) => row.triage_date ?? "",
@@ -231,14 +246,14 @@ export default function HsTriageClient({
       },
       {
         key: "run_id",
-        label: "Run ID",
+        label: "Run",
         headerClassName: "text-xs uppercase tracking-wide",
         cellClassName: "text-xs truncate",
         render: (row) => row.run_id,
       },
       {
         key: "iso3",
-        label: "ISO3",
+        label: "Code",
         headerClassName: "text-xs uppercase tracking-wide",
         cellClassName: "text-xs font-semibold truncate",
         render: (row) => row.iso3,
@@ -252,35 +267,35 @@ export default function HsTriageClient({
       },
       {
         key: "hazard_code",
-        label: "Hazard Code",
+        label: "Hazard code",
         headerClassName: "text-xs uppercase tracking-wide",
         cellClassName: "text-xs truncate",
         render: (row) => row.hazard_code ?? "",
       },
       {
         key: "hazard_label",
-        label: "Hazard Label",
+        label: "Hazard",
         headerClassName: "text-xs uppercase tracking-wide",
         cellClassName: "text-xs truncate",
         render: (row) => row.hazard_label ?? "",
       },
       {
         key: "triage_tier",
-        label: "Triage Tier",
+        label: "Triage level",
         headerClassName: "text-xs uppercase tracking-wide",
         cellClassName: "text-xs truncate",
         render: (row) => row.triage_tier ?? "",
       },
       {
         key: "triage_model",
-        label: "Triage Model",
+        label: "Model",
         headerClassName: "text-xs uppercase tracking-wide",
         cellClassName: "text-xs truncate",
         render: (row) => row.triage_model ?? "",
       },
       {
         key: "triage_score_1",
-        label: "Score 1",
+        label: "Triage score 1",
         headerClassName: "text-xs uppercase tracking-wide text-right",
         cellClassName: "text-xs tabular-nums text-right",
         render: (row) => formatScore(row.triage_score_1),
@@ -288,7 +303,7 @@ export default function HsTriageClient({
       },
       {
         key: "triage_score_2",
-        label: "Score 2",
+        label: "Triage score 2",
         headerClassName: "text-xs uppercase tracking-wide text-right",
         cellClassName: "text-xs tabular-nums text-right",
         render: (row) => formatScore(row.triage_score_2),
@@ -296,7 +311,7 @@ export default function HsTriageClient({
       },
       {
         key: "triage_score_avg",
-        label: "Score Avg",
+        label: "Triage score (average)",
         headerClassName: "text-xs uppercase tracking-wide text-right",
         cellClassName: "text-xs tabular-nums text-right",
         render: (row) => formatScore(row.triage_score_avg),
@@ -307,7 +322,7 @@ export default function HsTriageClient({
         key: "regime_change_likelihood",
         label: (
           <span className="inline-flex items-center gap-1">
-            RC Prob <InfoTooltip text={RC_PROB_TOOLTIP} />
+            Break chance <InfoTooltip {...RC_PROB_TIP} />
           </span>
         ),
         headerClassName: "text-xs uppercase tracking-wide text-right",
@@ -319,7 +334,7 @@ export default function HsTriageClient({
         key: "regime_change_direction",
         label: (
           <span className="inline-flex items-center gap-1">
-            RC Dir <InfoTooltip text={RC_DIR_TOOLTIP} />
+            Break direction <InfoTooltip {...RC_DIR_TIP} />
           </span>
         ),
         headerClassName: "text-xs uppercase tracking-wide",
@@ -331,7 +346,7 @@ export default function HsTriageClient({
         key: "regime_change_magnitude",
         label: (
           <span className="inline-flex items-center gap-1">
-            RC Mag <InfoTooltip text={RC_MAG_TOOLTIP} />
+            Break size <InfoTooltip {...RC_MAG_TIP} />
           </span>
         ),
         headerClassName: "text-xs uppercase tracking-wide text-right",
@@ -343,7 +358,7 @@ export default function HsTriageClient({
         key: "regime_change_score",
         label: (
           <span className="inline-flex items-center gap-1">
-            RC Score <InfoTooltip text={RC_SCORE_TOOLTIP} />
+            Break score <InfoTooltip {...RC_SCORE_TIP} />
           </span>
         ),
         headerClassName: "text-xs uppercase tracking-wide text-right",
@@ -355,8 +370,7 @@ export default function HsTriageClient({
         key: "track",
         label: (
           <span className="inline-flex items-center gap-1">
-            Track{" "}
-            <InfoTooltip text="Track 1: full ensemble forecast (RC L1+). Track 2: single-model forecast." />
+            Track <InfoTooltip term="track1" />
           </span>
         ),
         headerClassName: "text-xs uppercase tracking-wide text-right",
@@ -372,7 +386,7 @@ export default function HsTriageClient({
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs text-fred-text">
-          Triage month
+          Scan month
           <select
             className="rounded border border-fred-secondary bg-fred-surface px-2 py-1 text-xs text-fred-text"
             value={selectedMonth}
@@ -393,7 +407,7 @@ export default function HsTriageClient({
           </span>
         </label>
         <label className="flex flex-col gap-1 text-xs text-fred-text">
-          ISO3
+          Country code
           <input
             className="w-[10ch] rounded border border-fred-secondary bg-fred-surface px-2 py-1 text-xs text-fred-text"
             placeholder="e.g. UKR"

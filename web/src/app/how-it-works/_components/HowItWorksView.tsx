@@ -65,6 +65,9 @@ export function figuresFrom(
   return figures;
 }
 
+const capitalise = (t: string | undefined) =>
+  t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}` : "";
+
 const CYCLE_COLUMNS = [
   { when: "11th of the month", title: "Check past forecasts", color: "#156082" },
   { when: "13th", title: "Make new forecasts", color: "#80350E" },
@@ -103,9 +106,10 @@ const STEPS: { title: string; text: ReactNode; href: string; linkText: string }[
     title: "Triage",
     text: (
       <>
-        Another model scores how serious each hazard is now (
-        <Term term="triage">triage</Term>). Flagged or serious hazards become
-        forecast questions; the rest are not forecast.
+        Another model gives each hazard a{" "}
+        <Term term="triage">triage</Term> score for how serious it is now.
+        Flagged or serious hazards become forecast questions; the rest are not
+        forecast.
       </>
     ),
     href: SYSTEM_PAGES.scan,
@@ -115,10 +119,9 @@ const STEPS: { title: string; text: ReactNode; href: string; linkText: string }[
     title: "Forecast",
     text: (
       <>
-        A panel of five AI models forecasts the flagged questions (
-        <Term term="track1">Track 1</Term>); a single model forecasts the
-        others. Each gives the chance of each range of impact, month by month,
-        for six months.
+        A <Term term="track1">full panel</Term> of five AI models forecasts the
+        flagged questions; a single model forecasts the others. Each gives the
+        chance of each range of impact, month by month, for six months.
       </>
     ),
     href: SYSTEM_PAGES.latestRun,
@@ -129,8 +132,8 @@ const STEPS: { title: string; text: ReactNode; href: string; linkText: string }[
     text: (
       <>
         The panel&apos;s answers are averaged into one forecast. For conflict
-        deaths that average is blended with the country&apos;s own history of
-        monthly deaths (<Term term="blended">blended with history</Term>).
+        deaths that average is <Term term="blended">blended</Term> with the
+        country&apos;s own history of monthly deaths.
       </>
     ),
     href: "/track-record",
@@ -284,7 +287,7 @@ export default function HowItWorksView({
                 {col.when}
               </p>
               <h3 className="mt-1 text-lg font-semibold text-fred-text">{col.title}</h3>
-              <p className="mt-2 text-sm text-fred-text">{cycle[i]?.text || CYCLE_FALLBACK[i]}</p>
+              <p className="mt-2 text-sm text-fred-text">{capitalise(cycle[i]?.text) || CYCLE_FALLBACK[i]}</p>
             </li>
           ))}
         </ol>
@@ -321,7 +324,7 @@ export default function HowItWorksView({
         </h2>
         {forecastRows.length > 0 ? (
           <div className="overflow-x-auto rounded-lg border border-fred-border bg-fred-surface shadow-fredCard">
-            <table className="text-left text-sm">
+            <table className="min-w-[640px] text-left text-sm">
               <thead>
                 <tr>
                   <th scope="col" className="px-4 py-2 font-semibold text-fred-text">Forecast</th>

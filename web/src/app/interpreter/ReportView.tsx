@@ -202,7 +202,7 @@ export default function ReportView({
           ) : null}
           {performance.track_comparison ? (
             <div>
-              <h3 className="text-lg font-semibold text-fred-primary">Track 1 vs Track 2</h3>
+              <h3 className="text-lg font-semibold text-fred-primary">Full panel against single model</h3>
               <p className="text-sm text-fred-text">{performance.track_comparison}</p>
             </div>
           ) : null}

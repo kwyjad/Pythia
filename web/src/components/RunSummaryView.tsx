@@ -74,8 +74,12 @@ function KpiRow({ data }: Props) {
       <KpiCard
         label={
           <span className="inline-flex items-center gap-1">
-            Ensemble models
-            <InfoTooltip text="Distinct LLM models that produced forecasts for Track 1 (full ensemble) questions. Expected count is from the ensemble configuration." />
+            Full panel models
+            <InfoTooltip
+              label="full panel models"
+              plain="How many of the panel's AI models produced forecasts, out of how many should have."
+              technical="Distinct LLM models that produced forecasts for Track 1 (full ensemble) questions. Expected count is from the ensemble configuration."
+            />
           </span>
         }
         value={`${data.ensemble.ok} / ${data.ensemble.expected}`}
@@ -92,7 +96,7 @@ function KpiRow({ data }: Props) {
         }
       />
       <KpiCard
-        label="LLM errors"
+        label="Model errors"
         value={
           <span>
             {data.llm_health.errors}
@@ -277,14 +281,14 @@ function RcAssessment({ data }: Props) {
   const l1Plus = rc.levels.L1 + rc.levels.L2 + rc.levels.L3;
 
   return (
-    <Section title="Regime change assessment">
+    <Section title="Break check">
       <p className="mb-3 text-xs text-fred-muted">
-        Regime Change (RC) measures how much a country/hazard pair is expected to
-        deviate from its historical base rate. Each pair is scored on likelihood
-        and magnitude to produce an RC level. L1+ pairs are promoted to Track 1
-        (full LLM ensemble forecast); L0 pairs go to Track 2 (single model
-        forecast). Higher RC levels indicate greater expected deviation from
-        normal conditions.
+        The break check asks, for each country and hazard, whether the coming
+        months may break from the usual pattern, and gives a level from 0 (no
+        break expected) to 3. Flagged pairs (level 1 or higher) go to the full
+        panel of models (Track 1); the rest can go to a single model (Track 2).
+        Technically this is the regime-change (RC) assessment: likelihood
+        times magnitude.
       </p>
       <RcBar levels={rc.levels} />
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-fred-muted">
@@ -297,7 +301,11 @@ function RcAssessment({ data }: Props) {
                 · {rc.countries_by_level[key]}{" "}
                 <span className="inline-flex items-center gap-0.5">
                   countries
-                  <InfoTooltip text={`Countries whose highest RC level across all hazards is ${key}.`} />
+                  <InfoTooltip
+                    label="countries at this level"
+                    plain={`Countries whose strongest break-check level across all hazards is ${key}.`}
+                    technical={`Countries whose highest RC level across all hazards is ${key}.`}
+                  />
                 </span>
               </span>
             )}
@@ -307,9 +315,9 @@ function RcAssessment({ data }: Props) {
       <p className="mt-2 text-xs text-fred-muted">
         {rc.total_assessed.toLocaleString()} country/hazard pairs assessed
         {" · "}
-        {l1Plus} RC-promoted to Track 1
+        {l1Plus} flagged and sent to the full panel
         {" · "}
-        L1+ rate: {(rc.l1_plus_rate * 100).toFixed(1)}%
+        Flagged: {(rc.l1_plus_rate * 100).toFixed(1)}%
       </p>
       <RcHazardTable rows={rc.by_hazard} />
     </Section>
@@ -380,11 +388,11 @@ function TrackSplit({ data }: Props) {
   const t = data.tracks;
 
   return (
-    <Section title="Track split">
+    <Section title="Full panel and single model">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-lg border border-fred-primary/30 bg-fred-primary/5 p-4">
           <div className="text-xs font-semibold uppercase tracking-wide text-fred-primary">
-            Track 1 — full ensemble forecast
+            Full panel (Track 1)
           </div>
           <div className="mt-1 text-2xl font-bold text-fred-primary">
             {t.track1.questions} questions
@@ -395,7 +403,7 @@ function TrackSplit({ data }: Props) {
         </div>
         <div className="rounded-lg border border-fred-secondary/30 bg-fred-secondary/5 p-4">
           <div className="text-xs font-semibold uppercase tracking-wide text-fred-secondary">
-            Track 2 — single model forecast
+            Single model (Track 2)
           </div>
           <div className="mt-1 text-2xl font-bold text-fred-secondary">
             {t.track2.questions} questions
@@ -417,7 +425,7 @@ function SibylSection({ data }: Props) {
   }
 
   return (
-    <Section title="Sibyl — deep-research track">
+    <Section title="Deep research (Sibyl)">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/5 p-4">
           <div className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
@@ -479,7 +487,7 @@ function PerformanceSection({ data }: Props) {
   const fmtScore = (v: number | null) => (v != null ? v.toFixed(3) : "—");
 
   return (
-    <Section title="Performance">
+    <Section title="Track record so far">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-fred-secondary/70 bg-fred-bg p-3">
           <div className="text-xs uppercase tracking-wide text-fred-muted">

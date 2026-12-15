@@ -798,8 +798,8 @@ type TrackFilter = "all" | "1" | "2";
 
 const TRACK_OPTIONS: { value: TrackFilter; label: string }[] = [
   { value: "all", label: "Tracks 1 and 2" },
-  { value: "1", label: "Track 1" },
-  { value: "2", label: "Track 2" },
+  { value: "1", label: "Full panel (Track 1)" },
+  { value: "2", label: "Single model (Track 2)" },
 ];
 
 const emptyTables = { summary: [] as CostsRow[], by_model: [] as CostsRow[], by_phase: [] as CostsRow[] };

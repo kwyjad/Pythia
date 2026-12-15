@@ -1122,7 +1122,7 @@ export default function RiskIndexMap({
               <span>{item.label}</span>
             </div>
           ))}
-          <div className="mt-0.5 text-[10px] text-fred-muted">Circle size indicates EIV</div>
+          <div className="mt-0.5 text-[10px] text-fred-muted">Circle size shows the expected figure</div>
         </div>
       </div>
       )}

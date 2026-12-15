@@ -7,11 +7,17 @@ import type { CountriesRow, RiskIndexRow } from "../lib/types";
 import InfoTooltip from "./InfoTooltip";
 import SortableTable, { SortableColumn } from "./SortableTable";
 
+const EIV_PLAIN =
+  "The number of people (or deaths) the forecast expects in a month: each range's chance times a typical figure for it, added up. The total is the worst month of the six.";
 const EIV_TOOLTIP =
-  "EIV = sum over buckets of p(bucket) × centroid(bucket). Monthly values use surge aggregation across hazards (max hazard + 10% of the remainder) and Total is the worst month across months 1–6. 6-month Total = peak month (duration D is recorded but not applied yet).";
+  "Expected impact value (EIV) = sum over buckets of p(bucket) × centroid(bucket). Monthly values use surge aggregation across hazards (max hazard + 10% of the remainder) and Total is the worst month across months 1–6. 6-month Total = peak month (duration D is recorded but not applied yet).";
+const PER_CAPITA_PLAIN =
+  "The expected figure as a share of the country's population, so small and large countries can be compared.";
 const PER_CAPITA_TOOLTIP =
   "Per-capita = surge-adjusted EIV ÷ population. Displayed as percent of population (worst month across months 1–6). 6-month Total = peak month (duration D is recorded but not applied yet).";
 const POPULATION_TOOLTIP = "Population missing for this country in the current snapshot.";
+const RC_SCORE_PLAIN =
+  "The strongest break-check result across this country's hazards in the latest scan: how likely and how large a break from the usual pattern looks.";
 const RC_SCORE_TOOLTIP =
   "Highest RC score (probability × magnitude) across hazards for the latest HS run.";
 
@@ -56,14 +62,14 @@ type RiskIndexTableProps = {
 const renderEivHeader = (label: string) => (
   <span className="inline-flex items-center gap-1">
     {label}
-    <InfoTooltip text={EIV_TOOLTIP} />
+    <InfoTooltip label="the expected figure" plain={EIV_PLAIN} technical={EIV_TOOLTIP} />
   </span>
 );
 
 const renderPerCapitaHeader = (label: string) => (
   <span className="inline-flex items-center gap-1">
     {label}
-    <InfoTooltip text={PER_CAPITA_TOOLTIP} />
+    <InfoTooltip label="the per-capita figure" plain={PER_CAPITA_PLAIN} technical={PER_CAPITA_TOOLTIP} />
   </span>
 );
 
@@ -93,10 +99,10 @@ export default function RiskIndexTable({
   const totalLabel = isBinary
     ? "Peak event probability"
     : metricUpper === "FATALITIES"
-      ? "6-Month cumulative expected deaths"
+      ? "Expected deaths over six months"
       : metricUpper === "PHASE3PLUS_IN_NEED"
-        ? "6-Month Phase 3+ (Peak Month)"
-        : "6-Month EIV (Peak Month)";
+        ? "People in crisis-level hunger (peak month)"
+        : "Expected figure (peak month)";
   const endMonth = parseTargetMonth(targetMonth);
   const baseMonth = endMonth ? addMonthsUTC(endMonth, -5) : null;
   const monthLabel = (index: number) =>
@@ -126,7 +132,7 @@ export default function RiskIndexTable({
   };
 
   const columns = useMemo<Array<SortableColumn<RiskIndexRow>>>(() => {
-    const eivColLabel = isBinary ? "P(event)" : "EIV";
+    const eivColLabel = isBinary ? "chance of alert" : "expected";
     const formatValue = isBinary ? formatProbability : formatNumber;
     const eivColumns: Array<SortableColumn<RiskIndexRow>> = [
       {
@@ -289,7 +295,8 @@ export default function RiskIndexTable({
         key: "highest_rc_score",
         label: (
           <span className="inline-flex items-center gap-1">
-            Highest RC Score <InfoTooltip text={RC_SCORE_TOOLTIP} />
+            Strongest break check{" "}
+            <InfoTooltip label="the break-check score" plain={RC_SCORE_PLAIN} technical={RC_SCORE_TOOLTIP} />
           </span>
         ),
         headerClassName: "w-32 text-right",
