@@ -141,6 +141,8 @@ def test_a_refusal_is_waited_out_and_the_month_asked_again(monkeypatch):
     answers = iter([(400, "Exceeding allowed transaction limit."), (400, "Invalid MAP_KEY.")])
 
     def get(url, timeout):
+        if "mapkey_status" in url:
+            return 200, '{"transaction_limit": 5000, "current_transactions": 10}'
         return next(answers, (200, "latitude,longitude,acq_date\n"))
 
     rep = es.fetch(con, since="2024-03", sources=["firms"], today=date(2024, 4, 15), countries=["SDN"], get=get)
@@ -158,6 +160,8 @@ def test_refusals_in_a_row_stop_the_run_and_leave_the_month_unread(monkeypatch):
     n = []
 
     def get(url, timeout):
+        if "mapkey_status" in url:
+            return 200, '{"transaction_limit": 5000, "current_transactions": 10}'
         n.append(url)
         return 400, "Invalid MAP_KEY."
 
@@ -281,3 +285,29 @@ def test_a_signal_is_judged_only_in_months_the_pool_also_covers():
         assert list(sig._months_for(frame, "x", "onset", "all")) == ["2019-01"]
     finally:
         sig.value_of, sig.at_risk = orig_vo, orig_ar
+
+
+def test_the_pacer_waits_while_firms_says_the_key_is_near_its_limit(monkeypatch):
+    """FIRMS weighs a request by more than one transaction, so the pacer reads
+    FIRMS's own count and waits while it is within the margin of the limit."""
+    slept = []
+    monkeypatch.setattr(es, "_sleep", lambda s: slept.append(s))
+    counts = iter([4900, 4700, 1200])
+
+    def get(url, timeout):
+        assert "mapkey_status" in url and "MAP_KEY=K" in url
+        return 200, '{"transaction_limit": 5000, "current_transactions": %d}' % next(counts)
+
+    pacer = es.FirmsPacer(key="K", get=get, every=20)
+    pacer.before_request()
+    assert slept == [es.FIRMS_STATUS_WAIT_SEC] * 2 and pacer.status_checks == 3
+    for _ in range(19):
+        pacer.before_request()  # no status read until the 21st request
+    assert pacer.status_checks == 3
+
+
+def test_an_unreadable_key_status_does_not_stop_the_fetch(monkeypatch):
+    monkeypatch.setattr(es, "_sleep", lambda s: None)
+    pacer = es.FirmsPacer(key="K", get=lambda u, t: (503, "busy"))
+    pacer.before_request()
+    assert pacer.status_unreadable == 1 and pacer.waited_sec == 0

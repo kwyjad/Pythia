@@ -1008,3 +1008,10 @@ kept asking, every refused request counted against the limit, and the
 minutes, waits out a refusal and asks the same month again, and stops the
 run after three refusals in a row. No figure in this document changes: the
 FIRMS history is not yet long enough to score.
+
+The third run (49555989977) read 771 country-months and lost none, but FIRMS
+refused the key seven times and the run spent 66 of its 120 minutes waiting.
+The refusals came after about 740 five-day requests each, so FIRMS counts a
+request as more than one transaction. The pacer now reads FIRMS's own
+transaction count every 20 requests and waits while the key is within 600 of
+its limit.

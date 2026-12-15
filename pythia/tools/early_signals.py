@@ -106,6 +106,14 @@ FIRMS_PAUSE_SEC = 0.15
 #: window of FIRMS_WINDOW_SEC, and a refusal is waited out, never repeated.
 FIRMS_TX_PER_WINDOW = 4000
 FIRMS_WINDOW_SEC = 600.0
+#: FIRMS weighs a request by more than one transaction (the third backfill,
+#: 15 Dec 2026, was refused after about 740 five-day requests at a time), so
+#: the pacer also asks FIRMS's own count every FIRMS_STATUS_EVERY requests and
+#: waits while it is within FIRMS_STATUS_MARGIN of the limit.
+FIRMS_STATUS_API = "https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/"
+FIRMS_STATUS_EVERY = 20
+FIRMS_STATUS_MARGIN = 600
+FIRMS_STATUS_WAIT_SEC = 60.0
 #: Wait after a refusal, then ask the same country-month again; this many
 #: refusals in a row with no request served stop the run, named.
 FIRMS_REFUSAL_WAIT_SEC = 660.0
@@ -367,15 +375,54 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
-class FirmsPacer:
-    """Keeps requests below `limit` in any `window` seconds."""
+def firms_key_status(key: str, get: Optional[GetFn] = None) -> Optional[Tuple[int, int]]:
+    """(current_transactions, transaction_limit) from FIRMS, or None when the
+    answer cannot be read."""
+    get = get or _default_get
+    try:
+        status, body = get(f"{FIRMS_STATUS_API}?MAP_KEY={key}", 30.0)
+        if status != 200:
+            return None
+        data = json.loads(body)
+        cur, lim = data.get("current_transactions"), data.get("transaction_limit")
+        if cur is None or lim is None:
+            return None
+        return int(cur), int(lim)
+    except Exception:  # noqa: BLE001
+        return None
 
-    def __init__(self, limit: int = FIRMS_TX_PER_WINDOW, window: float = FIRMS_WINDOW_SEC):
+
+class FirmsPacer:
+    """Keeps requests below `limit` in any `window` seconds and, given a key,
+    keeps FIRMS's own transaction count clear of its limit."""
+
+    def __init__(self, limit: int = FIRMS_TX_PER_WINDOW, window: float = FIRMS_WINDOW_SEC,
+                 key: str = "", get: Optional[GetFn] = None, every: int = FIRMS_STATUS_EVERY):
         self.limit, self.window = int(limit), float(window)
         self.sent: List[float] = []
         self.waited_sec = 0.0
+        self.key, self.get, self.every = key, get, max(1, int(every))
+        self.n = 0
+        self.status_checks = 0
+        self.status_unreadable = 0
+
+    def _check_status(self) -> None:
+        for _ in range(int(self.window // FIRMS_STATUS_WAIT_SEC) + 2):
+            st = firms_key_status(self.key, self.get)
+            self.status_checks += 1
+            if st is None:
+                self.status_unreadable += 1
+                return
+            cur, lim = st
+            if cur < lim - FIRMS_STATUS_MARGIN:
+                return
+            _sleep(FIRMS_STATUS_WAIT_SEC)
+            self.waited_sec += FIRMS_STATUS_WAIT_SEC
 
     def before_request(self) -> None:
+        if self.key and self.n % self.every == 0:
+            self._check_status()
+        self.n += 1
         now = _now()
         self.sent = [t for t in self.sent if now - t < self.window]
         if len(self.sent) >= self.limit:
@@ -567,7 +614,7 @@ def fetch(con, *, since: Optional[str] = None, sources: Sequence[str] = ("relief
                     months.append(ym)
                     ym = _ym_add(ym, 1)
                 n_read = n_failed = n_no_cells = 0
-                pacer = FirmsPacer()
+                pacer = FirmsPacer(key=key, get=get)
                 refusals: Dict[str, int] = {}
                 consecutive = 0
                 # Newest months first: a budget-capped backfill reaches the
@@ -618,7 +665,9 @@ def fetch(con, *, since: Optional[str] = None, sources: Sequence[str] = ("relief
                         break
                 report["firms"][src] = {"first_month": first, "months_read": n_read, "months_not_read": n_failed,
                                         "country_months_without_conflict_cells": n_no_cells,
-                                        "refusals": refusals, "waited_sec": round(pacer.waited_sec)}
+                                        "refusals": refusals, "waited_sec": round(pacer.waited_sec),
+                                        "status_checks": pacer.status_checks,
+                                        "status_unreadable": pacer.status_unreadable}
                 if report["stopped_by"]:
                     break
     return report
