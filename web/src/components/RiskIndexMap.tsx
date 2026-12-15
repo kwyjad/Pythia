@@ -1101,7 +1101,7 @@ export default function RiskIndexMap({
   return (
     <div className="relative w-full rounded-lg border border-fred-secondary bg-fred-bg p-4">
       {svgWarnings.length ? (
-        <div className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           {svgWarnings.map((warning) => (
             <div key={warning}>{warning}</div>
           ))}
@@ -1127,7 +1127,7 @@ export default function RiskIndexMap({
         ) : null}
       </div>
       {legendItems ? (
-        <div className="absolute bottom-3 right-3 rounded-md border border-fred-secondary bg-fred-surface/90 px-3 py-2 text-[11px] text-fred-text shadow-fredCard sm:text-xs">
+        <div className="absolute bottom-3 right-3 rounded-md border border-fred-secondary bg-fred-surface/90 px-3 py-2 text-xs text-fred-text shadow-fredCard sm:text-[13px]">
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-1">
             {withNotForecastEntry(legendItems).map((item) => (
               <div key={item.label} className="flex items-center gap-2">
@@ -1141,7 +1141,7 @@ export default function RiskIndexMap({
           </div>
         </div>
       ) : (
-      <div className="absolute bottom-3 right-3 rounded-md border border-fred-secondary bg-fred-surface/90 px-3 py-2 text-[11px] text-fred-text shadow-fredCard sm:text-xs">
+      <div className="absolute bottom-3 right-3 rounded-md border border-fred-secondary bg-fred-surface/90 px-3 py-2 text-xs text-fred-text shadow-fredCard sm:text-[13px]">
         <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-1">
           {(isBinary
             ? [
@@ -1193,7 +1193,7 @@ export default function RiskIndexMap({
           {debugInfo.autoFitApplied &&
           debugInfo.coverageW !== null &&
           debugInfo.coverageH !== null ? (
-            <div className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               Map geometry occupies only{" "}
               {(debugInfo.coverageW * 100).toFixed(1)}%×
               {(debugInfo.coverageH * 100).toFixed(1)}% of viewBox; auto-fit

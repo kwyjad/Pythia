@@ -456,7 +456,7 @@ export default function RiskIndexPanel({
                 Metric {metric} • {targetMonth ?? "latest"}
               </div>
               {runMonthFallback ? (
-                <div className="text-amber-300">
+                <div className="text-amber-900">
                   No forecasts found for selected run month; showing latest
                   available month instead.
                 </div>
@@ -503,7 +503,7 @@ export default function RiskIndexPanel({
                   Coverage
                 </div>
                 {kpiError ? (
-                  <div className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+                  <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
                     {kpiError}
                   </div>
                 ) : null}

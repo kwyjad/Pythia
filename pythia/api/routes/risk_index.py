@@ -39,7 +39,8 @@ router = APIRouter()
 
 def _chosen_model_cte(name: str, source: str, *, metric_literal: str | None = None) -> str:
     """One aggregate per question by the primary map (pythia/primary_aggregate.py):
-    bayesmc, else mean, else track2_flash, unless an override names another;
+    its default chain (the simple mean first since 15 Dec 2026), unless a
+    stamp or an override names another;
     never ``sibyl`` or an anchored shadow by accident of spelling."""
     from pythia.primary_aggregate import sql_chosen_model_cte
 
@@ -109,7 +110,8 @@ def _get_risk_index_binary(
     else:
         bucket_filter = f"AND fe.{bucket_col} = 1"
 
-    # Model selection CTE (prefer ensemble_bayesmc_v2 > ensemble_mean_v2)
+    # Model selection CTE: the primary map (pythia/primary_aggregate.py)
+    # chooses one aggregate per question; see _chosen_model_cte.
     model_cte = ""
     from_alias = "fe"
     if model_name_available:

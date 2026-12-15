@@ -156,3 +156,103 @@ def test_planning_sentences_are_stamped_from_the_pack() -> None:
     ]}
     _stamp_lead_times(content, {"extras": {"planning_sentences": {"Q1": "Plan against about 3 million.", "Q2": "x"}}})
     assert [e["planning_sentence"] for e in content["attention"]] == ["Plan against about 3 million.", "kept"]
+
+
+def _flag_reports_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Stored reports for Sudan hunger as the Dec 2026 release held them:
+    August once, September and October twice (the 1st and the 15th/13th),
+    November and December once. One unrelated flag on Afghanistan only in
+    the newest two."""
+    import json
+
+    db_path = tmp_path / "flags.duckdb"
+    _make_db(db_path)
+    con = duckdb.connect(str(db_path))
+    con.execute("DELETE FROM interpretations")
+    sdn = {"iso3": "SDN", "hazard_code": "DR", "metric": "PHASE3PLUS_IN_NEED"}
+    afg = {"iso3": "AFG", "hazard_code": "DR", "metric": "PHASE3PLUS_IN_NEED"}
+    runs = [
+        ("fc_a", "hs_20260801T025754", "2026-08-01", [sdn]),
+        ("fc_b", "hs_20260901T040916", "2026-09-01", [sdn]),
+        ("fc_c", "hs_20260915T130009", "2026-09-16", [sdn]),
+        ("fc_d", "hs_20261001T045127", "2026-10-01", [sdn]),
+        ("fc_e", "hs_20261013T041422", "2026-10-14", [sdn]),
+        ("fc_f", "hs_20261113T035247", "2026-11-14", [sdn, afg]),
+        ("fc_g", "hs_20261213T103429", "2026-12-13", [sdn, afg]),
+    ]
+    for run_id, hs, day, entries in runs:
+        con.execute(
+            """
+            INSERT INTO interpretations
+                (interpretation_id, kind, run_id, hs_run_id, scored_run_id, version,
+                 template_version, model_name, thinking_level, prompt_hash, pack_hash,
+                 content_json, content_md, figures_json, status, validation_json,
+                 cost_usd, input_tokens, output_tokens, created_at, is_test)
+            VALUES (?, 'combined', ?, ?, NULL, 1, 'v6', 'm', 'high', 'p', 'k',
+                    ?, '# md', '{}', 'ok', '{}', 0, 0, 0, ?, FALSE)
+            """,
+            [f"int_{run_id}", run_id, hs, json.dumps({"attention": entries}),
+             f"{day} 12:00:00"],
+        )
+    con.close()
+    config_path = tmp_path / "flags.yaml"
+    config_path.write_text(f"app:\n  db_url: 'duckdb:///{db_path}'\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHIA_CONFIG_PATH", str(config_path))
+    pythia_config.load.cache_clear()
+    _app_mod._READ_CON = None
+    return db_path, TestClient(app)
+
+
+def test_the_country_page_and_the_report_give_one_flag_count(tmp_path, monkeypatch) -> None:
+    """Dec 2026: the report said Sudan was flagged five months running and the
+    country page, reading its last six reports, said four. Both now count
+    consecutive calendar months through interpreter.persistence.flag_streak."""
+    from scripts.ai_bundle import build_current_run_bundle as bundle
+
+    db_path, client = _flag_reports_client(tmp_path, monkeypatch)
+    try:
+        body = client.get("/v1/interpreter/country_outlook", params={"iso3": "SDN"}).json()
+    finally:
+        _app_mod._READ_CON = None
+        pythia_config.load.cache_clear()
+    streak = body["flag_streaks"]["DR/PHASE3PLUS_IN_NEED"]
+    assert streak["months"] == 5
+    assert streak["reports"] == 7
+    assert streak["phrase"] == "flagged in each of the last 5 months (7 reports)"
+    # The strip reaches August: no earlier flagging report is left out.
+    assert [h["run_id"] for h in body["flag_history"]][0] == "fc_a"
+    assert len(body["flag_history"]) == 7
+
+    # The report's own path, run against the same stored reports.
+    con = duckdb.connect(str(db_path), read_only=True)
+    try:
+        all_reports = bundle._previous_reports(
+            con, include_test=False, exclude_run_id="fc_g", limit=500,
+        )
+        block = bundle._build_persistence(
+            con,
+            run_id="fc_g",
+            previous_run_id=None,
+            attention_rows=[{
+                "question_id": "SDN_DR_PHASE3PLUS_IN_NEED_2027-01", "iso3": "SDN",
+                "hazard_code": "DR", "metric": "PHASE3PLUS_IN_NEED", "category": "worsening",
+            }],
+            previous_questions=[],
+            current_questions=[],
+            previous_reports=[],
+            current_month="2026-12",
+            all_reports=all_reports,
+        )
+    finally:
+        con.close()
+    entry = block["entry_persistence"][0]
+    assert entry["consecutive_runs"] == streak["months"]
+    assert entry["n_flagging_reports"] == streak["reports"]
+    assert entry["persistence"] == streak["phrase"]
+
+    afg = client.get("/v1/interpreter/country_outlook", params={"iso3": "AFG"}).json()
+    _app_mod._READ_CON = None
+    pythia_config.load.cache_clear()
+    assert afg["flag_streaks"]["DR/PHASE3PLUS_IN_NEED"]["phrase"] == (
+        "flagged in each of the last 2 months (2 reports)"
+    )

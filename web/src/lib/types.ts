@@ -1019,6 +1019,10 @@ export type CountryOutlookResponse = {
   run_id: string | null;
   rows: CountryOutlookRow[];
   flag_history: Array<{ run_id: string | null; hs_run_id: string | null; flagged: string[] }>;
+  /** Per "HAZARD/METRIC" the newest report flags: consecutive calendar
+   *  months flagged, the reports behind them, and the report's own phrase
+   *  (interpreter/persistence.py flag_streak + persistence_phrase). */
+  flag_streaks?: Record<string, { months: number; reports: number; phrase: string }>;
 };
 
 // /v1/forecasts/overview (the All forecasts page; Dec 2026)

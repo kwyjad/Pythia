@@ -863,8 +863,14 @@ def _build_persistence(
     current_questions: list[dict[str, Any]],
     previous_reports: list[dict[str, Any]],
     current_month: str | None = None,
+    all_reports: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """How long each shown risk has been flagged, and how it has moved.
+
+    With ``all_reports`` (every other stored report, newest first, several
+    per month allowed) the count comes from ``persistence.flag_streak``, the
+    one definition the country page uses too, and carries the number of
+    reports behind it.
 
     Persistence counts the REPORTS that flagged it, newest first, stopping at
     the first that did not: a risk flagged in June and August but not July has
@@ -876,6 +882,10 @@ def _build_persistence(
     by_month = [
         (str(r.get("month_label") or ""), r.get("flagged_keys") or [])
         for r in previous_reports
+    ]
+    all_by_month = [
+        (str(r.get("month_label") or ""), r.get("flagged_keys") or [])
+        for r in (all_reports or [])
     ]
     cur_starts = {
         str(q["question_id"]): q.get("window_start_date") for q in current_questions
@@ -892,10 +902,13 @@ def _build_persistence(
     for row in shown:
         key = _persistence.match_key(row)
         qid = str(row["question_id"])
-        runs = (
-            _persistence.consecutive_months(key, by_month, current_month)
-            if current_month else _persistence.consecutive_runs(key, flag_sets)
-        )
+        n_reports: int | None = None
+        if current_month and all_reports is not None:
+            runs, n_reports = _persistence.flag_streak(key, all_by_month, current_month)
+        elif current_month:
+            runs = _persistence.consecutive_months(key, by_month, current_month)
+        else:
+            runs = _persistence.consecutive_runs(key, flag_sets)
         move = None
         prev_q = prev_by_key.get(key)
         if previous_run_id and prev_q is not None:
@@ -918,7 +931,8 @@ def _build_persistence(
             "metric": row.get("metric"),
             "metric_name": row.get("metric_name"),
             "consecutive_runs": runs,
-            "persistence": _persistence.persistence_phrase(runs),
+            "n_flagging_reports": n_reports,
+            "persistence": _persistence.persistence_phrase(runs, n_reports),
             "movement": move,
         })
 
@@ -967,6 +981,7 @@ def build_deltas(
     previous_reports: list[dict[str, Any]] | None = None,
     top_n: int,
     current_month: str | None = None,
+    all_reports: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Entries/exits from the top-N attention list, largest SPD movements,
     and how the previous run's flagged risks are tracking. Matched on
@@ -984,6 +999,7 @@ def build_deltas(
         current_questions=current_questions or [],
         current_month=current_month,
         previous_reports=previous_reports,
+        all_reports=all_reports,
     )
 
     if not previous_run_id:
@@ -1955,6 +1971,11 @@ def build_bundle(
             con, include_test=include_test,
             before_month=current_month, exclude_run_id=run_id,
         )
+        # Every other report, several per month: the persistence count and
+        # the number of reports behind it (persistence.flag_streak).
+        all_reports = _previous_reports(
+            con, include_test=include_test, exclude_run_id=run_id, limit=500,
+        )
         deltas = build_deltas(
             con,
             run_id=run_id,
@@ -1968,6 +1989,7 @@ def build_bundle(
             previous_reports=previous_reports,
             top_n=top_n,
             current_month=current_month,
+            all_reports=all_reports,
         )
         blind_spots = build_blind_spots(attention_rows, displacement=displacement)
         outlook = build_performance_outlook(

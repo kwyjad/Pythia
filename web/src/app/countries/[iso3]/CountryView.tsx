@@ -45,31 +45,24 @@ const runDayLabel = (hsRunId?: string | null): string => {
   return `${day} ${month.slice(0, 3)} ${year}`;
 };
 
-/** "Flagged in 6 reports since September 2026, across 5 months": the
- *  reports (a month can hold two runs) and the calendar months they span, so
- *  the strip and the report's "flagged for 5 consecutive months" agree. The
- *  report counts consecutive calendar months from one report per month
- *  (interpreter/persistence.py); this counts what the strip shows. */
+/** "Flagged in each of the last 5 months (7 reports)." The phrase is the
+ *  API's, from interpreter/persistence.py (flag_streak + persistence_phrase),
+ *  the same function the report's persistence line uses, so the country page
+ *  and the report cannot give two counts (Dec 2026: the report said five
+ *  months, this page said four). Without a streak from the API (an older
+ *  release) it counts the reports the strip shows and says no more. */
 export function flagSummary(
   history: Array<{ hs_run_id?: string | null; flagged: string[] }>,
-  key: string
+  key: string,
+  streaks?: Record<string, { months: number; reports: number; phrase: string }> | null
 ): string | null {
-  const months = new Set<string>();
-  let reports = 0;
-  let first: string | null = null;
-  for (const h of history) {
-    if (!h.flagged.includes(key)) continue;
-    const m = /^hs_(\d{4})(\d{2})/.exec(String(h.hs_run_id ?? ""));
-    reports += 1;
-    if (!m) continue;
-    const ym = `${m[1]}-${m[2]}`;
-    months.add(ym);
-    if (!first || ym < first) first = ym;
+  const streak = streaks?.[key];
+  if (streak?.phrase) {
+    return `${streak.phrase.charAt(0).toUpperCase()}${streak.phrase.slice(1)}.`;
   }
+  const reports = history.filter((h) => h.flagged.includes(key)).length;
   if (!reports) return null;
-  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  if (!first) return `Flagged in ${plural(reports, "report")} shown.`;
-  return `Flagged in ${plural(reports, "report")} since ${monthLabel(first)}, across ${plural(months.size, "month")}.`;
+  return `Flagged in ${reports} report${reports === 1 ? "" : "s"} shown.`;
 }
 
 const keyOf = (hazard?: string | null, metric?: string | null) =>
@@ -191,7 +184,7 @@ export default function CountryView({
                   {flagged && history.length ? (
                     <div className="space-y-1" data-testid="flag-strip">
                       <p className="text-xs text-fred-muted" data-testid="flag-summary">
-                        {flagSummary(history, key) ?? "Not flagged in recent reports."}
+                        {flagSummary(history, key, outlook?.flag_streaks) ?? "Not flagged in recent reports."}
                       </p>
                       <ol className="flex flex-wrap gap-1">
                         {history.map((h) => {

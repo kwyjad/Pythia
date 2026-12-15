@@ -542,6 +542,8 @@ def _run_forecast_counts(con, run_id: str, include_test: bool) -> tuple[int | No
 _RATIO_MIN_BASERATE = 1.0
 #: How many recent reports the country page's "flagged in" strip looks back.
 _FLAG_HISTORY_RUNS = 6
+#: How many stored reports a flag streak may read (two a month for years).
+_FLAG_HISTORY_MAX_REPORTS = 120
 #: The outlook rows are one per question of one run; a country holds a dozen.
 _OUTLOOK_MAX_ROWS = 200
 #: Every country of one run (about 200 questions a run).
@@ -572,6 +574,15 @@ def _add_months(ym: str, n: int) -> Optional[str]:
         return None
     total = y * 12 + (m - 1) + n
     return f"{total // 12:04d}-{total % 12 + 1:02d}"
+
+
+def _report_month(hs_run_id: Any, created_at: Any) -> str:
+    """The month a report is ABOUT: its scan's month, else the day written
+    (scripts/ai_bundle/build_current_run_bundle._report_month)."""
+    text = str(hs_run_id or "")
+    if text.startswith("hs_") and len(text) >= 9 and text[3:9].isdigit():
+        return f"{text[3:7]}-{text[7:9]}"
+    return str(created_at or "")[:7]
 
 
 @router.get("/v1/interpreter/country_outlook")
@@ -671,35 +682,76 @@ def interpreter_country_outlook(
         })
     out["rows"] = shaped
 
-    # Which recent reports listed each (hazard, metric) for this country.
+    # Which stored reports listed each (hazard, metric) for this country, and
+    # for each risk the newest report flags, how long it has been flagged:
+    # interpreter.persistence.flag_streak, the definition the report itself
+    # uses (one report per calendar month, consecutive months). The strip
+    # reaches back to the first month of the longest streak, so no earlier
+    # flagging report is left out (Dec 2026: six reports dropped August).
     if iso and _table_exists(con, "interpretations"):
+        from interpreter import persistence as _persistence
+
         reports = _rows_from_cursor(
             _execute(
                 con,
                 f"""
-                SELECT run_id, hs_run_id, content_json FROM (
-                    SELECT run_id, hs_run_id, content_json, ROW_NUMBER() OVER (
+                SELECT run_id, hs_run_id, created_at, content_json FROM (
+                    SELECT run_id, hs_run_id, created_at, content_json, ROW_NUMBER() OVER (
                         PARTITION BY run_id ORDER BY version DESC) AS rn
                     FROM interpretations
-                    WHERE kind = 'combined' AND status = 'ok' AND run_id IS NOT NULL
+                    WHERE kind IN ('current', 'combined') AND status = 'ok'
+                      AND run_id IS NOT NULL
                       {_test_filter(include_test)}
                 ) WHERE rn = 1
-                ORDER BY run_id DESC
-                LIMIT {_FLAG_HISTORY_RUNS}
+                ORDER BY created_at DESC
+                LIMIT {_FLAG_HISTORY_MAX_REPORTS}
                 """,
             )
         )
-        history = []
-        for rep in reversed(reports):
+        parsed = []
+        for rep in reports:
             content = _maybe_json(rep.get("content_json")) or {}
-            flagged = sorted({
-                f"{str(e.get('hazard_code') or '').upper()}/{str(e.get('metric') or '').upper()}"
+            keys = {
+                (iso, str(e.get("hazard_code") or "").upper(), str(e.get("metric") or "").upper())
                 for e in (content.get("attention") or [])
                 if isinstance(e, dict) and str(e.get("iso3") or "").upper() == iso
+            }
+            parsed.append({
+                "run_id": rep.get("run_id"),
+                "hs_run_id": rep.get("hs_run_id"),
+                "month": _report_month(rep.get("hs_run_id"), rep.get("created_at")),
+                "created_at": str(rep.get("created_at") or ""),
+                "keys": keys,
             })
-            history.append({"run_id": rep.get("run_id"), "hs_run_id": rep.get("hs_run_id"),
-                            "flagged": flagged})
-        out["flag_history"] = history
+        # Newest month first, then newest report within it (the bundle's order).
+        parsed.sort(key=lambda r: (r["month"], r["created_at"]), reverse=True)
+
+        streaks: Dict[str, Any] = {}
+        oldest_month: Optional[str] = None
+        if parsed:
+            newest = parsed[0]
+            others = [(r["month"], r["keys"]) for r in parsed[1:]]
+            for key in sorted(newest["keys"]):
+                months, n_reports = _persistence.flag_streak(key, others, newest["month"])
+                label = f"{key[1]}/{key[2]}"
+                streaks[label] = {
+                    "months": months,
+                    "reports": n_reports,
+                    "phrase": _persistence.persistence_phrase(months, n_reports),
+                }
+                first = _add_months(newest["month"], -(months - 1))
+                if first and (oldest_month is None or first < oldest_month):
+                    oldest_month = first
+        shown = [
+            r for i, r in enumerate(parsed)
+            if i < _FLAG_HISTORY_RUNS or (oldest_month and r["month"] >= oldest_month)
+        ]
+        out["flag_history"] = [
+            {"run_id": r["run_id"], "hs_run_id": r["hs_run_id"],
+             "flagged": sorted(f"{k[1]}/{k[2]}" for k in r["keys"])}
+            for r in reversed(shown)
+        ]
+        out["flag_streaks"] = streaks
     return out
 
 
