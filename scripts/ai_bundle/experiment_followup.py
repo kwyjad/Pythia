@@ -529,26 +529,36 @@ def _provider_of(name: str) -> str:
 def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     """Lane minus the same model's production forecast, or, with
     ``vs_variant``, minus the same model's ``vs_variant`` lane (batch 3
-    variants are read against ace_v2b, ace_short_low against ace_short)."""
+    variants are read against ace_v2b, ace_short_low against ace_short), or,
+    with ``vs_model``, minus that model on the same (question, horizon): a
+    run-less reference (``__ext_ref_pool_v2``) pairs with the question's
+    forecast of record, as in ``paired_models`` (Dec 2026: ace_dated on Opus,
+    Track 1, judged against the published anchor)."""
     scope, sparams = _scope_sql(m)
     sc = _score_col(m.get("score_type") or "crps")
     variant = str(m["variant"])
     marker = "__lane_" + variant
-    base_marker = ("__lane_" + str(m["vs_variant"])) if m.get("vs_variant") else ""
+    if m.get("vs_model"):
+        pair_sql = f"{_pair_run_clause(con, m)} AND sb.model_name = ?"
+        pair_params: List[Any] = [str(m["vs_model"])]
+    else:
+        base_marker = ("__lane_" + str(m["vs_variant"])) if m.get("vs_variant") else ""
+        pair_sql = ("AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '') "
+                    "AND sb.model_name = replace(sa.model_name, ?, ?)")
+        pair_params = [marker, base_marker]
     rows = con.execute(
         f"""
         SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
         FROM scores sa
         JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
-             AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')
-             AND sb.model_name = replace(sa.model_name, ?, ?)
+             {pair_sql}
         JOIN questions q ON q.question_id = sa.question_id
         JOIN resolutions r ON r.question_id = sa.question_id AND r.horizon_m = sa.horizon_m
         WHERE sa.score_type = ? AND sa.model_name LIKE ? ESCAPE '\\'
           AND NOT COALESCE(q.is_test, FALSE){scope}{_scored_clause(con)}
         """,
-        [marker, base_marker, sc, _lane_like(variant), *sparams],
+        [*pair_params, sc, _lane_like(variant), *sparams],
     ).fetchall()
     prov = str(m.get("provider") or "")
     rows = [r for r in rows if not prov or _provider_of(str(r[1]).replace(marker, "")) == prov]
@@ -564,7 +574,7 @@ def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
                 f"SELECT COUNT(*) FROM forecasts_raw WHERE model_name IN ({','.join('?' for _ in names)})",
                 names,
             ).fetchone()[0]
-    other = str(m["vs_variant"]) if m.get("vs_variant") else "production"
+    other = str(m.get("vs_model") or m.get("vs_variant") or "production")
     return {"by_arm": {"lane": by_q, other: by_q}, "paired_diffs": by_q, "rows": rows,
             "stamped": int(stamped or 0), "paired": True}
 
@@ -836,7 +846,7 @@ def _arm_labels(entry: Mapping[str, Any], res: Mapping[str, Any]) -> Tuple[str, 
     if m.get("kind") == "paired_suffix":
         return "corrected", "uncorrected"
     if m.get("kind") == "lane":
-        return "lane", str(m.get("vs_variant") or "production")
+        return "lane", str(m.get("vs_model") or m.get("vs_variant") or "production")
     if m.get("kind") == "episodes":
         return "onset", "escalation"
     keys = sorted((res.get("counts") or {}).keys())
