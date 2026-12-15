@@ -123,7 +123,7 @@ def test_reports_are_one_per_month_and_never_this_runs_own(con):
 def test_a_missing_month_breaks_the_run():
     key = ("SOM", "DR", "PA")
     assert persistence.consecutive_months(key, [("2026-08", [key])], "2026-10") == 1
-    assert persistence.persistence_phrase(3) == "flagged for 3 consecutive months"
+    assert persistence.persistence_phrase(3) == "flagged in each of the last 3 months"
 
 
 def test_the_track_counts_partition_the_countries_forecast():

@@ -26,6 +26,9 @@ const outlook = {
     { run_id: "fc_1", hs_run_id: "hs_20261113T000000", flagged: [] },
     { run_id: DEC_RUN, hs_run_id: "hs_20261213T041422", flagged: ["DR/PHASE3PLUS_IN_NEED"] },
   ],
+  flag_streaks: {
+    "DR/PHASE3PLUS_IN_NEED": { months: 1, reports: 1, phrase: "new this month (1 report)" },
+  },
 };
 
 const questions = [
@@ -49,7 +52,7 @@ describe("CountryView", () => {
     expect(cards[0]).toHaveTextContent("Expected peak: January 2027");
     expect(cards[0]).toHaveTextContent("Most likely 24,800,000 people · bad case 31,200,000 people (usual 10,200,000 people)");
     expect(within(cards[0]).getByTestId("flag-strip")).toHaveTextContent(/13 Nov 2026.*13 Dec 2026/);
-    expect(within(cards[0]).getByTestId("flag-summary")).toHaveTextContent(/^Flagged in \d+ reports? since/);
+    expect(within(cards[0]).getByTestId("flag-summary")).toHaveTextContent("New this month (1 report).");
     expect(cards[1]).toHaveTextContent("Conflict deaths");
     expect(cards[1]).not.toHaveTextContent("Forecast:");
     expect(cards[1]).not.toHaveTextContent("Expected peak");
@@ -108,18 +111,31 @@ describe("CountryView figures", () => {
 });
 
 describe("flag summary", () => {
-  it("counts reports and the calendar months they span, as the report counts months", async () => {
+  // The stored reports of the Dec 2026 release for Sudan hunger: August once,
+  // September and October twice (the 1st and mid-month), then monthly.
+  const key = "DR/PHASE3PLUS_IN_NEED";
+  const history = [
+    { hs_run_id: "hs_20260801T025754", flagged: [key] },
+    { hs_run_id: "hs_20260901T040916", flagged: [key] },
+    { hs_run_id: "hs_20260915T130009", flagged: [key] },
+    { hs_run_id: "hs_20261001T045127", flagged: [key] },
+    { hs_run_id: "hs_20261013T041422", flagged: [key] },
+    { hs_run_id: "hs_20261113T035247", flagged: [key] },
+    { hs_run_id: "hs_20261213T103429", flagged: [key] },
+  ];
+
+  it("prints the report's own count: consecutive months, with the reports behind them", async () => {
     const { flagSummary } = await import("../CountryView");
-    const key = "DR/PHASE3PLUS_IN_NEED";
-    const history = [
-      { hs_run_id: "hs_20261213T040000", flagged: [key] },
-      { hs_run_id: "hs_20261113T040000", flagged: [key] },
-      { hs_run_id: "hs_20261013T040000", flagged: [key] },
-      { hs_run_id: "hs_20261001T040000", flagged: [key] },
-      { hs_run_id: "hs_20260915T040000", flagged: [key] },
-      { hs_run_id: "hs_20260901T040000", flagged: [key] },
-    ];
-    expect(flagSummary(history, key)).toBe("Flagged in 6 reports since September 2026, across 4 months.");
-    expect(flagSummary(history, "ACE/FATALITIES")).toBeNull();
+    // The API's streak, from interpreter/persistence.flag_streak; the same
+    // phrase the report's persistence line carries (pinned in
+    // pythia/tests/test_api_country_outlook.py against the report's path).
+    const streaks = { [key]: { months: 5, reports: 7, phrase: "flagged in each of the last 5 months (7 reports)" } };
+    expect(flagSummary(history, key, streaks)).toBe("Flagged in each of the last 5 months (7 reports).");
+    expect(flagSummary(history, "ACE/FATALITIES", streaks)).toBeNull();
+  });
+
+  it("without a streak from the API, counts only the reports shown", async () => {
+    const { flagSummary } = await import("../CountryView");
+    expect(flagSummary(history, key)).toBe("Flagged in 7 reports shown.");
   });
 });

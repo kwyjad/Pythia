@@ -110,11 +110,56 @@ def consecutive_months(
     return count
 
 
-def persistence_phrase(runs: int) -> str:
-    """The words the report prints for a persistence count (in months)."""
+def flag_streak(
+    key: tuple[str, str, str],
+    reports: Sequence[tuple[str, Iterable[tuple[str, str, str]]]],
+    current_month: str,
+) -> tuple[int, int]:
+    """``(months, reports)`` for a risk the current report flags.
+
+    The ONE definition the report and the country page share (Dec 2026: the
+    December report said Sudan had been flagged five months running while
+    the country page, reading only its last six reports, said four).
+
+    ``reports`` are ``(YYYY-MM, flagged keys)`` for every OTHER stored report,
+    several per month allowed, NEWEST FIRST (newest month, then newest report
+    within it). ``months`` is :func:`consecutive_months` over the newest
+    report of each month. ``reports`` counts the current report plus every
+    other report in those months that flagged the risk, so a month that
+    published twice and flagged it twice counts twice.
+    """
+    representative: list[tuple[str, list[tuple[str, str, str]]]] = []
+    seen: set[str] = set()
+    for month, flagged in reports:
+        if month in seen:
+            continue
+        seen.add(month)
+        representative.append((month, list(flagged)))
+    months = consecutive_months(key, representative, current_month)
+    end = _month_index(current_month)
+    if end is None:
+        return months, months
+    span = {end - i for i in range(months)}
+    n_reports = 1 + sum(
+        1 for month, flagged in reports
+        if _month_index(month) in span and key in set(flagged)
+    )
+    return months, n_reports
+
+
+def persistence_phrase(runs: int, reports: int | None = None) -> str:
+    """The words the report and the country page print for a persistence
+    count in calendar months, with the reports behind it when known."""
+    if reports is None:
+        if runs <= 1:
+            return "new this month"
+        return f"flagged in each of the last {runs} months"
+    noun = "report" if reports == 1 else "reports"
     if runs <= 1:
-        return "new this month"
-    return f"flagged for {runs} consecutive months"
+        if reports <= 1:
+            return "new this month (1 report)"
+        return f"flagged this month only ({reports} {noun})"
+    return f"flagged in each of the last {runs} months ({reports} {noun})"
 
 
 def movement(
