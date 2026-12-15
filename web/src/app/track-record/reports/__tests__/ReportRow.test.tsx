@@ -46,7 +46,7 @@ describe("ReportRow", () => {
     expect(screen.getByText("Dry run")).toBeTruthy();
     expect(screen.getByText("Forecast pipeline review")).toBeTruthy();
     expect(screen.getByText("View").getAttribute("href")).toBe(
-      "/performance-analysis/fred_forecast_review_2026-10-13__fc_1791866322"
+      "/track-record/reports/fred_forecast_review_2026-10-13__fc_1791866322"
     );
     expect(screen.getByText("Download PDF").getAttribute("href")).toMatch(/format=pdf$/);
     expect(screen.getByText("Download Markdown").getAttribute("href")).toMatch(/format=md$/);

@@ -12,8 +12,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
-import { apiGet } from "../../lib/api";
-import { formatModelName } from "../../lib/model_names";
+import { apiGet } from "../../../lib/api";
+import { formatModelName } from "../../../lib/model_names";
 import {
   RANGE_LABELS,
   SCORE_TYPES,
@@ -29,16 +29,16 @@ import {
   type RangeKey,
   type ScoreType,
   type Stat,
-} from "../../lib/performance_data";
+} from "../../../lib/performance_data";
 import {
   LEGEND_LOW_N,
   TOOLTIP_SCORES_OVER_TIME,
-} from "../../lib/score_glossary";
+} from "../../../lib/score_glossary";
 import type {
   PairedScoreRow,
   PerformanceTimeseriesResponse,
   ScoreFamily,
-} from "../../lib/types";
+} from "../../../lib/types";
 import {
   AxisBottom,
   AxisLeft,

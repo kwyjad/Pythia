@@ -215,7 +215,7 @@ describe("navigation", () => {
     const hrefs = [...NAV_LINKS, ...MORE_LINKS].map((l) => l.href);
     for (const href of [
       "/", "/run-summary", "/interpreter", "/countries", "/hs-triage", "/questions",
-      "/resolver", "/sibyl", "/costs", "/performance", "/performance-analysis",
+      "/resolver", "/sibyl", "/costs", "/track-record",
       "/downloads", "/about",
     ]) {
       expect(hrefs).toContain(href);

@@ -38,6 +38,19 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
 
+// The Track record page (Dec 2026 redesign, prompt 4) replaced the
+// Performance and Performance Analysis pages. Old links keep working;
+// the query string (include_test, filters) is carried over.
+export const TRACK_RECORD_REDIRECTS = [
+  { source: "/performance", destination: "/track-record", permanent: true },
+  { source: "/performance-analysis", destination: "/track-record?tab=reports", permanent: true },
+  {
+    source: "/performance-analysis/:reportId",
+    destination: "/track-record/reports/:reportId",
+    permanent: true,
+  },
+];
+
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -45,6 +58,9 @@ const nextConfig = {
   // answers 404, which closes the route every image-optimiser advisory
   // against Next 14 goes through (14.2.35 is the last 14.x release).
   images: { unoptimized: true },
+  async redirects() {
+    return TRACK_RECORD_REDIRECTS;
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

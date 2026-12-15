@@ -20,7 +20,7 @@ export const GLOSSARY = {
     label: "Fred's forecast",
     plain: "What Fred expects, from its AI models combined into one forecast.",
     technical:
-      "The published forecast, chosen per hazard, measure and track by pythia/primary_aggregate.py. Track 1 publishes the BayesMC aggregate of the ensemble members (ensemble_bayesmc_v2), falling back to their simple average (ensemble_mean_v2); Track 2 publishes the single model (track2_flash). Since the 13 Dec 2026 run conflict deaths publish the anchored blend (ensemble_anchored_v2 / track2_anchored_v2) on both tracks.",
+      "On the dashboard: the simple average of the ensemble members (ensemble_mean_v2) on Track 1 and the single model (track2_flash) on Track 2; conflict deaths show the published anchored blend (ensemble_anchored_v2 / track2_anchored_v2). The simple average scores better overall than the BayesMC blend, so the dashboard shows it; the pipeline's published map (pythia/primary_aggregate.py) and the Interpreter still name BayesMC (ensemble_bayesmc_v2) first.",
   },
   track1: {
     label: "Full panel (Track 1)",
@@ -109,6 +109,40 @@ export const GLOSSARY = {
     technical:
       "Sibyl: independent deep-research agent trials per question (two by default), pooled with a history reference, then scored against the ensemble on the same questions.",
   },
+  log_score: {
+    label: "Log score",
+    plain:
+      "Punishes a forecast hard for being confidently wrong. Lower is better.",
+    technical:
+      "Log loss: minus the natural log of the probability the forecast gave the band that happened. Range forecasts only; 0 is perfect and there is no upper limit.",
+  },
+  crps: {
+    label: "CRPS",
+    plain:
+      "How far, in bands, the forecast's weight sat from what happened. Lower is better.",
+    technical:
+      "Ranked probability score (stored as crps): the mean squared gap between the forecast's and the outcome's cumulative probabilities over the ordered bands, divided by K − 1. Range 0 to 1; range forecasts only.",
+  },
+  weighted_blend: {
+    label: "Weighted blend (BayesMC)",
+    plain:
+      "Another way of combining the models, weighting each by its past record. It scores a little worse than the simple average.",
+    technical:
+      "ensemble_bayesmc_v2: a Bayesian Monte Carlo pool of the member forecasts with calibration-weighted evidence and a flat Dirichlet prior. Still the first choice of the pipeline's published map; shown here for comparison.",
+  },
+  counts_forecast: {
+    label: "How many people (counts)",
+    plain:
+      "Forecasts of how many people are affected, displaced, in crisis-level hunger or killed, given as chances for each range of numbers.",
+    technical:
+      "SPD questions (PA, FATALITIES, PHASE3PLUS_IN_NEED): a probability for each bucket, scored by multiclass Brier (0 to 2), log loss and RPS.",
+  },
+  alert_forecast: {
+    label: "Yes-or-no alerts",
+    plain: "Forecasts of the chance that an alert is raised in a month.",
+    technical:
+      "EVENT_OCCURRENCE questions: P(GDACS Orange or Red alert) per month, scored by binary Brier (0 to 1). Never averaged with the counts scores.",
+  },
 } as const satisfies Record<string, PublicName>;
 
 export type GlossaryKey = keyof typeof GLOSSARY;
@@ -119,4 +153,81 @@ export function publicName(key: GlossaryKey): PublicName {
 
 export function isGlossaryKey(key: string): key is GlossaryKey {
   return Object.prototype.hasOwnProperty.call(GLOSSARY, key);
+}
+
+// ---------------------------------------------------------------------------
+// Forecasters and benchmarks (Track record page, Dec 2026 prompt 4)
+// ---------------------------------------------------------------------------
+
+/** Public names for the stored model names a scores table shows. Anything
+ *  not listed keeps its own name (formatModelName); external benchmarks not
+ *  listed get a one-line meaning from BENCHMARK_MEANINGS. */
+const FORECASTERS: Record<string, PublicName> = {
+  ensemble_mean_v2: {
+    label: "Fred's forecast",
+    plain: "The simple average of Fred's AI models. The forecast the dashboard shows.",
+    technical: "Simple average of ensemble members, ensemble_mean_v2.",
+  },
+  ensemble_bayesmc_v2: GLOSSARY.weighted_blend,
+  track2_flash: {
+    label: "Single model (Track 2)",
+    plain: "The one cheaper AI model that forecasts the questions where no break is expected.",
+    technical:
+      "track2_flash: the Track 2 model's forecast; the stored name stays the same when the model behind it is swapped.",
+  },
+  __ext_climatology: GLOSSARY.usual_level,
+  __ext_ref_pool_v2: GLOSSARY.history_reference,
+  ref_pool_v2: GLOSSARY.history_reference,
+  sibyl: GLOSSARY.sibyl,
+};
+
+/** Plain one-line meanings for the benchmarks that keep their own names. */
+export const BENCHMARK_MEANINGS: Record<string, string> = {
+  __ext_persistence: "Assumes next month looks like the last month seen.",
+  __ext_uniform: "Gives every range of numbers the same chance: the know-nothing forecast.",
+  __ext_views: "The ViEWS conflict forecasting project's own forecast of deaths.",
+  __ext_count_bootstrap: "Replays the country's own past month-to-month changes from the last count.",
+  __ext_count_bootstrap_banded: "Replays past month-to-month changes of countries at a similar level.",
+  __ext_level_volatility: "Starts from the last month seen and spreads it by how much the country usually moves.",
+  __ext_level_transition: "Starts from the last month seen and moves it as months at that level moved before.",
+  __ext_conflictology12: "The share of the last 12 months that fell in each range of deaths.",
+  __ext_ref_pool: "The first version of the history-based reference.",
+  __ext_nowcast_pool: "The history-based reference, updated with a nowcast of the month in progress.",
+  __ext_rc_conditional: "The history-based reference, tilted by what a break flag has meant before.",
+  __ext_rc_conditional_shadow: "As above, using the shadow break check.",
+  __ext_dr_event_ref: "A statistical chance of a drought alert from the country's alert record.",
+  __ext_tc_event_ref: "A statistical chance of a cyclone alert from the season and basin record.",
+  __ext_phase3_proj: "FEWS NET's or IPC's own projection of people in crisis-level hunger.",
+};
+
+const ANCHORED_RE = /^(ensemble|track2)_anchored_(v\d+|bin_v\d+|p3_v\d+)(_backfill)?$/;
+
+/** The public name and tooltip text for a stored model name. */
+export function forecasterName(model: string): PublicName & { isPublic: boolean } {
+  const key = model.trim();
+  const lower = key.toLowerCase();
+  const known = FORECASTERS[key] ?? FORECASTERS[lower];
+  if (known) return { ...known, isPublic: true };
+  const anchored = ANCHORED_RE.exec(lower);
+  if (anchored) {
+    const backfill = Boolean(anchored[3]);
+    return {
+      label: backfill ? "Blended with history (tested on past questions)" : "Blended with history",
+      plain: backfill
+        ? "Fred's models blended with a history-based reference, rebuilt for past questions to test the blend."
+        : GLOSSARY.blended.plain,
+      technical: `${key}: ${GLOSSARY.blended.technical}${backfill ? " Backfill: built after the fact for past runs, with weights fitted only on outcomes known before each run." : ""}`,
+      isPublic: true,
+    };
+  }
+  if (key.startsWith("__ext_")) {
+    const name = key.replace(/^__ext_/, "").replace(/_/g, " ");
+    return {
+      label: name.charAt(0).toUpperCase() + name.slice(1),
+      plain: BENCHMARK_MEANINGS[key] ?? "A benchmark forecast built outside Fred's AI models.",
+      technical: `External reference ${key}, scored on the same questions as Fred.`,
+      isPublic: false,
+    };
+  }
+  return { label: key, plain: "", technical: key, isPublic: false };
 }

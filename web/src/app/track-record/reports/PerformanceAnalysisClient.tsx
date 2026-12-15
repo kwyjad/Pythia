@@ -11,7 +11,7 @@ import type {
   AnalysisReportsResponse,
   ReportFilters,
   ReportType,
-} from "../../lib/analysis_reports";
+} from "../../../lib/analysis_reports";
 import {
   REPORT_TYPES,
   TYPE_LABELS,
@@ -19,7 +19,7 @@ import {
   dateLabel,
   filtersToQuery,
   periodLabel,
-} from "../../lib/analysis_reports";
+} from "../../../lib/analysis_reports";
 import ReportRow from "./ReportRow";
 
 export default function PerformanceAnalysisClient({
@@ -37,8 +37,16 @@ export default function PerformanceAnalysisClient({
 
   const update = (next: ReportFilters) => {
     setFilters(next);
-    const qs = filtersToQuery(next);
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    // Keep every other parameter (the Track record page's ?tab=, the test
+    // toggle): only the filter keys are rewritten. replaceState, so the
+    // embedding page does not re-render and lose its state.
+    const current = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+    for (const k of ["types", "year", "dry"]) current.delete(k);
+    new URLSearchParams(filtersToQuery(next)).forEach((v, k) => current.set(k, v));
+    const qs = current.toString();
+    const target = qs ? `${pathname}?${qs}` : pathname;
+    if (typeof window !== "undefined") window.history.replaceState(window.history.state, "", target);
+    else router.replace(target, { scroll: false });
   };
 
   const toggleType = (t: ReportType) => {

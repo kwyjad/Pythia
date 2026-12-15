@@ -1,6 +1,6 @@
 # Analysis reports on the dashboard
 
-Fred writes three kinds of report that look back at its own work. Scheduled Claude sessions write them as Markdown into Google Drive; the dashboard's **Performance Analysis** page (`/performance-analysis`) lists them, shows them, and offers each as a PDF and as Markdown.
+Fred writes three kinds of report that look back at its own work. Scheduled Claude sessions write them as Markdown into Google Drive; the dashboard's **Track record** page lists them in its Analysis reports tab (`/track-record/reports`; the old `/performance-analysis` redirects), shows them, and offers each as a PDF and as Markdown.
 
 | Type id | Display name | File name | Written |
 |---|---|---|---|
@@ -18,7 +18,7 @@ Drive: Fred_archive/Performance_Reports/<YYYY>/*.md
        scripts/ci/analysis_reports.py build: parse, credential scan, PDF (WeasyPrint)
   -> GitHub release "analysis-reports": <id>.md, <id>.pdf, index.json
   -> API: /v1/analysis_reports, /{id}/content, /{id}/download?format=md|pdf
-  -> page: /performance-analysis and /performance-analysis/<id>
+  -> page: /track-record/reports and /track-record/reports/<id> (old /performance-analysis URLs redirect)
 ```
 
 The API never reads Drive and holds no Drive credential. The `analysis-reports` release is separate from the data release (`pythia-data-latest`); nothing here touches the canonical DB.

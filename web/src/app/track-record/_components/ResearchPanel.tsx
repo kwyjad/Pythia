@@ -3,11 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
-import InfoTooltip from "../../components/InfoTooltip";
-import KpiCard from "../../components/KpiCard";
-import SortableTable, { SortableColumn } from "../../components/SortableTable";
-import { apiGet } from "../../lib/api";
-import { formatModelName } from "../../lib/model_names";
+import InfoTooltip from "../../../components/InfoTooltip";
+import KpiCard from "../../../components/KpiCard";
+import SortableTable, { SortableColumn } from "../../../components/SortableTable";
+import { apiGet } from "../../../lib/api";
+import { formatModelName } from "../../../lib/model_names";
+import { forecasterName } from "../../../lib/public_names";
+import {
+  RESEARCH_TABS,
+  pickDashboardEnsemble,
+  type ResearchTab,
+} from "../../../lib/track_record";
 import {
   TOOLTIP_BRIER_BINARY,
   TOOLTIP_BRIER_SPD,
@@ -24,7 +30,7 @@ import {
   TOOLTIP_TRACK_SPLIT,
   ACE_PA_INDICATIVE_NOTE,
   isAcePa,
-} from "../../lib/score_glossary";
+} from "../../../lib/score_glossary";
 import {
   CENSORED_SCORE_LABELS,
   censoredCells,
@@ -42,7 +48,7 @@ import {
   type ScoreType,
   type SkillInfo,
   type Stat,
-} from "../../lib/performance_data";
+} from "../../../lib/performance_data";
 import {
   buildStatusContext,
   missingActiveModels,
@@ -50,7 +56,7 @@ import {
   statusOf as modelStatusOf,
   statusRank,
   type RowStatus,
-} from "../../lib/model_status";
+} from "../../../lib/model_status";
 import type {
   PairedScoreRow,
   PerformanceRunRow,
@@ -60,7 +66,7 @@ import type {
   ResolutionRatesResponse,
   ScoreFamily,
   SibylComparisonResponse,
-} from "../../lib/types";
+} from "../../../lib/types";
 import AboutScores from "./AboutScores";
 import ScoresOverTime from "./ScoresOverTime";
 import SibylComparison from "./SibylComparison";
@@ -76,16 +82,18 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-// Top-level page tabs: the live scoring dashboard vs. the scoring-methodology
-// reference. Kept distinct from `ViewMode` (the Detailed Scores sub-tabs).
-type PageTab = "dashboard" | "about";
-
-type ViewMode = "total" | "by_hazard" | "by_run" | "by_model";
-
-type PerformancePanelProps = {
+// The "For researchers" tabs of the Track record page (Dec 2026 redesign,
+// prompt 4). Each is addressable as ?tab=<key>. Everything the old
+// Performance and Performance Analysis pages showed is reachable here.
+type ResearchPanelProps = {
   initialData: PerformanceScoresResponse;
   initialSibyl?: SibylComparisonResponse;
   includeTest?: boolean;
+  initialTab?: ResearchTab;
+  /** The By run tab, built by the page from /performance/track_record. */
+  byRun: React.ReactNode;
+  /** The Analysis reports tab (the report list). */
+  reports: React.ReactNode;
 };
 
 // Aggregated row used by Total, By Hazard, and By Model views after pivoting.
@@ -141,12 +149,6 @@ type RunPivotedRow = {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const VIEW_LABELS: { key: ViewMode; label: string }[] = [
-  { key: "total", label: "Total" },
-  { key: "by_hazard", label: "By Hazard" },
-  { key: "by_run", label: "By Run" },
-  { key: "by_model", label: "By Model" },
-];
 
 // Shared tooltip texts are single-sourced from web/src/lib/score_glossary.ts
 // (the Interpreter page glossary reads the same copy, so the two never drift).
@@ -177,28 +179,41 @@ export const SIBYL_REARRANGED_MODELS = new Set([
   "__ext_sibyl_noguard",
 ]);
 
-/** Pick the preferred ensemble model name from available model names. */
-const pickDefaultEnsemble = (models: string[]): string | null => {
-  const bayesmc = models.find((m) =>
-    m.toLowerCase().includes("ensemble_bayesmc"),
-  );
-  if (bayesmc) return bayesmc;
-  const anyEnsemble = models.find((m) => isEnsembleModel(m));
-  if (anyEnsemble) return anyEnsemble;
-  return models[0] ?? null;
+/** Hazards in public words (By hazard tab). */
+const HAZARD_PUBLIC_LABELS: Record<string, string> = {
+  ACE: "Conflict",
+  DR: "Drought and hunger",
+  FL: "Floods",
+  TC: "Cyclones",
 };
 
-/** Friendly display name for a model, including external benchmarks. */
+/** The ensemble a selector starts on: the simple average (Dec 2026 owner
+ *  decision; lib/track_record.pickDashboardEnsemble). */
+const pickDefaultEnsemble = (models: string[]): string | null => pickDashboardEnsemble(models);
+
+/** Public name for a stored model name (lib/public_names.forecasterName),
+ *  else the model's own name. */
 const displayModelName = (name: string | null): string => {
-  if (name == null) return "Ensemble";
+  if (name == null) return "Fred's forecast";
   if (name === "__ext_views") return "ViEWS (external benchmark)";
-  if (name.startsWith("__ext_")) {
-    // Future external benchmarks: strip prefix and capitalize
-    return name.replace("__ext_", "").replace(/_/g, " ") + " (external)";
-  }
-  // Delegates to the shared prettifier, which maps sibyl + the ensemble/track2
-  // aggregate slugs to friendly labels (and base model ids to product names).
+  const pub = forecasterName(name);
+  if (pub.isPublic) return pub.label;
+  if (name.startsWith("__ext_")) return `${pub.label} (external)`;
   return formatModelName(name);
+};
+
+/** A stored name that is a shadow, a copy or a backfill: not a live
+ *  forecaster. Shown behind "Show retired and shadow models". */
+export const isShadowModel = (name: string): boolean => {
+  const n = name.toLowerCase();
+  return (
+    n.endsWith("__raw") ||
+    n.endsWith("__recal") ||
+    n.endsWith("__recal_rel") ||
+    n.includes("__lane_") ||
+    n.endsWith("_backfill") ||
+    SIBYL_REARRANGED_MODELS.has(name)
+  );
 };
 
 const formatScore = (value: number | null | undefined) => {
@@ -289,7 +304,7 @@ function aggregateScore<
 const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
   {
     key: "label",
-    label: "Name",
+    label: "Forecaster",
     sortValue: (row) => row.label,
     defaultSortDirection: "asc",
     render: (row) => {
@@ -331,7 +346,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
     key: "avg_brier",
     label: (
       <span className="inline-flex items-center gap-1">
-        SPD Brier <InfoTooltip text={TOOLTIP_BRIER_SPD} />
+        Error, counts <InfoTooltip term="brier" technical={TOOLTIP_BRIER_SPD} />
       </span>
     ),
     sortValue: (row) => row.avg_brier,
@@ -340,7 +355,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
   },
   {
     key: "median_brier",
-    label: "Mdn SPD Brier",
+    label: "Median error, counts",
     sortValue: (row) => row.median_brier,
     defaultSortDirection: "asc",
     render: (row) => formatScore(row.median_brier),
@@ -349,7 +364,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
     key: "avg_brier_binary",
     label: (
       <span className="inline-flex items-center gap-1">
-        Binary Brier <InfoTooltip text={TOOLTIP_BRIER_BINARY} />
+        Error, alerts <InfoTooltip term="brier" technical={TOOLTIP_BRIER_BINARY} />
       </span>
     ),
     sortValue: (row) => row.avg_brier_binary,
@@ -360,7 +375,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
     key: "avg_log",
     label: (
       <span className="inline-flex items-center gap-1">
-        Avg Log Loss <InfoTooltip text={TOOLTIP_LOG} />
+        Log score <InfoTooltip term="log_score" />
       </span>
     ),
     sortValue: (row) => row.avg_log,
@@ -369,7 +384,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
   },
   {
     key: "median_log",
-    label: "Mdn Log Loss",
+    label: "Median log score",
     sortValue: (row) => row.median_log,
     defaultSortDirection: "asc",
     render: (row) => formatScore(row.median_log),
@@ -378,7 +393,7 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
     key: "avg_crps",
     label: (
       <span className="inline-flex items-center gap-1">
-        Avg CRPS <InfoTooltip text={TOOLTIP_CRPS} />
+        CRPS <InfoTooltip term="crps" />
       </span>
     ),
     sortValue: (row) => row.avg_crps,
@@ -387,21 +402,21 @@ const PIVOTED_COLUMNS: Array<SortableColumn<PivotedRow>> = [
   },
   {
     key: "median_crps",
-    label: "Mdn CRPS",
+    label: "Median CRPS",
     sortValue: (row) => row.median_crps,
     defaultSortDirection: "asc",
     render: (row) => formatScore(row.median_crps),
   },
   {
     key: "n_questions",
-    label: "SPD Q",
+    label: "Count questions",
     sortValue: (row) => row.n_questions,
     defaultSortDirection: "desc",
     render: (row) => formatInt(row.n_questions),
   },
   {
     key: "n_questions_binary",
-    label: "Binary Q",
+    label: "Alert questions",
     sortValue: (row) => row.n_questions_binary,
     defaultSortDirection: "desc",
     render: (row) => formatInt(row.n_questions_binary),
@@ -480,9 +495,9 @@ function skillColumn(scale: number): SortableColumn<PivotedRow> {
     key: "skill",
     label: (
       <span className="inline-flex items-center gap-1">
-        Skill vs climatology
+        Skill vs usual level
         <span className="text-[10px] font-normal text-fred-muted">(−{pct} … +{pct})</span>
-        <InfoTooltip text={TOOLTIP_SKILL_BAR} />
+        <InfoTooltip term="skill" technical={TOOLTIP_SKILL_BAR} />
       </span>
     ),
     sortValue: (row) => row.skill?.skill ?? null,
@@ -505,7 +520,7 @@ function skillColumn(scale: number): SortableColumn<PivotedRow> {
 const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
   {
     key: "run_date",
-    label: "Run Date",
+    label: "Forecast run",
     sortValue: (row) => row.run_date ?? "",
     defaultSortDirection: "desc",
     render: (row) => (
@@ -518,7 +533,7 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
     key: "avg_brier",
     label: (
       <span className="inline-flex items-center gap-1">
-        SPD Brier <InfoTooltip text={TOOLTIP_BRIER_SPD} />
+        Error, counts <InfoTooltip term="brier" technical={TOOLTIP_BRIER_SPD} />
       </span>
     ),
     sortValue: (row) => row.avg_brier,
@@ -527,7 +542,7 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
   },
   {
     key: "median_brier",
-    label: "Mdn SPD Brier",
+    label: "Median error, counts",
     sortValue: (row) => row.median_brier,
     defaultSortDirection: "asc",
     render: (row) => formatScore(row.median_brier),
@@ -536,7 +551,7 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
     key: "avg_brier_binary",
     label: (
       <span className="inline-flex items-center gap-1">
-        Binary Brier <InfoTooltip text={TOOLTIP_BRIER_BINARY} />
+        Error, alerts <InfoTooltip term="brier" technical={TOOLTIP_BRIER_BINARY} />
       </span>
     ),
     sortValue: (row) => row.avg_brier_binary,
@@ -547,7 +562,7 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
     key: "avg_log",
     label: (
       <span className="inline-flex items-center gap-1">
-        Avg Log Loss <InfoTooltip text={TOOLTIP_LOG} />
+        Log score <InfoTooltip term="log_score" />
       </span>
     ),
     sortValue: (row) => row.avg_log,
@@ -556,7 +571,7 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
   },
   {
     key: "median_log",
-    label: "Mdn Log Loss",
+    label: "Median log score",
     sortValue: (row) => row.median_log,
     defaultSortDirection: "asc",
     render: (row) => formatScore(row.median_log),
@@ -565,7 +580,7 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
     key: "avg_crps",
     label: (
       <span className="inline-flex items-center gap-1">
-        Avg CRPS <InfoTooltip text={TOOLTIP_CRPS} />
+        CRPS <InfoTooltip term="crps" />
       </span>
     ),
     sortValue: (row) => row.avg_crps,
@@ -574,21 +589,21 @@ const RUN_COLUMNS: Array<SortableColumn<RunPivotedRow>> = [
   },
   {
     key: "median_crps",
-    label: "Mdn CRPS",
+    label: "Median CRPS",
     sortValue: (row) => row.median_crps,
     defaultSortDirection: "asc",
     render: (row) => formatScore(row.median_crps),
   },
   {
     key: "n_questions",
-    label: "SPD Q",
+    label: "Count questions",
     sortValue: (row) => row.n_questions,
     defaultSortDirection: "desc",
     render: (row) => formatInt(row.n_questions),
   },
   {
     key: "n_questions_binary",
-    label: "Binary Q",
+    label: "Alert questions",
     sortValue: (row) => row.n_questions_binary,
     defaultSortDirection: "desc",
     render: (row) => formatInt(row.n_questions_binary),
@@ -707,14 +722,17 @@ function overallAsSummary(
   return out;
 }
 
-export default function PerformancePanel({
+export default function ResearchPanel({
   initialData,
   initialSibyl,
   includeTest,
-}: PerformancePanelProps) {
+  initialTab = "by-run",
+  byRun,
+  reports,
+}: ResearchPanelProps) {
   const searchParams = useSearchParams();
-  const [pageTab, setPageTab] = useState<PageTab>("dashboard");
-  const [view, setView] = useState<ViewMode>("total");
+  const [tab, setTab] = useState<ResearchTab>(initialTab);
+  const [showRetired, setShowRetired] = useState(false);
   const [metric, setMetric] = useState<string | null>(null);
   const [track, setTrack] = useState<number | null>(null);
   const [data, setData] = useState<PerformanceScoresResponse>(initialData);
@@ -1068,7 +1086,13 @@ export default function PerformancePanel({
       ? (data.track_counts.track1 ?? 0) + (data.track_counts.track2 ?? 0)
       : 0);
 
-  const ensembleOptions = ensembleModels.map((m) => ({ value: m, label: formatModelName(m) }));
+  // Two stored names can share a public name (the anchored v1 and v2 backfills);
+  // the stored name follows where they would read alike.
+  const ensembleOptions = ensembleModels.map((m) => {
+    const label = displayModelName(m);
+    const clash = ensembleModels.filter((o) => displayModelName(o) === label).length > 1;
+    return { value: m, label: clash ? `${label} · ${m}` : label };
+  });
   const ensembleSelector =
     ensembleOptions.length > 0 ? (
       <HeaderSelect
@@ -1089,46 +1113,493 @@ export default function PerformancePanel({
           ? "text-amber-800"
           : "text-red-800";
 
+  // Keep the tab in the URL (?tab=), without re-rendering the server page.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (tab === "by-run") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", tab);
+    window.history.replaceState(window.history.state, "", url.toString());
+  }, [tab]);
+
+  // By model: the current ensemble members and the forecasts the dashboard
+  // shows first; retired, superseded and shadow models behind a toggle;
+  // references live in Benchmarks.
+  const forecasterRows = useMemo(() => {
+    const rows = modelRows.filter((r) => !r.key.startsWith("__ext_"));
+    const hidden = (r: PivotedRow) =>
+      r.status === "retired" || r.status === "superseded" || isShadowModel(r.key);
+    return { shown: rows.filter((r) => !hidden(r)), hidden: rows.filter(hidden) };
+  }, [modelRows]);
+
+  const simpleModelColumns = useMemo((): Array<SortableColumn<PivotedRow>> => [
+    {
+      key: "label",
+      label: "Forecaster",
+      sortValue: (row) => row.label,
+      defaultSortDirection: "asc",
+      render: (row) => {
+        const pub = forecasterName(row.key);
+        const muted = row.status === "retired" || row.status === "superseded";
+        return (
+          <span className={`font-medium ${muted ? "text-fred-muted" : "text-fred-text"}`}>
+            {row.status === "active" ? <ActiveBadge /> : null}
+            {row.label}
+            {pub.plain ? (
+              <InfoTooltip label={row.label} plain={pub.plain} technical={pub.technical} />
+            ) : null}
+            {row.status === "retired" ? (
+              <span className="ml-1.5 text-[10px] uppercase tracking-wide">retired</span>
+            ) : null}
+            {row.status === "superseded" && row.supersededBy ? (
+              <span className="ml-1.5 text-[10px] tracking-wide">
+                superseded by {formatModelName(row.supersededBy)}
+              </span>
+            ) : null}
+            {isShadowModel(row.key) ? (
+              <span className="ml-1.5 text-[10px] uppercase tracking-wide">shadow</span>
+            ) : null}
+          </span>
+        );
+      },
+    },
+    skillColumn(skillTrackScale),
+    {
+      key: "avg_brier",
+      label: (
+        <span className="inline-flex items-center gap-1">
+          Error, counts
+          <InfoTooltip term="brier" technical={TOOLTIP_BRIER_SPD} />
+        </span>
+      ),
+      sortValue: (row) => row.avg_brier,
+      defaultSortDirection: "asc",
+      render: (row) => formatScore(row.avg_brier),
+    },
+    {
+      key: "avg_brier_binary",
+      label: (
+        <span className="inline-flex items-center gap-1">
+          Error, alerts
+          <InfoTooltip term="brier" technical={TOOLTIP_BRIER_BINARY} />
+        </span>
+      ),
+      sortValue: (row) => row.avg_brier_binary,
+      defaultSortDirection: "asc",
+      render: (row) => formatScore(row.avg_brier_binary),
+    },
+    {
+      key: "n_questions",
+      label: "Questions",
+      sortValue: (row) => row.n_questions + row.n_questions_binary,
+      defaultSortDirection: "desc",
+      render: (row) => formatInt(row.n_questions + row.n_questions_binary),
+    },
+  ], [skillTrackScale]);
+
+  // Benchmarks: the chosen ensemble against each external reference, on
+  // the questions both scored.
+  const benchmarkRows = useMemo(
+    () =>
+      referenceRows
+        .filter((r) => r.model_name === activeEnsemble && r.score_type === "brier")
+        .map((r) => ({
+          key: `${r.reference}|${r.score_family}`,
+          reference: r.reference,
+          family: r.score_family,
+          model: pairedValue(r, "model", headlineStat),
+          ref: pairedValue(r, "reference", headlineStat),
+          n: r.n_questions,
+        })),
+    [referenceRows, activeEnsemble, headlineStat],
+  );
+
+  const benchmarkColumns: Array<SortableColumn<(typeof benchmarkRows)[number]>> = [
+    {
+      key: "reference",
+      label: "Benchmark",
+      sortValue: (r) => displayModelName(r.reference),
+      defaultSortDirection: "asc",
+      render: (r) => {
+        const pub = forecasterName(r.reference);
+        return (
+          <span className="font-medium text-fred-text">
+            {displayModelName(r.reference)}
+            <InfoTooltip label={displayModelName(r.reference)} plain={pub.plain} technical={pub.technical} />
+          </span>
+        );
+      },
+    },
+    {
+      key: "family",
+      label: "Kind",
+      sortValue: (r) => r.family,
+      defaultSortDirection: "asc",
+      render: (r) => (r.family === "binary" ? "Alerts" : "Counts"),
+    },
+    {
+      key: "model",
+      label: (
+        <span className="inline-flex items-center gap-1">
+          {activeEnsemble ? displayModelName(activeEnsemble) : "Fred"}, error
+          <InfoTooltip term="brier" />
+        </span>
+      ),
+      sortValue: (r) => r.model,
+      defaultSortDirection: "asc",
+      render: (r) => (
+        <span className={r.model != null && r.ref != null && r.model < r.ref ? "font-semibold text-[#156082]" : undefined}>
+          {formatScore(r.model)}
+        </span>
+      ),
+    },
+    {
+      key: "ref",
+      label: "Benchmark, error",
+      sortValue: (r) => r.ref,
+      defaultSortDirection: "asc",
+      render: (r) => formatScore(r.ref),
+    },
+    {
+      key: "skill",
+      label: (
+        <span className="inline-flex items-center gap-1">
+          Skill vs benchmark
+          <InfoTooltip
+            label="skill vs benchmark"
+            plain="How much less error than the benchmark on the same questions. A minus sign means the benchmark did better."
+            technical="1 − (ensemble Brier ÷ benchmark Brier) on the (question, horizon) cells both scored."
+          />
+        </span>
+      ),
+      sortValue: (r) => (r.model != null && r.ref ? 1 - r.model / r.ref : null),
+      defaultSortDirection: "desc",
+      render: (r) =>
+        r.model != null && r.ref ? `${(1 - r.model / r.ref) >= 0 ? "+" : "−"}${Math.abs(Math.round((1 - r.model / r.ref) * 100))}%` : "\u2014",
+    },
+    {
+      key: "n",
+      label: "Questions",
+      sortValue: (r) => r.n,
+      defaultSortDirection: "desc",
+      render: (r) => formatInt(r.n),
+    },
+  ];
+
+  const hazardLabel = (code: string) => HAZARD_PUBLIC_LABELS[code.toUpperCase()] ?? code;
+  const hazardRowsNamed = hazardRows.map((r) => ({ ...r, label: hazardLabel(r.key) }));
+
+  const filterBar = (
+    <div className="mb-3 flex flex-wrap items-center gap-3">
+      <HeaderSelect
+        id="perf-metric"
+        label="Measure"
+        value={metric ?? ""}
+        onChange={(v) => handleMetricChange(v || null)}
+        options={[
+          { value: "", label: "All measures" },
+          { value: "PA", label: "People affected or displaced" },
+          { value: "FATALITIES", label: "Conflict deaths" },
+          { value: "EVENT_OCCURRENCE", label: "Yes-or-no alerts" },
+          { value: "PHASE3PLUS_IN_NEED", label: "Crisis-level hunger" },
+        ]}
+      />
+      <HeaderSelect
+        id="perf-track"
+        label="Track"
+        value={track != null ? String(track) : ""}
+        onChange={(v) => handleTrackChange(v ? Number(v) : null)}
+        options={[
+          { value: "", label: "Both" },
+          { value: "1", label: "Full panel (Track 1)" },
+          { value: "2", label: "Single model (Track 2)" },
+        ]}
+      />
+    </div>
+  );
+
+  const loadingRows = (
+    <div className="space-y-2" aria-busy="true" aria-label="Loading scores">
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <Skeleton key={i} className="h-7" />
+      ))}
+    </div>
+  );
+
+  const emptyScores = (
+    <div className="rounded-lg border border-fred-border bg-fred-bg px-4 py-6 text-center text-sm text-fred-text">
+      No scores yet{metric || track ? " for these filters" : ""}. A question is scored once one
+      of its months resolves against the real figures, on the 11th of the month after it.
+    </div>
+  );
+
+  const pivotRowClass = (row: PivotedRow) =>
+    row.key.startsWith("__ext_")
+      ? "bg-amber-500/5 border-l-2 border-l-amber-400/40"
+      : row.status === "retired" || row.status === "superseded"
+        ? "text-fred-muted"
+        : undefined;
+
   return (
-    <div className="space-y-6">
-      {/* Top-level page tabs: live dashboard vs. scoring methodology */}
-      <div role="tablist" aria-label="Performance page"
-           className="flex gap-1 rounded-lg border border-fred-border bg-fred-bg p-1">
-        {(
-          [
-            { key: "dashboard", label: "Dashboard" },
-            { key: "about", label: "About performance scores" },
-          ] as { key: PageTab; label: string }[]
-        ).map(({ key, label }) => (
+    <section className="space-y-4" aria-labelledby="for-researchers">
+      <h2 id="for-researchers" className="text-xl font-semibold text-fred-text">
+        For researchers
+      </h2>
+      <div
+        role="tablist"
+        aria-label="For researchers"
+        className="flex flex-wrap gap-1 rounded-lg border border-fred-border bg-fred-bg p-1"
+      >
+        {RESEARCH_TABS.map(({ key, label }) => (
           <button
             key={key}
             type="button"
             role="tab"
-            aria-selected={pageTab === key}
+            id={`tab-${key}`}
+            aria-selected={tab === key}
+            aria-controls={`panel-${key}`}
             className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-fred-primary ${
-              pageTab === key
-                ? "bg-fred-primary text-white"
-                : "text-fred-text hover:bg-fred-surface"
+              tab === key ? "bg-fred-primary text-white" : "text-fred-text hover:bg-fred-surface"
             }`}
-            onClick={() => setPageTab(key)}
+            onClick={() => setTab(key)}
           >
             {label}
           </button>
         ))}
       </div>
 
-      {pageTab === "about" ? <AboutScores /> : null}
+      <div
+        role="tabpanel"
+        id={`panel-${tab}`}
+        aria-labelledby={`tab-${tab}`}
+        className="space-y-4"
+      >
+        {tab === "by-run" ? (
+          <>
+            {byRun}
+            <details className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
+              <summary className="cursor-pointer text-sm font-medium text-fred-text">
+                Every score column by run ({activeEnsemble ? displayModelName(activeEnsemble) : "Fred's forecast"})
+              </summary>
+              <div className="mt-3">
+                {filterBar}
+                {loading ? loadingRows : (
+                  <div className="overflow-x-auto rounded-lg border border-fred-border">
+                    <SortableTable
+                      columns={RUN_COLUMNS}
+                      rows={runRows}
+                      rowKey={(row) => row.key}
+                      initialSortKey="run_date"
+                      initialSortDirection="desc"
+                      tableLayout="auto"
+                      emptyMessage="No per-run scores available."
+                    />
+                  </div>
+                )}
+              </div>
+            </details>
+          </>
+        ) : null}
 
-      {pageTab === "dashboard" ? (
-        <>
-      {/* Summary: coverage row, then the ensemble skill row */}
-      <section className="space-y-4 rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
-        <CardHeader title="Summary">
-          <span className="text-xs text-fred-muted">
-            Counts cover every question in the database, including legacy
-            questions before the Track 1/2 split.
-          </span>
-        </CardHeader>
+        {tab === "by-model" ? (
+          <section className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
+            <CardHeader title="By model">
+              {filterBar}
+              <HeaderSelect
+                id="perf-skill-metric"
+                label="Skill on"
+                value={skillMetric}
+                onChange={(v) => setSkillMetric(v as ScoreType)}
+                options={SCORE_TYPES.map((t) => ({ value: t, label: SCORE_TYPE_LABELS[t] }))}
+              />
+            </CardHeader>
+            {data?.summary_rows?.some((r) => isAcePa(r.hazard_code, r.metric)) ? (
+              <p className="mb-3 text-xs text-fred-muted">{ACE_PA_INDICATIVE_NOTE}</p>
+            ) : null}
+            {loading ? loadingRows : isEmpty ? emptyScores : (
+              <>
+                <div className="overflow-x-auto rounded-lg border border-fred-border">
+                  <SortableTable
+                    columns={simpleModelColumns}
+                    rows={showRetired ? [...forecasterRows.shown, ...forecasterRows.hidden] : forecasterRows.shown}
+                    rowKey={(row) => row.key}
+                    initialSortKey="avg_brier"
+                    initialSortDirection="asc"
+                    tableLayout="auto"
+                    emptyMessage="No per-model scores available."
+                    pinnedOrder={(row) =>
+                      row.key === "ensemble_mean_v2" ? -1 : pinActiveFirst(row)
+                    }
+                    rowClassName={pivotRowClass}
+                  />
+                </div>
+                {forecasterRows.hidden.length ? (
+                  <button
+                    type="button"
+                    className="mt-2 text-sm text-fred-primary underline underline-offset-2"
+                    aria-expanded={showRetired}
+                    onClick={() => setShowRetired((v) => !v)}
+                  >
+                    {showRetired
+                      ? "Hide retired and shadow models"
+                      : `Show retired and shadow models (${forecasterRows.hidden.length})`}
+                  </button>
+                ) : null}
+                <details className="mt-4">
+                  <summary className="cursor-pointer text-sm font-medium text-fred-text">
+                    Every score column, every model and benchmark
+                  </summary>
+                  <div className="mt-3 overflow-x-auto rounded-lg border border-fred-border">
+                    <SortableTable
+                      columns={modelColumns}
+                      rows={totalRows}
+                      rowKey={(row) => row.key}
+                      initialSortKey="avg_brier"
+                      initialSortDirection="asc"
+                      tableLayout="auto"
+                      emptyMessage="No scores available."
+                      pinnedOrder={pinActiveFirst}
+                      rowClassName={pivotRowClass}
+                    />
+                  </div>
+                </details>
+              </>
+            )}
+          </section>
+        ) : null}
+
+        {tab === "by-hazard" ? (
+          <section className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
+            <CardHeader title="By hazard">
+              {filterBar}
+              {ensembleSelector}
+            </CardHeader>
+            <p className="mb-3 text-xs text-fred-muted">
+              Scores of <strong>{activeEnsemble ? displayModelName(activeEnsemble) : "Fred's forecast"}</strong>{" "}
+              for each hazard. Choose another ensemble above.
+            </p>
+            {loading ? loadingRows : isEmpty ? emptyScores : (
+              <div className="overflow-x-auto rounded-lg border border-fred-border">
+                <SortableTable
+                  columns={PIVOTED_COLUMNS}
+                  rows={hazardRowsNamed}
+                  rowKey={(row) => row.key}
+                  initialSortKey="avg_brier"
+                  initialSortDirection="asc"
+                  tableLayout="auto"
+                  emptyMessage="No hazard-level scores available."
+                />
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {tab === "benchmarks" ? (
+          <>
+            <section className="space-y-4 rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
+              {filterBar}
+        <div>
+          <CardHeader
+            as="h3"
+            title={`Ensemble skill${activeEnsemble ? ` · ${displayModelName(activeEnsemble)}` : ""}`}
+            tip={`${TOOLTIP_LOWER_IS_BETTER}\n\n${TOOLTIP_PAIRED_REFERENCE}`}
+          >
+            <span className="text-xs text-fred-muted">Lower is better for all three.</span>
+            {ensembleSelector}
+            <SegmentedToggle
+              label="Statistic"
+              value={headlineStat}
+              onChange={setHeadlineStat}
+              options={[
+                { value: "avg", label: "Average" },
+                { value: "median", label: "Median" },
+              ]}
+            />
+          </CardHeader>
+          {loading ? (
+            <div className="grid gap-4 md:grid-cols-3">
+              {SCORE_TYPES.map((st) => (
+                <Skeleton key={st} className="h-28" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-3">
+              {headline.map((h) => (
+                <div key={h.st} className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
+                  <div className="mb-2 flex items-center gap-1 text-xs uppercase tracking-wide text-fred-muted">
+                    {SCORE_TYPE_LABELS[h.st]} <InfoTooltip text={SCORE_TOOLTIPS[h.st]} />
+                  </div>
+                  <div className="space-y-2">
+                    <HeadlineValue cell={h.spd} family="spd" best={h.bestSpd} stat={headlineStat} large />
+                    <HeadlineValue cell={h.binary} family="binary" best={h.bestBinary} stat={headlineStat} large={false} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {!loading && censored.length ? (
+            <p className="mt-3 text-xs text-fred-muted" data-testid="censored-scores-line">
+              People-affected and conflict displacement months known only as a lower bound
+              (an IOM DTM rise or an IDMC displacement count), scored on
+              &ldquo;at least this many&rdquo;, apart from the cards above:{" "}
+              {censored
+                .map((c) => `${CENSORED_SCORE_LABELS[c.scoreType]} ${c.value.toFixed(3)}`)
+                .join(" · ")}{" "}
+              ({censored[0].nQuestions} question{censored[0].nQuestions === 1 ? "" : "s"}).
+            </p>
+          ) : null}
+        </div>
+
+              <div>
+                <CardHeader as="h3" title="Against each benchmark, on the same questions" />
+                {loading ? loadingRows : (
+                  <div className="overflow-x-auto rounded-lg border border-fred-border">
+                    <SortableTable
+                      columns={benchmarkColumns}
+                      rows={benchmarkRows}
+                      rowKey={(r) => r.key}
+                      initialSortKey="skill"
+                      initialSortDirection="desc"
+                      tableLayout="auto"
+                      emptyMessage="No benchmark has scored the same questions yet."
+                    />
+                  </div>
+                )}
+                <p className="mt-2 text-xs text-fred-muted">
+                  Error is the Brier score. Each benchmark is compared on the questions both it and
+                  the chosen ensemble scored, so rows cover different question sets.{" "}
+                  <strong className="text-[#156082]">Bold blue</strong> marks where the ensemble beat
+                  the benchmark.
+                </p>
+              </div>
+            </section>
+            <ScoresOverTime
+              includeTest={includeTest}
+              metricFilter={metric}
+              track={track}
+              ensemble={activeEnsemble}
+              referenceRows={referenceRows}
+            />
+          </>
+        ) : null}
+
+        {tab === "sibyl" ? (
+          initialSibyl ? (
+            <SibylComparison data={initialSibyl} includeTest={includeTest} />
+          ) : (
+            <p className="text-sm text-fred-muted">No deep research comparison is available.</p>
+          )
+        ) : null}
+
+        {tab === "coverage" ? (
+          <>
+            <section className="space-y-4 rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
+              <CardHeader title="What has been checked">
+                <span className="text-xs text-fred-muted">
+                  Counts cover every question in the database, including questions from before
+                  the two tracks.
+                </span>
+              </CardHeader>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
           <KpiCard
             label={
@@ -1198,67 +1669,7 @@ export default function PerformancePanel({
           />
         </div>
 
-        <div>
-          <CardHeader
-            as="h3"
-            title={`Ensemble skill${activeEnsemble ? ` · ${formatModelName(activeEnsemble)}` : ""}`}
-            tip={`${TOOLTIP_LOWER_IS_BETTER}\n\n${TOOLTIP_PAIRED_REFERENCE}`}
-          >
-            <span className="text-xs text-fred-muted">Lower is better for all three.</span>
-            {ensembleSelector}
-            <SegmentedToggle
-              label="Statistic"
-              value={headlineStat}
-              onChange={setHeadlineStat}
-              options={[
-                { value: "avg", label: "Average" },
-                { value: "median", label: "Median" },
-              ]}
-            />
-          </CardHeader>
-          {loading ? (
-            <div className="grid gap-4 md:grid-cols-3">
-              {SCORE_TYPES.map((st) => (
-                <Skeleton key={st} className="h-28" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-3">
-              {headline.map((h) => (
-                <div key={h.st} className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
-                  <div className="mb-2 flex items-center gap-1 text-xs uppercase tracking-wide text-fred-muted">
-                    {SCORE_TYPE_LABELS[h.st]} <InfoTooltip text={SCORE_TOOLTIPS[h.st]} />
-                  </div>
-                  <div className="space-y-2">
-                    <HeadlineValue cell={h.spd} family="spd" best={h.bestSpd} stat={headlineStat} large />
-                    <HeadlineValue cell={h.binary} family="binary" best={h.bestBinary} stat={headlineStat} large={false} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          {!loading && censored.length ? (
-            <p className="mt-3 text-xs text-fred-muted" data-testid="censored-scores-line">
-              People-affected and conflict displacement months known only as a lower bound
-              (an IOM DTM rise or an IDMC displacement count), scored on
-              &ldquo;at least this many&rdquo;, apart from the cards above:{" "}
-              {censored
-                .map((c) => `${CENSORED_SCORE_LABELS[c.scoreType]} ${c.value.toFixed(3)}`)
-                .join(" · ")}{" "}
-              ({censored[0].nQuestions} question{censored[0].nQuestions === 1 ? "" : "s"}).
-            </p>
-          ) : null}
-        </div>
-      </section>
-
-      <ScoresOverTime
-        includeTest={includeTest}
-        metricFilter={metric}
-        track={track}
-        ensemble={activeEnsemble}
-        referenceRows={referenceRows}
-      />
-
+            </section>
       {/* Resolution Coverage Summary */}
       {ratesLoading ? (
         <section className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
@@ -1346,147 +1757,20 @@ export default function PerformancePanel({
         </section>
       ) : null}
 
-      {/* Sibyl deep-research track: understand it + head-to-head vs the ensemble */}
-      {initialSibyl ? (
-        <SibylComparison data={initialSibyl} includeTest={includeTest} />
-      ) : null}
-
-      {/* Detailed Scores: filters + table grouped together */}
-      <section className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
-        <CardHeader title="Detailed Scores">
-          {/* View selector tabs */}
-          <SegmentedToggle
-            label="Detailed scores view"
-            value={view}
-            onChange={setView}
-            options={VIEW_LABELS.map(({ key, label }) => ({ value: key, label }))}
-          />
-          <HeaderSelect
-            id="perf-metric"
-            label="Metric"
-            value={metric ?? ""}
-            onChange={(v) => handleMetricChange(v || null)}
-            options={[
-              { value: "", label: "All Metrics" },
-              { value: "PA", label: "People Affected (PA)" },
-              { value: "FATALITIES", label: "Fatalities" },
-              { value: "EVENT_OCCURRENCE", label: "Event Occurrence (binary)" },
-              { value: "PHASE3PLUS_IN_NEED", label: "Phase 3+ (IPC)" },
-            ]}
-          />
-          <HeaderSelect
-            id="perf-track"
-            label="Track"
-            value={track != null ? String(track) : ""}
-            onChange={(v) => handleTrackChange(v ? Number(v) : null)}
-            options={[
-              { value: "", label: "All Tracks" },
-              { value: "1", label: "Track 1" },
-              { value: "2", label: "Track 2" },
-            ]}
-          />
-          {view === "total" || view === "by_model" ? (
-            <HeaderSelect
-              id="perf-skill-metric"
-              label="Skill on"
-              value={skillMetric}
-              onChange={(v) => setSkillMetric(v as ScoreType)}
-              options={SCORE_TYPES.map((t) => ({ value: t, label: SCORE_TYPE_LABELS[t] }))}
-            />
-          ) : null}
-        </CardHeader>
-        <p className="mb-3 text-xs text-fred-muted">
-          Metric and Track filter the whole page. Ensemble for the By Hazard and By Run views:{" "}
-          <strong>{activeEnsemble ? formatModelName(activeEnsemble) : "none"}</strong> (set in the
-          Summary above).
-        </p>
-        {data?.summary_rows?.some((r) => isAcePa(r.hazard_code, r.metric)) ? (
-          <p className="mb-3 text-xs text-fred-muted">{ACE_PA_INDICATIVE_NOTE}</p>
+          </>
         ) : null}
 
-        {/* Table */}
-        {loading ? (
-          <div className="space-y-2" aria-busy="true" aria-label="Loading scores">
-            {[0, 1, 2, 3, 4, 5].map((i) => (
-              <Skeleton key={i} className="h-7" />
-            ))}
-          </div>
-        ) : isEmpty ? (
-          <div className="rounded-lg border border-fred-border bg-fred-bg px-4 py-6 text-center text-sm text-fred-text">
-            No scores yet{metric || track ? " for these filters" : ""}. A question is scored once one
-            of its horizons resolves against the Resolver&apos;s ground truth, which happens on the 11th of
-            the month after that horizon.
-          </div>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border border-fred-border">
-            {view === "total" && (
-              <SortableTable
-                columns={modelColumns}
-                rows={totalRows}
-                rowKey={(row) => row.key}
-                initialSortKey="avg_brier"
-                initialSortDirection="asc"
-                tableLayout="auto"
-                emptyMessage="No scores available."
-                pinnedOrder={pinActiveFirst}
-                rowClassName={(row) =>
-                  row.key.startsWith("__ext_")
-                    ? "bg-amber-500/5 border-l-2 border-l-amber-400/40"
-                    : row.status === "retired" || row.status === "superseded"
-                      ? "text-fred-muted"
-                      : undefined
-                }
-              />
-            )}
+        {tab === "reports" ? reports : null}
+      </div>
 
-            {view === "by_hazard" && (
-              <SortableTable
-                columns={PIVOTED_COLUMNS}
-                rows={hazardRows}
-                rowKey={(row) => row.key}
-                initialSortKey="avg_brier"
-                initialSortDirection="asc"
-                tableLayout="auto"
-                emptyMessage="No hazard-level scores available."
-              />
-            )}
-
-            {view === "by_run" && (
-              <SortableTable
-                columns={RUN_COLUMNS}
-                rows={runRows}
-                rowKey={(row) => row.key}
-                initialSortKey="run_date"
-                initialSortDirection="desc"
-                tableLayout="auto"
-                emptyMessage="No per-run scores available."
-              />
-            )}
-
-            {view === "by_model" && (
-              <SortableTable
-                columns={modelColumns}
-                rows={modelRows}
-                rowKey={(row) => row.key}
-                initialSortKey="avg_brier"
-                initialSortDirection="asc"
-                tableLayout="auto"
-                emptyMessage="No per-model scores available."
-                pinnedOrder={pinActiveFirst}
-                rowClassName={(row) =>
-                  row.key.startsWith("__ext_")
-                    ? "bg-amber-500/5 border-l-2 border-l-amber-400/40"
-                    : row.status === "retired" || row.status === "superseded"
-                      ? "text-fred-muted"
-                      : undefined
-                }
-              />
-            )}
-          </div>
-        )}
-      </section>
-        </>
-      ) : null}
-    </div>
+      <details className="rounded-lg border border-fred-border bg-fred-surface p-4 shadow-fredCard">
+        <summary className="cursor-pointer text-sm font-medium text-fred-text">
+          How the scores are calculated
+        </summary>
+        <div className="mt-3">
+          <AboutScores />
+        </div>
+      </details>
+    </section>
   );
 }

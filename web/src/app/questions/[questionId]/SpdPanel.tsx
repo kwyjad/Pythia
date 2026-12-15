@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import SpdBarChart from "../../../components/SpdBarChart";
 import type { QuestionBundleResponse } from "../../../lib/types";
+import { dashboardModel } from "../../../lib/track_record";
 
 type SpdPanelProps = {
   bundle: QuestionBundleResponse;
@@ -215,15 +216,15 @@ const SpdPanel = ({ bundle }: SpdPanelProps) => {
 
   const defaultSourceKey = useMemo(() => {
     if (!sources.length) return "";
-    // The API names the aggregate shown as Fred's forecast (the run's stamp,
-    // else the primary map); fall back to BayesMC for an older API.
+    // The API names the published aggregate; the dashboard shows the simple
+    // average in place of BayesMC (lib/track_record.dashboardModel, Dec 2026)
+    // and keeps any other published choice (the anchored blend, Track 2).
     const primary = (forecast as { primary_model?: string | null }).primary_model;
-    const primarySource = primary ? sources.find((source) => source.key === primary) : undefined;
-    if (primarySource) return primarySource.key;
-    const bayesSource = sources.find((source) =>
-      source.key.toLowerCase().includes("bayes")
-    );
-    return bayesSource?.key ?? sources[0].key;
+    const chosen = dashboardModel(primary, sources.map((source) => source.key));
+    const chosenSource = chosen
+      ? sources.find((source) => source.key.toLowerCase() === chosen)
+      : undefined;
+    return chosenSource?.key ?? sources[0].key;
   }, [sources, forecast]);
 
   const [selectedSourceKey, setSelectedSourceKey] = useState(defaultSourceKey);
