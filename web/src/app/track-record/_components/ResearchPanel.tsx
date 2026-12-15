@@ -1086,7 +1086,13 @@ export default function ResearchPanel({
       ? (data.track_counts.track1 ?? 0) + (data.track_counts.track2 ?? 0)
       : 0);
 
-  const ensembleOptions = ensembleModels.map((m) => ({ value: m, label: formatModelName(m) }));
+  // Two stored names can share a public name (the anchored v1 and v2 backfills);
+  // the stored name follows where they would read alike.
+  const ensembleOptions = ensembleModels.map((m) => {
+    const label = displayModelName(m);
+    const clash = ensembleModels.filter((o) => displayModelName(o) === label).length > 1;
+    return { value: m, label: clash ? `${label} · ${m}` : label };
+  });
   const ensembleSelector =
     ensembleOptions.length > 0 ? (
       <HeaderSelect
@@ -1421,7 +1427,9 @@ export default function ResearchPanel({
                     initialSortDirection="asc"
                     tableLayout="auto"
                     emptyMessage="No per-model scores available."
-                    pinnedOrder={pinActiveFirst}
+                    pinnedOrder={(row) =>
+                      row.key === "ensemble_mean_v2" ? -1 : pinActiveFirst(row)
+                    }
                     rowClassName={pivotRowClass}
                   />
                 </div>
@@ -1493,7 +1501,7 @@ export default function ResearchPanel({
         <div>
           <CardHeader
             as="h3"
-            title={`Ensemble skill${activeEnsemble ? ` · ${formatModelName(activeEnsemble)}` : ""}`}
+            title={`Ensemble skill${activeEnsemble ? ` · ${displayModelName(activeEnsemble)}` : ""}`}
             tip={`${TOOLTIP_LOWER_IS_BETTER}\n\n${TOOLTIP_PAIRED_REFERENCE}`}
           >
             <span className="text-xs text-fred-muted">Lower is better for all three.</span>

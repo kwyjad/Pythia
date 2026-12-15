@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
+// @ts-expect-error next.config.js is untyped JavaScript
 import nextConfig, { TRACK_RECORD_REDIRECTS } from "../../../../next.config.js";
 
 describe("old performance URLs redirect to the Track record page", () => {

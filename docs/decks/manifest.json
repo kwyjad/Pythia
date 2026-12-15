@@ -7,7 +7,7 @@
       "title": "Introductory System Overview",
       "file": "0_overview.pptx",
       "last_checked": "2026-12-15",
-      "last_checked_commit": "499bac4",
+      "last_checked_commit": "ab20d12",
       "overview_sections": [
         "Fred in brief",
         "1. Purpose",
@@ -95,8 +95,8 @@
       "number": 5,
       "title": "Resolution and Calibration (plus performance note)",
       "file": "5_resolution_calibration.pptx",
-      "last_checked": "2026-12-08",
-      "last_checked_commit": "55db9a1",
+      "last_checked": "2026-12-15",
+      "last_checked_commit": "ab20d12",
       "overview_sections": [
         "7. Grading",
         "8. Scoring"
@@ -109,7 +109,7 @@
         "pythia/tools/score_baselines.py",
         "pythia/tools/family_recalibration.py",
         "resolver/hazard_resolution/",
-        "web/src/app/performance/"
+        "web/src/app/track-record/"
       ]
     },
     {

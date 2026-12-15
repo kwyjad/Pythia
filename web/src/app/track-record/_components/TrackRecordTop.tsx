@@ -65,7 +65,7 @@ function ReportCard({ rows }: { rows: ReportCardRow[] }) {
         Report card
       </h2>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-sm" data-testid="report-card">
+        <table className="w-full text-sm" data-testid="report-card">
           <thead className="text-left text-xs uppercase tracking-wide text-fred-muted">
             <tr className="border-b border-fred-border">
               <th className="py-2 pr-3">Forecast</th>
@@ -79,14 +79,17 @@ function ReportCard({ rows }: { rows: ReportCardRow[] }) {
                   />
                 </span>
               </th>
-              <th className="py-2 pr-3">What it means</th>
+              <th className="hidden py-2 pr-3 sm:table-cell">What it means</th>
               <th className="py-2 text-right">Checked (n)</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.type.key} className="border-b border-fred-border last:border-0">
-                <td className="py-2 pr-3 font-medium text-fred-text">{r.type.label}</td>
+                <td className="py-2 pr-3 font-medium text-fred-text">
+                  {r.type.label}
+                  <span className="mt-0.5 block text-xs font-normal text-fred-muted sm:hidden">{r.meaning}</span>
+                </td>
                 <td className="py-2 pr-3">
                   <span
                     className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold ${VERDICT_CHIP[r.verdict]}`}
@@ -94,7 +97,7 @@ function ReportCard({ rows }: { rows: ReportCardRow[] }) {
                     {r.verdict}
                   </span>
                 </td>
-                <td className="py-2 pr-3 text-fred-text">{r.meaning}</td>
+                <td className="hidden py-2 pr-3 text-fred-text sm:table-cell">{r.meaning}</td>
                 <td className="py-2 text-right tabular-nums">{r.nQuestions}</td>
               </tr>
             ))}
@@ -112,7 +115,7 @@ function ReportCard({ rows }: { rows: ReportCardRow[] }) {
 function Bar({ label, value, n, max, color }: { label: string; value: number | null; n: number; max: number; color: string }) {
   const width = value != null && max > 0 ? Math.max(2, (value / max) * 100) : 0;
   return (
-    <div className="grid grid-cols-[minmax(0,11rem)_1fr_auto] items-center gap-2 text-sm">
+    <div className="grid grid-cols-[minmax(0,14rem)_1fr_auto] items-center gap-2 text-sm">
       <span className="truncate text-fred-text">
         {label} <span className="text-fred-muted">({n})</span>
       </span>

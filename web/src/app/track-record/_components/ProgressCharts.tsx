@@ -46,7 +46,7 @@ type TrackChoice = "both" | "1" | "2";
 
 const W = 520;
 const H = 280;
-const M = { t: 14, r: 14, b: 40, l: 48 };
+const M = { t: 14, r: 28, b: 40, l: 48 };
 
 function LineChart({
   title,
@@ -131,12 +131,14 @@ function LineChart({
           <Term term={termKey}>{title}</Term>
         </h3>
       </div>
+      <div className="max-w-full overflow-x-auto">
       <SegmentedToggle
         label={`${title}: forecast type`}
         value={option.key}
         onChange={onOption}
         options={options.map((o) => ({ value: o.key, label: o.label }))}
       />
+      </div>
       {months.length < 1 ? (
         <p className="py-10 text-center text-sm text-fred-muted">Nothing of this kind has been checked yet.</p>
       ) : (
@@ -246,7 +248,7 @@ export default function ProgressCharts({
         <h2 id="getting-better" className="text-xl font-semibold text-fred-text">
           Is Fred getting better?
         </h2>
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full items-center gap-2 overflow-x-auto">
           <span className="text-sm text-fred-muted">Track</span>
           <SegmentedToggle
             label="Track"

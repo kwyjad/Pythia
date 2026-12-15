@@ -6,6 +6,13 @@ import InfoTooltip from "../../../components/InfoTooltip";
 import KpiCard from "../../../components/KpiCard";
 import { apiGet } from "../../../lib/api";
 import { formatModelName } from "../../../lib/model_names";
+import { forecasterName } from "../../../lib/public_names";
+
+/** Public name where one exists (lib/public_names), else the model name. */
+const publicModelName = (m: string): string => {
+  const pub = forecasterName(m);
+  return pub.isPublic ? pub.label : formatModelName(m);
+};
 import { CHART_COLORS, CardHeader, ChartFrame, ChartLegend } from "./chart_kit";
 import type {
   SibylComparisonPair,
@@ -531,9 +538,9 @@ export default function SibylComparison({ data: initial, includeTest }: Props) {
               disabled={loading}
               className="rounded border border-fred-secondary bg-fred-surface px-2 py-1 text-xs"
             >
-              <option value="__best__">Best available</option>
+              <option value="__best__">Best available (the published forecast)</option>
               {data.available_baselines.map((m) => (
-                <option key={m} value={m}>{formatModelName(m)}</option>
+                <option key={m} value={m}>{publicModelName(m)}</option>
               ))}
             </select>
           </div>
