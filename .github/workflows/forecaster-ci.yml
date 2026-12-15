@@ -60,6 +60,9 @@ on:
       # Prompt 8 (Dec 2026): ACLED event features, the adjacency table, and
       # the backfill workflow.
       - "resolver/ingestion/acled_features.py"
+      - "resolver/ingestion/acled_monthly_history.py"
+      - "resolver/ingestion/gdacs_alert_history.py"
+      - "pythia/tests/test_prompt12_late_data.py"
       - "resolver/data/country_adjacency.csv"
       - ".github/workflows/escalation_features_backfill.yml"
       - "scripts/refresh_crisiswatch.py"
@@ -474,6 +477,7 @@ jobs:
             pythia/tests/test_anchored_pool.py \
             pythia/tests/test_anchored_shrink_target.py \
             pythia/tests/test_event_references.py \
+            pythia/tests/test_prompt12_late_data.py \
             pythia/tests/test_hindcast.py \
             forecaster/tests/test_prompt_lanes.py \
             forecaster/tests/test_lanes_and_anchored_e2e.py \

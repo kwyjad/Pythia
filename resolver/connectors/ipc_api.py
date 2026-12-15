@@ -47,6 +47,9 @@ from pythia.secret_scrub import scrub_text
 from .protocol import CANONICAL_COLUMNS
 from .validate import empty_canonical, validate_canonical
 
+#: Columns beyond the canonical set that travel into facts_resolved.
+SUPPLEMENTARY_COLUMNS: tuple[str, ...] = ("published_at",)
+
 LOG = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -571,11 +574,14 @@ class IpcApiConnector:
                     "confidence": "high",
                     "revision": "",
                     "ingested_at": now_utc,
+                    # The analysis date IPC states, verbatim (prompt 12 Part
+                    # E): when the projection became known.
+                    "published_at": pub_date or None,
                 }
             )
 
         if not rows:
             return empty_canonical()
 
-        df = pd.DataFrame(rows, columns=CANONICAL_COLUMNS)
-        return validate_canonical(df, source="ipc_api")
+        df = pd.DataFrame(rows, columns=[*CANONICAL_COLUMNS, *SUPPLEMENTARY_COLUMNS])
+        return validate_canonical(df, source="ipc_api", extra_columns=list(SUPPLEMENTARY_COLUMNS))

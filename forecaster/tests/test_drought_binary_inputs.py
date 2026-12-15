@@ -110,8 +110,11 @@ def test_base_rate_section_no_longer_prints_rows_as_months() -> None:
     con = _slv_db()
     base = bp._query_base_rate(con, "SLV", "DR", today=date(2026, 9, 29))
     text = bp._section_base_rate("El Salvador", "drought", base)
-    n = len(_month_seq("2016-01", "2026-08"))
+    # Prompt 12: on 29 Sept 2026 the drought months 2026-06..08 ended fewer
+    # than 107 days before, so they are provisional and left out of the rate.
+    n = len(_month_seq("2016-01", "2026-05"))
     assert f"in 1 of the {n} calendar months" in text
+    assert "Provisional months (not counted above): 2026-06, 2026-07, 2026-08" in text
     assert "2016-01 to 2026-08" in text
     assert "0 of 9" not in text
 
