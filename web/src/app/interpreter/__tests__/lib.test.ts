@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SCORE_GLOSSARY } from "../../../lib/score_glossary";
-import { MORE_LINKS, NAV_LINKS } from "../../../components/Nav";
+import { NAV_LINKS } from "../../../components/Nav";
 import type { InterpreterVersionRow } from "../../../lib/types";
 import {
   LEXICON_TABLE,
@@ -198,29 +198,15 @@ describe("run grouping for the selector", () => {
 });
 
 describe("navigation", () => {
-  it("is a single source of truth (no desktop/mobile duplicate lists)", () => {
-    const hrefs = [...NAV_LINKS, ...MORE_LINKS].map((l) => l.href);
+  it("has exactly five primary items and no duplicates", () => {
+    const hrefs = NAV_LINKS.map((l) => l.href);
+    expect(hrefs).toEqual(["/", "/countries", "/questions", "/track-record", "/how-it-works"]);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
-  it("links the home page as this month's forecast, the report from More", () => {
+  it("links the home page as this month's forecast", () => {
     expect(NAV_LINKS.find((l) => l.href === "/")?.label).toBe("This month's forecast");
-    expect(MORE_LINKS.find((l) => l.href === "/interpreter")?.label).toBe(
-      "Full forecast report"
-    );
-    expect(MORE_LINKS.find((l) => l.href === "/run-summary")?.label).toBe("Run summary");
-  });
-
-  it("keeps every pre-existing destination", () => {
-    const hrefs = [...NAV_LINKS, ...MORE_LINKS].map((l) => l.href);
-    for (const href of [
-      "/", "/run-summary", "/interpreter", "/countries", "/hs-triage", "/questions",
-      "/resolver", "/sibyl", "/costs", "/track-record",
-      "/downloads", "/about",
-    ]) {
-      expect(hrefs).toContain(href);
-    }
-    expect(hrefs.some((h) => h.includes("substack"))).toBe(false);
+    expect(NAV_LINKS.some((l) => l.href.includes("substack"))).toBe(false);
   });
 });
 

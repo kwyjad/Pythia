@@ -73,7 +73,7 @@ def main() -> None:
             {"file": str(spd_panel_path)},
         )
 
-    ai_prompts_path = Path("web/src/app/about/AiPromptsSection.tsx")
+    ai_prompts_path = Path("web/src/app/how-it-works/_components/AiPromptsSection.tsx")
     ai_prompts_content = ai_prompts_path.read_text(encoding="utf-8")
     ai_prompts_tokens = ["border-fred-secondary", "bg-fred-surface"]
     missing_tokens = [token for token in ai_prompts_tokens if token not in ai_prompts_content]
@@ -282,25 +282,20 @@ def main() -> None:
             {"file": str(world_svg_path), "aus_center": aus_center},
         )
 
-    about_page_path = Path("web/src/app/about/page.tsx")
-    ai_prompts_path = Path("web/src/app/about/AiPromptsSection.tsx")
+    about_page_path = Path("web/src/app/how-it-works/prompts/page.tsx")
+    ai_prompts_path = Path("web/src/app/how-it-works/_components/AiPromptsSection.tsx")
     prompts_path = Path("forecaster/prompts.py")
     nav_path = Path("web/src/components/Nav.tsx")
     about_page_content = about_page_path.read_text(encoding="utf-8")
     ai_prompts_content = ai_prompts_path.read_text(encoding="utf-8")
     prompts_content = prompts_path.read_text(encoding="utf-8")
     nav_content = nav_path.read_text(encoding="utf-8")
-    if "const ABOUT_MD" not in about_page_content or "# Welcome!" not in about_page_content:
-        fail_guardrail(
-            "About page must include ABOUT_MD and a Welcome header.",
-            {"file": str(about_page_path)},
-        )
     # The nav declares its links as data (NAV_LINKS) rather than repeating a
     # JSX list per breakpoint, so accept both spellings: the guardrail's
-    # intent is "the nav links to /about", not "the nav uses this syntax".
-    if 'href="/about"' not in nav_content and 'href: "/about"' not in nav_content:
+    # intent is "the nav links to How it works", not "the nav uses this syntax".
+    if 'href="/how-it-works"' not in nav_content and 'href: "/how-it-works"' not in nav_content:
         fail_guardrail(
-            "Navigation must include /about link.",
+            "Navigation must include the /how-it-works link.",
             {"file": str(nav_path)},
         )
     ai_combined = "\n".join([about_page_content, ai_prompts_content])

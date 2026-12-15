@@ -1,0 +1,70 @@
+# A trimmed register in the real file's shape.
+schema_version: 1
+
+not_experiments:
+  lineup_id: "Which models answered."
+
+experiments:
+
+  - id: calibration_advice_arm
+    title: Calibration advice shown to forecasting members
+    status: running
+    hypothesis: "Showing members their calibration findings lowers the primary aggregate's RPS."
+    origin: CLAUDE.md, Per-horizon architecture, Calibration (2026-09-30)
+    scope: {hazard: all, metric: SPD metrics, track: both}
+    unit: question
+    arms: {column: advice_arm, values: [advice, no_advice], ignore: [advice_empty]}
+    comparison: advice minus no_advice
+    stopping_rule:
+      min_n_per_arm: 40
+      early: {n: 25, rule: interval_one_side}
+      review_by: "2027-04-15"
+      proposed: true
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+
+  - id: sibyl_critic_shadow
+    title: Sibyl critic loop, unpublished
+    status: planned
+    hypothesis: >-
+      A debate with a critic improves
+      Sibyl's forecast.
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    comparison: __ext_sibyl_critic minus sibyl
+    stopping_rule:
+      min_n_per_arm: 20
+      review_by: "2027-07-15"
+      proposed: true
+      note: >-
+        The loop runs from January 2027
+        through June 2027.
+    measure:
+      kind: count_sql
+      sql: |
+        SELECT 'paired' AS arm, COUNT(*)
+        FROM sibyl_forecasts
+
+  - id: adversarial_withheld_arm
+    title: Adversarial counter-evidence block withheld
+    status: decided
+    hypothesis: Withholding the block does not make RPS worse, and improves ACE.
+    scope: {hazard: ACE, metric: FATALITIES, track: both}
+    comparison: withheld minus shown
+    stopping_rule:
+      min_n_per_arm: 40
+      early: null
+      review_by: "2027-05-15"
+      proposed: false
+    decision: {owner: Kevin Wyjad, date: "2026-12-04", outcome: "stopped for ACE before its first run: the trigger carries no information, see adversarial_withheld_arm_other", commit: ebe9537}
+
+  - id: published_watch
+    title: Published conflict forecast, watched
+    status: decide
+    hypothesis: The anchored forecast is not worse than the one it replaced.
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    comparison: ensemble_anchored_v2 minus ensemble_bayesmc_v2
+    stopping_rule:
+      min_n_per_arm: 40
+      watch: true
+      review_by: "2027-03-15"
+      proposed: false
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}

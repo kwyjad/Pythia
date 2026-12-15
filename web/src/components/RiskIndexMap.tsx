@@ -1038,7 +1038,7 @@ export default function RiskIndexMap({
   ]);
 
   return (
-    <div className="relative w-full rounded-lg border border-fred-secondary bg-slate-950/30 p-4">
+    <div className="relative w-full rounded-lg border border-fred-secondary bg-fred-bg p-4">
       {svgWarnings.length ? (
         <div className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           {svgWarnings.map((warning) => (
@@ -1139,8 +1139,8 @@ export default function RiskIndexMap({
               be regenerated.
             </div>
           ) : null}
-          <details className="mt-3 rounded-md border border-slate-700/60 bg-slate-950/30 px-3 py-2 text-[11px] text-slate-200 sm:text-xs">
-            <summary className="cursor-pointer text-slate-100">
+          <details className="mt-3 rounded-md border border-fred-border bg-fred-surface px-3 py-2 text-[11px] text-fred-text sm:text-xs">
+            <summary className="cursor-pointer text-fred-text">
               Map debug — SVG loaded: {debugInfo.svgLoaded ? "yes" : "no"} |
               iso3 nodes: {debugInfo.taggedNodes} | matched iso3s:{" "}
               {debugInfo.matchCounts.matchedIso3} | container:{" "}
