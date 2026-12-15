@@ -14,14 +14,15 @@ import { useEffect, useRef, useState } from "react";
 
 export type NavLink = { href: string; label: string };
 
-// Interim targets: prompt 4 merges the track record pages, prompt 5 replaces
+// Track record (/track-record) merged the two performance pages in prompt 4;
+// the analysis reports are one of its tabs. Prompt 5 replaces
 // /about. "This month's forecast" is the home page; the full report it links
 // to (/interpreter) stays in the More menu.
 export const NAV_LINKS: NavLink[] = [
   { href: "/", label: "This month's forecast" },
   { href: "/countries", label: "Countries" },
   { href: "/questions", label: "All forecasts" },
-  { href: "/performance", label: "Track record" },
+  { href: "/track-record", label: "Track record" },
   { href: "/about", label: "How it works" },
 ];
 
@@ -32,7 +33,6 @@ export const MORE_LINKS: NavLink[] = [
   { href: "/resolver", label: "Data sources" },
   { href: "/sibyl", label: "Deep research" },
   { href: "/costs", label: "Costs" },
-  { href: "/performance-analysis", label: "Analysis reports" },
   { href: "/downloads", label: "Downloads" },
 ];
 
@@ -42,7 +42,8 @@ export function moreLinks(showDebug: boolean): NavLink[] {
   return showDebug ? [...MORE_LINKS, DEBUG_LINK] : MORE_LINKS;
 }
 
-/** Exact match, or a sub-path: "/performance" is not active on "/performance-analysis". */
+/** Exact match, or a sub-path: "/track-record" is active on "/track-record/reports"
+ *  but "/performance" is not active on "/performance-analysis". */
 export function isActivePath(pathname: string | null, href: string): boolean {
   if (!pathname) return false;
   if (href === "/") return pathname === "/";

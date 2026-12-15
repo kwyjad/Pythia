@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 
 import type { QuestionBundleResponse } from "../../../lib/types";
+import { DASHBOARD_ENSEMBLE_CHAIN, dashboardModel } from "../../../lib/track_record";
 
 type BinaryPanelProps = {
   bundle: QuestionBundleResponse;
@@ -76,15 +77,15 @@ export default function BinaryPanel({ bundle }: BinaryPanelProps) {
   // Extract per-month probabilities from ensemble (bucket_1 = P(yes))
   const monthlyProbs = useMemo(() => {
     const map = new Map<number, number>();
-    // The published forecast first: the API's primary_model, chosen by the
-    // one map (pythia/primary_aggregate.py; Dec 2026, prompt 11 Part F routes
-    // binary questions through it too). Then the old default chain.
+    // The published forecast (the API's primary_model), with the simple
+    // average shown in place of BayesMC (lib/track_record.dashboardModel,
+    // Dec 2026), then the dashboard chain.
     const primary = (forecast as { primary_model?: string | null }).primary_model;
+    const names = ensembleRows.map((row) => String(row.model_name ?? ""));
+    const picked = dashboardModel(primary, names);
     const preferred = [
-      ...(primary ? [primary.toLowerCase()] : []),
-      "ensemble_bayesmc_v2",
-      "ensemble_mean_v2",
-      "track2_flash",
+      ...(picked ? [picked] : []),
+      ...DASHBOARD_ENSEMBLE_CHAIN,
     ];
     let chosen: ForecastRow[] = [];
     for (const pref of preferred) {

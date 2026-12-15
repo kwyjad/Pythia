@@ -6,9 +6,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { apiGet } from "../../../lib/api";
-import { downloadUrl } from "../../../lib/analysis_reports";
-import { extractHeadings, renderSimpleMarkdown } from "../../../lib/simple_markdown";
+import { apiGet } from "../../../../lib/api";
+import { downloadUrl } from "../../../../lib/analysis_reports";
+import { extractHeadings, renderSimpleMarkdown } from "../../../../lib/simple_markdown";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,7 +32,7 @@ export default async function AnalysisReportPage({ params }: { params: { reportI
 
   return (
     <div className="space-y-4">
-      <Link href="/performance-analysis" className="text-sm text-fred-primary underline underline-offset-2">
+      <Link href="/track-record/reports" className="text-sm text-fred-primary underline underline-offset-2">
         ← All reports
       </Link>
       <div className="flex flex-wrap gap-2">

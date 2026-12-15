@@ -5,7 +5,7 @@
 
 import Link from "next/link";
 
-import type { ReportEntry } from "../../lib/analysis_reports";
+import type { ReportEntry } from "../../../lib/analysis_reports";
 import {
   TYPE_BADGE_CLASSES,
   TYPE_LABELS,
@@ -14,7 +14,7 @@ import {
   earlierVersions,
   placeholderText,
   verdictChip,
-} from "../../lib/analysis_reports";
+} from "../../../lib/analysis_reports";
 
 const ACTION =
   "inline-flex items-center rounded-md border border-fred-border bg-fred-surface px-2.5 py-1 text-xs font-medium text-fred-primary hover:border-fred-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-fred-primary";
@@ -78,7 +78,7 @@ export default function ReportRow({ entry }: { entry: ReportEntry }) {
       )}
       <div className="mt-2 flex flex-wrap gap-2">
         <Link
-          href={`/performance-analysis/${encodeURIComponent(entry.report_id)}`}
+          href={`/track-record/reports/${encodeURIComponent(entry.report_id)}`}
           className={ACTION}
         >
           View
@@ -106,7 +106,7 @@ export default function ReportRow({ entry }: { entry: ReportEntry }) {
                   {v.rerun_date ? `Rerun ${dateLabel(v.rerun_date)}` : "Original"}
                   {v.prepared ? `, prepared ${dateLabel(v.prepared)}` : ""}
                 </span>
-                <Link href={`/performance-analysis/${encodeURIComponent(v.report_id)}`} className={SMALL_LINK}>
+                <Link href={`/track-record/reports/${encodeURIComponent(v.report_id)}`} className={SMALL_LINK}>
                   View
                 </Link>
                 {v.pdf_asset && (

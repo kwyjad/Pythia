@@ -3,15 +3,17 @@
 // Licensed under the Pythia Non-Commercial Public License v1.0.
 // See the LICENSE file in the project root for details.
 
-import { apiGet } from "../../lib/api";
-import type { AnalysisReportsResponse } from "../../lib/analysis_reports";
-import { filtersFromParams } from "../../lib/analysis_reports";
+import Link from "next/link";
+
+import { apiGet } from "../../../lib/api";
+import type { AnalysisReportsResponse } from "../../../lib/analysis_reports";
+import { filtersFromParams } from "../../../lib/analysis_reports";
 import PerformanceAnalysisClient from "./PerformanceAnalysisClient";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function PerformanceAnalysisPage({
+export default async function AnalysisReportsPage({
   searchParams,
 }: {
   searchParams: { [key: string]: string | string[] | undefined };
@@ -29,7 +31,10 @@ export default async function PerformanceAnalysisPage({
   return (
     <div className="space-y-6">
       <section className="space-y-3">
-        <h1 className="text-3xl font-semibold">Performance Analysis</h1>
+        <Link href="/track-record" className="text-sm text-fred-primary underline underline-offset-2">
+          ← Track record
+        </Link>
+        <h1 className="text-3xl font-semibold">Analysis reports</h1>
         <p className="max-w-3xl text-sm leading-relaxed text-fred-text">
           Three kinds of report look back at how Fred did. The{" "}
           <strong>skill analysis</strong> asks how good the forecasts were once the

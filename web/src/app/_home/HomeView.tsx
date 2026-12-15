@@ -392,7 +392,7 @@ export default function HomeView({
                 ) : (
                   <p className="text-sm text-fred-muted">Too few forecasts checked yet.</p>
                 )}
-                <Link href={withTest("/performance", includeTest)} className="text-sm text-fred-primary underline">
+                <Link href={withTest("/track-record", includeTest)} className="text-sm text-fred-primary underline">
                   Track record
                 </Link>
               </section>

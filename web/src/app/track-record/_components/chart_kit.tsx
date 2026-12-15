@@ -11,7 +11,7 @@
 
 import type { ReactNode } from "react";
 
-import InfoTooltip from "../../components/InfoTooltip";
+import InfoTooltip from "../../../components/InfoTooltip";
 
 // Validated categorical pair (dataviz validator, light surface): the ensemble
 // blue and the benchmark burnt orange. Green/red keep their page-wide meaning

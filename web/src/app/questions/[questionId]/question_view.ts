@@ -5,6 +5,7 @@
 
 import { addMonths, monthLabel, ymIndex } from "../../interpreter/lib";
 import { argMax, expectedValue } from "../../../lib/forecast_format";
+import { dashboardModel } from "../../../lib/track_record";
 import type { QuestionBundleResponse } from "../../../lib/types";
 
 type Row = Record<string, unknown>;
@@ -23,11 +24,10 @@ export type PublishedForecast = {
   months: number[][];
 };
 
-const PREFERENCE = ["ensemble_bayesmc_v2", "ensemble_mean_v2", "track2_flash"];
 
 /**
- * The published forecast (the API's primary_model, else the old default
- * chain) as six month vectors over the bundle's band labels.
+ * The forecast the dashboard shows (the API's primary_model, with the simple
+ * average in place of BayesMC) as six month vectors over the bundle's band labels.
  */
 export function publishedForecast(bundle: QuestionBundleResponse): PublishedForecast {
   const question = (bundle.question ?? {}) as Row;
@@ -42,9 +42,11 @@ export function publishedForecast(bundle: QuestionBundleResponse): PublishedFore
   const rows = (Array.isArray(forecast.ensemble_spd) ? forecast.ensemble_spd : []) as Row[];
   const names = new Set(rows.map((r) => String(r.model_name ?? "")));
   const primary = typeof forecast.primary_model === "string" ? forecast.primary_model : null;
+  // The API's published choice, with the simple average shown in place of
+  // BayesMC (lib/track_record.dashboardModel, Dec 2026).
+  const picked = dashboardModel(primary, Array.from(names));
   const model =
-    (primary && names.has(primary) ? primary : null) ??
-    PREFERENCE.find((p) => names.has(p)) ??
+    (picked ? Array.from(names).find((nm) => nm.toLowerCase() === picked) ?? picked : null) ??
     (rows[0] ? String(rows[0].model_name ?? "") || null : null);
   const chosen = rows.filter((r) => String(r.model_name ?? "") === (model ?? ""));
   const width = isBinary ? 1 : labels.length;

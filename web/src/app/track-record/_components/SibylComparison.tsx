@@ -2,17 +2,17 @@
 
 import { useMemo, useState } from "react";
 
-import InfoTooltip from "../../components/InfoTooltip";
-import KpiCard from "../../components/KpiCard";
-import { apiGet } from "../../lib/api";
-import { formatModelName } from "../../lib/model_names";
+import InfoTooltip from "../../../components/InfoTooltip";
+import KpiCard from "../../../components/KpiCard";
+import { apiGet } from "../../../lib/api";
+import { formatModelName } from "../../../lib/model_names";
 import { CHART_COLORS, CardHeader, ChartFrame, ChartLegend } from "./chart_kit";
 import type {
   SibylComparisonPair,
   SibylComparisonResponse,
   SibylVariantComparison,
   SibylComparisonStat,
-} from "../../lib/types";
+} from "../../../lib/types";
 
 // Colours come from the shared chart kit (validated palette, light surface).
 // Green = Sibyl better, red = Sibyl worse (all three scores are lower-is-better).

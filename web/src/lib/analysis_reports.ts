@@ -216,3 +216,19 @@ export function downloadUrl(reportId: string, format: "pdf" | "md"): string {
 export function earlierVersions(entry: ReportEntry): ReportVersion[] {
   return entry.versions.filter((v) => v.report_id !== entry.report_id);
 }
+
+/** fc_run_id -> report id of that run's forecast pipeline review, for the
+ *  Track record page's By run "Detail" links. Dry runs and placeholders are
+ *  left out; the newest version of a review is the entry's own id. */
+export function forecastReviewLinks(data: AnalysisReportsResponse | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const cycle of data?.cycles ?? []) {
+    for (const run of cycle.forecast_runs ?? []) {
+      const review = run.reports.find(
+        (r) => r.type === "forecast" && r.available && r.report_id && !r.dry_run,
+      );
+      if (review?.report_id && !out[run.fc_run_id]) out[run.fc_run_id] = review.report_id;
+    }
+  }
+  return out;
+}

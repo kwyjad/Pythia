@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from pythia.api.core import (
     _con,
+    _country_name,
     _execute,
     _heavy,
     _rows_from_cursor,
@@ -196,6 +197,7 @@ def performance_track_record(
         "by_run": [],
         "runs": [],
         "last_scored_at": None,
+        "country_names": {},
     }
     con = _con()
     if not _table_exists(con, "scores") or not _table_exists(con, "questions"):
@@ -205,6 +207,15 @@ def performance_track_record(
     except Exception:  # noqa: BLE001 - the run list is additive
         logger.debug("track record run list failed", exc_info=True)
     empty["last_scored_at"] = _last_scored_at(con, include_test)
+    # Names for every country with a question, so the page can label a
+    # question id (the best and worst calls) without a second table.
+    try:
+        iso_rows = _execute(con, "SELECT DISTINCT UPPER(iso3) FROM questions WHERE iso3 IS NOT NULL").fetchall()
+        empty["country_names"] = {
+            str(r[0]): _country_name(str(r[0])) for r in iso_rows if r[0] and _country_name(str(r[0]))
+        }
+    except Exception:  # noqa: BLE001
+        logger.debug("track record country names failed", exc_info=True)
 
     f = _score_filters(con, metric=None, track=track, include_test=include_test)
     month_sql = _forecast_month_sql(con, include_test) or "NULL"
