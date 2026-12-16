@@ -22,8 +22,9 @@ seen. None of these is a vulnerability in itself:
   gave, including the excerpts of source reports a prompt quotes.
 - **The release database.** The DuckDB file attached to the
   `pythia-data-latest` release, which the API serves. It is built by
-  `scripts/ci/build_release_db.py`, which leaves out licensed third-party rows
-  and pipeline internals and scrubs credentials from every text column.
+  `scripts/ci/build_release_db.py`, which publishes only the tables it names
+  (`PUBLISHED_TABLES`), leaves out licensed third-party rows and pipeline
+  internals, and scrubs credentials from every text column.
 
 What would be a vulnerability: a credential in any published file, log or
 artifact; licensed raw data (ACLED events, EM-DAT records, ACAPS narrative

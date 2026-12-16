@@ -136,6 +136,32 @@ def _summary(lines: list[str]) -> None:
         pass
 
 
+def report_unclassified(manifest: Dict[str, Any]) -> Optional[int]:
+    """Say how many tables the last publish left out unclassified.
+
+    A table in neither ``PUBLISHED_TABLES`` nor ``EXCLUDED_TABLES`` is dropped
+    from the release (scripts/ci/build_release_db.py). That is safe, but a
+    table someone meant to publish is missing from the dashboard until it is
+    classified, so the count is a warning and never fails the watchdog.
+    Returns the count, or None when the manifest predates the field.
+    """
+
+    tables = manifest.get("unclassified_tables")
+    if tables is None:
+        print("Unclassified tables: not recorded by this release's manifest")
+        return None
+    names = ", ".join(tables)
+    if tables:
+        print(f"::warning title=Unclassified tables::{len(tables)} table(s) were "
+              f"left out of the release because neither PUBLISHED_TABLES nor "
+              f"EXCLUDED_TABLES names them: {names}")
+    else:
+        print("Unclassified tables: 0")
+    _summary([f"Unclassified tables left out of the release: {len(tables)}"
+              + (f" ({names})" if tables else "")])
+    return len(tables)
+
+
 def run(args: argparse.Namespace, sleep=time.sleep, now=time.monotonic) -> int:
     api_base = args.api_base or os.environ.get("PYTHIA_API_BASE_URL") or DEFAULT_API_BASE
     try:
@@ -145,6 +171,8 @@ def run(args: argparse.Namespace, sleep=time.sleep, now=time.monotonic) -> int:
         print(f"::warning::{msg}")
         _summary(["#### Dashboard sync check", "", msg])
         return 1 if args.mode == "watchdog" else 0
+
+    report_unclassified(manifest)
 
     deadline = now() + args.wait_min * 60
     version: Optional[Dict[str, Any]] = None

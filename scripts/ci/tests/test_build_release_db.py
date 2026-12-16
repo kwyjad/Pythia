@@ -312,6 +312,10 @@ class TestLicensedAndInternalTables:
             "conflict_triggers", "conflict_trigger_docs",
             "escalation_precursors", "escalation_precursor_docs",
             "escalation_judgements", "escalation_screen_models",
+            # Classified by the allow-list audit (Dec 2026): not in the
+            # release of 13 Dec 2026, read by no served path.
+            "acled_monthly_fatalities_extended", "acled_monthly_history",
+            "gdacs_alert_history", "anchored_event_weights",
         }
 
     def test_nothing_served_reads_the_sibyl_evidence_table(self):
@@ -452,3 +456,43 @@ class TestReleaseReport:
         data = json.loads(report.read_text())
         assert data["canonical_counts"]["haz_triggers"] == 200
         assert "haz_triggers" in data["dropped_tables"]
+
+
+# ---------------------------------------------------------------------------
+# Dec 2026 security audit: the release is an allow list.
+# ---------------------------------------------------------------------------
+
+
+class TestUnclassifiedTables:
+    """The builder's half; the classification of every table is checked by
+    test_release_tables_classified.py, which ci-lint runs on every PR."""
+
+    def test_an_unclassified_table_is_dropped_and_reported(self, tmp_path, capsys):
+        src = _src(tmp_path, with_machine_tables=False)
+        con = duckdb.connect(str(src))
+        con.execute("CREATE TABLE third_party_text_nobody_classified (body TEXT)")
+        con.execute("INSERT INTO third_party_text_nobody_classified VALUES ('page text')")
+        # A view is not a table of its own: the release keeps it (the real
+        # release carries facts_monthly_deltas) and DROP TABLE would refuse it.
+        con.execute("CREATE VIEW some_view AS SELECT * FROM questions")
+        con.close()
+        out = tmp_path / "release.duckdb"
+        report = tmp_path / "report.json"
+        rc = brd.main(["--src", str(src), "--out", str(out), "--report-json", str(report)])
+        assert rc == 0  # the publish still succeeds
+        published = duckdb.connect(str(out), read_only=True)
+        try:
+            names = {r[0] for r in published.execute(
+                "SELECT table_name FROM information_schema.tables").fetchall()}
+        finally:
+            published.close()
+        assert "third_party_text_nobody_classified" not in names
+        assert "questions" in names
+        assert "some_view" in names
+        captured = capsys.readouterr().out
+        assert "::warning title=Unclassified table::" in captured
+        import json as _json
+
+        body = _json.loads(report.read_text())
+        assert body["unclassified_tables"] == ["third_party_text_nobody_classified"]
+        assert body["canonical_counts"]["third_party_text_nobody_classified"] == 1
