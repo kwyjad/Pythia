@@ -32,7 +32,9 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
-          node-version: "20"
+          # Next.js 16 needs Node >= 20.9; Vitest 5 and jsdom 31 need 22.
+          # Render must run Node 22 as well (web/package.json "engines").
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: web/package-lock.json
 
@@ -55,6 +57,22 @@ jobs:
           STEP_NEXTJS_CACHE_CACHE_HIT: ${{ steps.nextjs-cache.outputs.cache-hit }}
         run: |
           echo "Next.js cache hit: ${STEP_NEXTJS_CACHE_CACHE_HIT}"
+
+      - name: Lint
+        working-directory: web
+        # ESLint 9 with the flat config in web/eslint.config.mjs (Next.js 16
+        # removed `next lint`).
+        run: npm run lint
+
+      # Advisory: reports known vulnerabilities in what the dashboard ships,
+      # and never fails the job; Dependabot proposes the fixes.
+      - name: Audit production dependencies (warning only)
+        working-directory: web
+        continue-on-error: true
+        run: |
+          if ! npm audit --omit=dev --audit-level=high; then
+            echo "::warning title=npm audit::npm audit --omit=dev found a high or critical advisory in the dashboard's dependencies"
+          fi
 
       - name: Unit tests
         working-directory: web

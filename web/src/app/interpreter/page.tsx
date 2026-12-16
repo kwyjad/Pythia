@@ -18,11 +18,12 @@ export const metadata = { title: "This month's report" };
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function InterpreterPage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function InterpreterPage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
   const interpretationId =
     typeof searchParams?.interpretation_id === "string"
@@ -45,11 +46,11 @@ export default async function InterpreterPage({
     interpretationId
       ? apiGet<{ interpretation: InterpreterReport }>(
           `/interpreter/${encodeURIComponent(interpretationId)}`
-        ).then((body) => ({
-          has_interpretation: true,
-          kind: body.interpretation.kind,
-          interpretation: body.interpretation,
-        }) as InterpreterLatestResponse)
+        ).then((body) => (({
+      has_interpretation: true,
+      kind: body.interpretation.kind,
+      interpretation: body.interpretation
+    }) as InterpreterLatestResponse))
       : apiGet<InterpreterLatestResponse>("/interpreter/latest", {
           kind: "combined",
           include_test: includeTest || undefined,

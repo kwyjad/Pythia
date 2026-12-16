@@ -15,11 +15,12 @@ export const metadata = { title: "Analysis reports" };
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function AnalysisReportsPage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function AnalysisReportsPage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   let data: AnalysisReportsResponse | null = null;
   let loadError: string | null = null;
   try {

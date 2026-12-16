@@ -25,7 +25,10 @@ export async function POST(request: Request) {
   if (!tokenMatches(request.headers.get("x-revalidate-token"), expected)) {
     return Response.json({ error: "unauthorised" }, { status: 401 });
   }
-  revalidateTag(API_CACHE_TAG);
+  // Next 16 takes a cache profile. `expire: 0` drops the entries outright,
+  // which is what this route promises ("shows at once"); a named profile
+  // such as "max" would serve stale answers while refetching.
+  revalidateTag(API_CACHE_TAG, { expire: 0 });
   return Response.json({ revalidated: true, tag: API_CACHE_TAG });
 }
 

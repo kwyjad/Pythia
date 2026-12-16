@@ -72,11 +72,12 @@ async function loadCountryNameMap(): Promise<Map<string, string>> {
   return map;
 }
 
-const CountriesPage = async ({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) => {
+const CountriesPage = async (
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) => {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
 
   if (process.env.NODE_ENV !== "production") {

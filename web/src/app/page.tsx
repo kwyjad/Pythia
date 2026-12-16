@@ -28,11 +28,12 @@ export const metadata = {
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function HomePage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function HomePage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
   const test = includeTest || undefined;
   const [latest, map, version, outlook, verdicts] = await Promise.allSettled([

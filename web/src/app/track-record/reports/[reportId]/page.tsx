@@ -14,7 +14,8 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 /** "Forecast review, 2026-12-13" style title from the report id. */
-export function generateMetadata({ params }: { params: { reportId: string } }) {
+export async function generateMetadata(props: { params: Promise<{ reportId: string }> }) {
+  const params = await props.params;
   const id = decodeURIComponent(params.reportId);
   const kind = id.startsWith("fred_forecast_review")
     ? "Forecast pipeline review"
@@ -30,7 +31,8 @@ export function generateMetadata({ params }: { params: { reportId: string } }) {
 const ACTION =
   "inline-flex items-center rounded-md border border-fred-border bg-fred-surface px-3 py-1.5 text-sm font-medium text-fred-primary hover:border-fred-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-fred-primary";
 
-export default async function AnalysisReportPage({ params }: { params: { reportId: string } }) {
+export default async function AnalysisReportPage(props: { params: Promise<{ reportId: string }> }) {
+  const params = await props.params;
   const reportId = decodeURIComponent(params.reportId);
   let body: { report_id: string; title: string | null; markdown: string } | null = null;
   let error: string | null = null;

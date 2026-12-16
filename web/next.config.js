@@ -14,7 +14,7 @@ try {
 
 const isDev = process.env.NODE_ENV !== "production";
 
-// Next.js 14 writes inline bootstrap scripts and inline styles without a
+// Next.js writes inline bootstrap scripts and inline styles without a
 // nonce, so 'unsafe-inline' stays for those two; everything else is closed.
 const csp = [
   "default-src 'self'",
@@ -77,7 +77,7 @@ const nextConfig = {
   poweredByHeader: false,
   // The dashboard uses no next/image. With the optimiser off, /_next/image
   // answers 404, which closes the route every image-optimiser advisory
-  // against Next 14 goes through (14.2.35 is the last 14.x release).
+  // against Next.js has gone through.
   images: { unoptimized: true },
   async redirects() {
     return [...TRACK_RECORD_REDIRECTS, ...HOW_IT_WORKS_REDIRECTS];

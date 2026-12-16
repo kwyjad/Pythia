@@ -9,10 +9,8 @@ export const dynamic = "force-dynamic";
 
 /** The prompts of one archived version, as JSON. Only versions listed in
  *  docs/prompts/versions.json are served; anything else is 404. */
-export async function GET(
-  _request: Request,
-  { params }: { params: { version: string } },
-): Promise<Response> {
+export async function GET(_request: Request, props: { params: Promise<{ version: string }> }): Promise<Response> {
+  const params = await props.params;
   const prompts = await extractListedVersionPrompts(params.version);
   if (prompts === null) {
     return new Response("Not found", { status: 404 });

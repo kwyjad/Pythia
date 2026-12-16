@@ -19,11 +19,12 @@ export const metadata = { title: "This month's report (print)" };
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function InterpreterPrintPage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function InterpreterPrintPage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
   const interpretationId =
     typeof searchParams?.interpretation_id === "string"

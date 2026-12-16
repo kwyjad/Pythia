@@ -11,14 +11,15 @@ import QuestionDetailView, { type EarlierForecast } from "./QuestionDetailView";
 import { countryName as lookupCountryName } from "../../../lib/country_names_server";
 import { parseQuestionId, questionPageTitle } from "../../../lib/page_titles";
 
-export async function generateMetadata({ params }: { params: { questionId: string } }) {
+export async function generateMetadata(props: { params: Promise<{ questionId: string }> }) {
+  const params = await props.params;
   const iso3 = parseQuestionId(params.questionId)?.iso3 ?? "";
   return { title: questionPageTitle(params.questionId, iso3 ? await lookupCountryName(iso3) : null) };
 }
 
 type QuestionPageProps = {
-  params: { questionId: string };
-  searchParams?: { hs_run_id?: string; include_test?: string; [key: string]: string | string[] | undefined };
+  params: Promise<{ questionId: string }>;
+  searchParams?: Promise<{ hs_run_id?: string; include_test?: string; [key: string]: string | string[] | undefined }>;
 };
 
 const isNotFoundError = (error: unknown) =>
@@ -26,7 +27,9 @@ const isNotFoundError = (error: unknown) =>
 
 const RUN = /^fc_\d{6,12}$/;
 
-const QuestionPage = async ({ params, searchParams }: QuestionPageProps) => {
+const QuestionPage = async (props: QuestionPageProps) => {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const includeTest = searchParams?.include_test === "true";
 
   let bundle: QuestionBundleResponse;

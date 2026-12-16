@@ -16,11 +16,12 @@ export const revalidate = 0;
 
 const RUN = /^(latest|all|fc_\d{6,12})$/;
 
-export default async function QuestionsPage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function QuestionsPage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
   const rawRun = Array.isArray(searchParams?.run) ? searchParams.run[0] : searchParams?.run;
   const requestedRun = rawRun && RUN.test(rawRun) ? rawRun : "latest";
