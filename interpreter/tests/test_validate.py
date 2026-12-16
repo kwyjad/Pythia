@@ -338,7 +338,7 @@ class TestValidateInterpretation:
         assert report.passed, json.dumps(report.as_dict(), indent=1)
         assert set(report.checks) == {
             "schema", "referential", "numeric", "prose", "style", "categories",
-            "proper_nouns", "generic_phrases",
+            "proper_nouns", "generic_phrases", "scale_words",
         }
 
     def test_schema_failure_flows_through(self):
@@ -567,3 +567,28 @@ class TestEvMultipleIsVerifiable:
         )
         assert not result.passed
         con.close()
+
+
+class TestScaleWords:
+    """The report states figures; it never describes the probability scale."""
+
+    def test_finds_band_words_at_word_boundaries(self):
+        from interpreter.validate import find_scale_words
+        assert find_scale_words("It sits in the top band, near the ceiling.") == ["top band", "ceiling"]
+        assert find_scale_words("Two buckets moved.") == ["buckets"]
+        assert find_scale_words("A bandwidth problem; the husband left.") == []
+
+    def test_flags_but_never_fails(self, caplog):
+        from interpreter.validate import check_scale_words
+        content = _content()
+        content["headline"] = "Sudan hunger sits in the top band."
+        with caplog.at_level("WARNING"):
+            result = check_scale_words(content)
+        assert result.passed is True
+        assert result.detail["n_fields"] == 1
+        assert result.detail["hits"][0]["words"] == ["top band"]
+        assert "probability scale" in caplog.text
+
+    def test_clean_content_has_no_hits(self):
+        from interpreter.validate import check_scale_words
+        assert check_scale_words(_content()).detail["n_fields"] == 0

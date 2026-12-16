@@ -5,10 +5,11 @@
 
 import { apiGet } from "../../lib/api";
 import type { ForecastOverviewResponse } from "../../lib/types";
+import { PAGE_DESCRIPTIONS, pageMetadata } from "../../lib/site_meta";
 import ForecastsView from "./ForecastsView";
 import { parseFilters } from "./filters";
 
-export const metadata = { title: "All forecasts" };
+export const metadata = pageMetadata("All forecasts", PAGE_DESCRIPTIONS.allForecasts, "/questions");
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;

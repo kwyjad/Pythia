@@ -80,6 +80,12 @@ def _make_db(path: Path) -> None:
             (RUN, ECU, "ensemble_bayesmc_v2", "ECU", "FL", "PA", 3.94, 7560.0, 382_660.0, 50_000.0),
         ],
     )
+    con.execute("CREATE TABLE hs_triage (run_id TEXT, iso3 TEXT, hazard_code TEXT, is_test BOOLEAN)")
+    con.executemany(
+        "INSERT INTO hs_triage VALUES (?, ?, 'FL', ?)",
+        [("hs_20261213T103429", c, False) for c in ("PAK", "ECU", "SOM", "AFG")]
+        + [("hs_20261213T103429", "TST", True), ("hs_20261113T035247", "OLD", False)],
+    )
     con.execute(
         "CREATE TABLE interpretations (interpretation_id TEXT, run_id TEXT, hs_run_id TEXT, kind TEXT, "
         "status TEXT, version INTEGER, content_json TEXT, figures_json TEXT, validation_json TEXT, "
@@ -134,6 +140,12 @@ def test_7_the_map_reports_every_question_the_run_forecast(client) -> None:
     assert sum(r["n_questions"] for r in body["rows"]) == 2
     assert body["n_forecasts"] == 3
     assert body["n_countries_forecast"] == 3
+
+
+def test_the_map_reports_how_many_countries_the_scan_looked_at(client) -> None:
+    # The home page's first sentence: "Fred looked at N countries".
+    body = client.get("/v1/interpreter/attention_map").json()
+    assert body["n_countries_scanned"] == 4
 
 
 def test_10_entry_changes_describe_the_report_list(client) -> None:

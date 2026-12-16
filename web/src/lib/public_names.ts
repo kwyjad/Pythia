@@ -144,6 +144,19 @@ export const GLOSSARY = {
     technical:
       "Yes-or-no questions: the chance of an Orange or Red GDACS alert in each month, scored by the yes-or-no Brier score (0 to 1). Never averaged with the counts scores.",
   },
+  ipc: {
+    label: "IPC",
+    plain:
+      "The Integrated Food Security Phase Classification: the standard scale for how severe hunger is. Phase 3 means crisis.",
+    technical:
+      "IPC phases run from 1 (minimal) to 5 (famine). Fred's hunger questions count people in Phase 3 or worse, read from IPC and FEWS NET Current Situation analyses; where a source gives a range, the lower end is the figure.",
+  },
+  fews_net: {
+    label: "FEWS NET",
+    plain: "The Famine Early Warning Systems Network, which publishes food security outlooks.",
+    technical:
+      "FEWS NET publishes IPC-compatible Current Situation and Most Likely projections for about 30 countries. Fred resolves hunger questions on the Current Situation figure and shows the projection as context.",
+  },
 } as const satisfies Record<string, PublicName>;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

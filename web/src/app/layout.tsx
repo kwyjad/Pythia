@@ -5,13 +5,12 @@ import type { Metadata } from "next";
 
 import Footer from "../components/Footer";
 import Nav from "../components/Nav";
-import { HOME_TITLE, TITLE_TEMPLATE } from "../lib/page_titles";
+import { rootMetadata } from "../lib/site_meta";
 
-export const metadata: Metadata = {
-  // Every page states only what it is about; " | Fred" is appended here.
-  title: { default: HOME_TITLE, template: TITLE_TEMPLATE },
-  description: "An AI-driven end-to-end humanitarian impact forecasting system"
-};
+// Every page states only what it is about; " | Fred" is appended by the
+// title template. metadataBase comes from NEXT_PUBLIC_SITE_URL so the link
+// preview's image URL is absolute.
+export const metadata: Metadata = rootMetadata();
 
 type RootLayoutProps = {
   children: React.ReactNode;

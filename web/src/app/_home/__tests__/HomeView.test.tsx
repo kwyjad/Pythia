@@ -68,9 +68,14 @@ describe("HomeView", () => {
       "ForecastMade 13 December 2026 · looks ahead to January – June 2027"
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Fred's forecast for January – June 2027"
+    );
+    // The report's headline is the lead paragraph, not the H1.
+    expect(screen.getByTestId("home-lead")).toHaveTextContent(
       "Hunger in Sudan and Pakistan is forecast to rise sharply."
     );
-    expect(screen.getByText(/Five need attention\.$/)).toBeInTheDocument();
+    // The model's run summary is replaced by a sentence computed from the data.
+    expect(screen.queryByText(/Five need attention\.$/)).toBeNull();
     expect(screen.queryByText(/third sentence/)).toBeNull();
     expect(screen.getByRole("link", { name: "Read the full forecast report" })).toHaveAttribute("href", "/interpreter");
     expect(screen.getByRole("link", { name: "Download PDF" })).toBeInTheDocument();
@@ -161,5 +166,40 @@ describe("HomeView", () => {
     expect(items.map((li) => li.textContent)).toEqual(
       card.map((r) => `${r.type.label} (${r.nQuestions})${r.verdict}`),
     );
+  });
+
+  it("opens with the first-visit intro strip and the computed sentence", () => {
+    render(
+      <HomeView
+        report={decemberReport()}
+        {...baseProps}
+        attentionMap={{ ...baseProps.attentionMap, n_forecasts: 132, n_countries_forecast: 87, n_countries_scanned: 120 }}
+      />
+    );
+    const intro = screen.getByTestId("home-intro");
+    expect(intro).toHaveTextContent(
+      "Fred is an experimental system: AI models forecast floods, storms, conflict and hunger for about 120 countries each month, then check themselves against what happened."
+    );
+    expect(within(intro).getByRole("link", { name: /How it works/ })).toHaveAttribute("href", "/how-it-works");
+    const n = decemberReport().content_resolved?.attention?.length ?? 0;
+    expect(screen.getByTestId("home-summary")).toHaveTextContent(
+      `This month Fred looked at 120 countries and made 132 forecasts for 87 of them. ${n} need attention.`
+    );
+  });
+
+  it("keeps internal words out of the home page text outside tooltips", () => {
+    const { container } = render(<HomeView report={decemberReport()} {...baseProps} />);
+    const summary = screen.queryByTestId("home-summary")?.textContent ?? "";
+    const intro = screen.getByTestId("home-intro").textContent ?? "";
+    for (const word of [/regime/i, /ensemble/i, /\btrack\b/i, /\bscan/i]) {
+      expect(summary).not.toMatch(word);
+      expect(intro).not.toMatch(word);
+    }
+    expect(container).toBeTruthy();
+  });
+
+  it("puts the hunger tooltip on the first hunger entry only", () => {
+    render(<HomeView report={decemberReport()} {...baseProps} />);
+    expect(screen.getAllByRole("button", { name: "What is crisis-level hunger?" })).toHaveLength(1);
   });
 });

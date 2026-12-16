@@ -493,6 +493,7 @@ def interpreter_attention_map(
     # clothes, and the dashboard is not allowed to do that, so the frontend is
     # told which case it is in and says so.
     n_forecasts, n_countries = _run_forecast_counts(con, run_id, include_test)
+    n_scanned = _run_countries_scanned(con, run_id, include_test)
     return {
         "has_data": bool(rows),
         "has_movement": any(r.get("movement") is not None for r in rows),
@@ -505,7 +506,53 @@ def interpreter_attention_map(
         # run (126 against 132 on 13 Dec 2026, Dec 2026 dashboard review).
         "n_forecasts": n_forecasts,
         "n_countries_forecast": n_countries,
+        # Countries the horizon scan looked at for this run (hs_triage), so the
+        # home page can say "looked at N countries and made forecasts for M".
+        "n_countries_scanned": n_scanned,
     }
+
+
+def _run_countries_scanned(con, run_id: str, include_test: bool) -> int | None:
+    """Distinct countries in hs_triage for the HS run behind a forecaster run.
+
+    The HS run is read from run_questions (forecaster_run_id), else from the
+    questions' origin. None when the tables are absent or nothing matches.
+    """
+    if not _table_exists(con, "hs_triage") or not _table_exists(con, "forecasts_ensemble"):
+        return None
+    try:
+        hs_run = None
+        if _table_exists(con, "run_questions"):
+            row = _execute(
+                con,
+                "SELECT MAX(hs_run_id) FROM run_questions WHERE forecaster_run_id = ?",
+                [run_id],
+            ).fetchone()
+            hs_run = row[0] if row and row[0] else None
+        if not hs_run:
+            row = _execute(
+                con,
+                """
+                SELECT MAX(q.hs_run_id) FROM forecasts_ensemble fe
+                JOIN questions q ON q.question_id = fe.question_id
+                WHERE fe.run_id = ?
+                """,
+                [run_id],
+            ).fetchone()
+            hs_run = row[0] if row and row[0] else None
+        if not hs_run:
+            return None
+        row = _execute(
+            con,
+            f"""
+            SELECT COUNT(DISTINCT iso3) FROM hs_triage
+            WHERE run_id = ? {_test_filter(include_test)}
+            """,
+            [hs_run],
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - a count must never break the map
+        return None
+    return int(row[0]) if row and row[0] else None
 
 
 def _run_forecast_counts(con, run_id: str, include_test: bool) -> tuple[int | None, int | None]:

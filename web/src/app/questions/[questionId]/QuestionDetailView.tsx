@@ -28,6 +28,7 @@ import {
 import { formatModelList, formatModelName } from "../../../lib/model_names";
 import { isIndividualForecaster } from "../../../lib/performance_data";
 import { hazardLabel, plainQuestion, plainTitle, resolutionSource } from "../../../lib/plain_titles";
+import { withGlossaryTerms } from "../../../components/GlossaryText";
 import type { GlossaryKey } from "../../../lib/public_names";
 import { formatScenario } from "../../../lib/scenario_format";
 import { apiGet } from "../../../lib/api";
@@ -999,7 +1000,7 @@ const QuestionDetailView = ({
           </span>
         </div>
         <h1 className="max-w-4xl text-2xl font-semibold leading-tight text-fred-primary sm:text-3xl">
-          {plainQuestion(country, hazard, metric, windowText)}
+          {withGlossaryTerms(plainQuestion(country, hazard, metric, windowText))}
         </h1>
         <p className="max-w-4xl text-sm text-fred-muted">
           Full wording: {asString(question.wording) ?? "—"}
@@ -1269,7 +1270,9 @@ const QuestionDetailView = ({
                   <dt className="text-fred-muted">
                     {d.term === "Deep research" ? <Term term="sibyl">Deep research</Term> : d.term}
                   </dt>
-                  <dd className="text-fred-text first-letter:uppercase">{d.value}</dd>
+                  <dd className="text-fred-text first-letter:uppercase">
+                    {d.term === "Resolves from" ? withGlossaryTerms(d.value) : d.value}
+                  </dd>
                 </div>
               ))}
             </dl>

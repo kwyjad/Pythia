@@ -34,6 +34,10 @@ inspectable:
    that fits any crisis. Reports rather than fails; the counts exist so two
    models can be compared on one pack, which no other check in the suite can
    do.
+9. **scale_words** — the report must state a figure ("15 million or more"),
+   never describe the probability scale behind it ("band", "top band",
+   "ceiling", "bucket"). Reports rather than fails: the words are logged as
+   a warning and counted in ``validation_json``.
 
 Failures set ``status='failed_validation'``; the report is still written so
 it can be inspected. With PYTHIA_INTERPRETER_STRICT_VALIDATION=1 the runner
@@ -868,6 +872,45 @@ def check_generic_phrases(
     )
 
 
+#: Words that describe the probability scale rather than state a figure. A
+#: reader does not know the scale has bands; "the top band" means nothing to
+#: them, "15 million or more" does.
+SCALE_WORDS = ("top band", "band", "bands", "ceiling", "bucket", "buckets")
+_SCALE_WORD_RE = re.compile(
+    r"\b(" + "|".join(re.escape(w) for w in sorted(SCALE_WORDS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def find_scale_words(text: str) -> list[str]:
+    """The scale words in ``text``, lowercased, in order of appearance."""
+    return [m.group(1).lower() for m in _SCALE_WORD_RE.finditer(text or "")]
+
+
+def check_scale_words(content: dict[str, Any]) -> CheckResult:
+    """Flag prose that describes the probability scale ("band", "ceiling").
+
+    Reports rather than fails: a stored report is never regenerated for
+    this, and a wording slip must not stop a report being published. Each
+    hit is logged as a warning naming the field.
+    """
+    hits: list[dict[str, Any]] = []
+    for path, _qids, text in _prose_fields(content):
+        words = find_scale_words(text)
+        if words:
+            hits.append({"path": path, "words": words})
+    if hits:
+        LOGGER.warning(
+            "[interpreter] report describes the probability scale instead of a figure "
+            "(%d field(s)): %s",
+            len(hits), "; ".join(f"{h['path']}: {', '.join(h['words'])}" for h in hits[:10]),
+        )
+    return CheckResult(
+        passed=True, errors=[],
+        detail={"n_fields": len(hits), "hits": hits[:50]},
+    )
+
+
 def check_categories(
     content: dict[str, Any],
     *,
@@ -980,6 +1023,7 @@ def validate_interpretation(
             content, evidence_text=evidence_text)),
         ("generic_phrases", lambda: check_generic_phrases(
             content, max_entries_per_phrase=_generic_phrase_max())),
+        ("scale_words", lambda: check_scale_words(content)),
     ):
         try:
             checks[name] = fn()

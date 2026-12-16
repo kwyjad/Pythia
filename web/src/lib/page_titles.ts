@@ -9,7 +9,7 @@ import { plainTitle } from "./plain_titles";
 
 export const SITE_SUFFIX = "Fred";
 export const TITLE_TEMPLATE = `%s | ${SITE_SUFFIX}`;
-export const HOME_TITLE = `This month's forecast | ${SITE_SUFFIX}`;
+export const HOME_TITLE = `${SITE_SUFFIX}: monthly AI forecasts of humanitarian impact`;
 
 /** "Pakistan" (or the ISO3 code when the name is unknown). */
 export function countryPageTitle(iso3: string, name?: string | null): string {

@@ -10,6 +10,7 @@ import DecisionBox from "../../../components/DecisionBox";
 import { Term } from "../../../components/InfoTooltip";
 import { GLOSSARY } from "../../../lib/public_names";
 import { plainTitle } from "../../../lib/plain_titles";
+import { withGlossaryTerms } from "../../../components/GlossaryText";
 import type {
   CountryOutlookResponse,
   InterpreterAttentionEntry,
@@ -156,7 +157,7 @@ export default function CountryView({
                   data-testid="outlook-card"
                 >
                   <h3 className="font-semibold text-fred-text">
-                    {plainTitle(row.hazard_code, row.metric)}
+                    {withGlossaryTerms(plainTitle(row.hazard_code, row.metric))}
                   </h3>
                   {chip ? (
                     <p className="text-sm text-fred-secondary">
