@@ -75,6 +75,14 @@ jobs:
           pip install "duckdb>=1.4,<2" pyyaml "pandas>=2.2,<3"
           pytest -vv --noconftest scripts/ci/tests/test_release_tables_classified.py
 
+      # The canonical DB is sealed for upload (scripts/ci/canonical_crypto.sh):
+      # the round trip, a wrong key, a damaged file, and a plain artifact
+      # still accepted. zstd and gpg ship on the runner.
+      - name: Canonical DB seal and open
+        run: |
+          set -e
+          pytest -vv --noconftest scripts/ci/tests/test_canonical_crypto.py
+
       # The cron watchdog guards .github/workflows/** the same way the sanity
       # checks do (one of its tests reads every workflow's `name:` to catch a
       # typo in the watched list), and it is stdlib-only, so it belongs in the
@@ -91,7 +99,7 @@ jobs:
       - name: Cron watchdog tests
         env:
           PYTHONPATH: .
-        run: pytest -vv --noconftest tests/test_check_workflow_freshness.py tests/test_check_dashboard_sync.py
+        run: pytest -vv --noconftest tests/test_check_workflow_freshness.py tests/test_check_dashboard_sync.py tests/test_check_canonical_sealed.py
 
       # A test file named in no workflow's pytest command runs nowhere and can
       # go red unseen (fifteen had, on 2026-10-07). This fails the PR that

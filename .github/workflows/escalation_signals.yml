@@ -83,6 +83,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/download-canonical-db
         with:
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           force-run-id: ${{ inputs.db_run_id }}
 

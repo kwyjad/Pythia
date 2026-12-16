@@ -319,6 +319,7 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || !inputs.reset_db
         uses: ./.github/actions/download-canonical-db
         with:
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # This workflow uploads canonical and then runs diagnostics steps
           # that can still fail the run. A red-after-upload run's artifact
@@ -1586,19 +1587,21 @@ jobs:
 
       - name: Upload canonical resolver DB
         if: success()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: ./.github/actions/upload-canonical-db
         with:
-          name: pythia-resolver-db
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
+          artifact-name: pythia-resolver-db
           retention-days: 90
-          path: data/resolver.duckdb
+          db-path: data/resolver.duckdb
 
       - name: Upload reset resolver DB snapshot
         if: success() && github.event_name == 'workflow_dispatch' && inputs.reset_db
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: ./.github/actions/upload-canonical-db
         with:
-          name: pythia-resolver-db-reset
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
+          artifact-name: pythia-resolver-db-reset
           retention-days: 90
-          path: data/resolver.duckdb
+          db-path: data/resolver.duckdb
 
       # One self-contained zip an analyst can open with no repo, no workflow
       # logs and no database: URLs and response envelopes, per-cell and

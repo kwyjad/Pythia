@@ -249,20 +249,21 @@ jobs:
 
       - name: Locate resolver.duckdb
         id: locate_db
+        env:
+          CANONICAL_DB_KEY: ${{ secrets.CANONICAL_DB_KEY }}
         run: |
           set -euo pipefail
           echo "Downloaded artifact contents:"
           find downloaded_artifact -maxdepth 4 -type f -print || true
 
-          DB_PATH="$(find downloaded_artifact -type f -name '*.duckdb' | head -n 1 || true)"
-          if [ -z "${DB_PATH}" ]; then
-            echo "ERROR: No .duckdb found inside artifact '${DB_ARTIFACT_NAME}'."
+          # Sealed (resolver.duckdb.zst.gpg) or plain resolver.duckdb:
+          # canonical_crypto.sh opens or moves it; a wrong key or damaged
+          # file is a named error and the publish stops before any upload.
+          mkdir -p data_out
+          if ! bash scripts/ci/canonical_crypto.sh locate downloaded_artifact data_out/resolver.duckdb; then
+            echo "ERROR: no usable resolver DB inside artifact '${DB_ARTIFACT_NAME}'."
             exit 1
           fi
-
-          echo "Found DB at: ${DB_PATH}"
-          mkdir -p data_out
-          cp -f "${DB_PATH}" data_out/resolver.duckdb
 
           # Free the artifact zip + extracted tree before build_release_db
           # makes its own second full-size copy — nothing below reads these

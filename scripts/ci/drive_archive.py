@@ -1215,6 +1215,37 @@ def _artifact_bytes(gh: Any, repo: str, run_id: str, name: str) -> int | None:
     return None
 
 
+CRYPTO_SCRIPT = Path(__file__).resolve().parent / "canonical_crypto.sh"
+
+
+def open_db_artifact(dest: Path, runner: Callable[..., Any] = subprocess.run) -> Path:
+    """The DB in a downloaded artifact, opened when it is sealed.
+
+    Since Dec 2026 the canonical artifact is ``resolver.duckdb.zst.gpg``
+    (scripts/ci/canonical_crypto.sh, key CANONICAL_DB_KEY); older artifacts
+    hold a plain ``resolver.duckdb``. The Drive snapshot is made from the
+    opened DB, so what Drive stores is unchanged: Drive is private, and a
+    snapshot sealed with a key the archive does not record would be lost
+    with the key.
+    """
+
+    sealed = sorted(dest.rglob("resolver.duckdb.zst.gpg"))
+    if sealed:
+        out = dest / "resolver.duckdb"
+        res = runner(["bash", str(CRYPTO_SCRIPT), "open", str(sealed[0]), str(out)],
+                     capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(
+                "could not open the sealed DB artifact (exit "
+                f"{res.returncode}): {(res.stderr or '').strip()[-300:]}"
+            )
+        return out
+    found = sorted(dest.rglob("resolver.duckdb"))
+    if not found:
+        raise RuntimeError(f"no resolver.duckdb in the {DB_ARTIFACT} artifact")
+    return found[0]
+
+
 def download_db(gh: Any, repo: str, sibyl_run_id: str, dest: Path,
                 free_bytes: Callable[[str], int] | None = None) -> Path:
     """The Sibyl run's canonical DB, with the room checks db_growth uses."""
@@ -1232,10 +1263,7 @@ def download_db(gh: Any, repo: str, sibyl_run_id: str, dest: Path,
     ok_dl, why = gh.download(str(sibyl_run_id), DB_ARTIFACT, dest)
     if not ok_dl:
         raise RuntimeError(f"DB download failed: {why}")
-    found = sorted(dest.rglob("resolver.duckdb"))
-    if not found:
-        raise RuntimeError(f"no resolver.duckdb in the {DB_ARTIFACT} artifact")
-    db = found[0]
+    db = open_db_artifact(dest)
     ok, msg = db_growth.check_room(db.stat().st_size, free_bytes(str(dest)), 0.5)
     print(f"[archive] after download: {msg}")
     if not ok:

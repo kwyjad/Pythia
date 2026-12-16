@@ -100,6 +100,7 @@ jobs:
       - name: Download canonical resolver DB from backfill run
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANONICAL_DB_KEY: ${{ secrets.CANONICAL_DB_KEY }}
           ARTIFACT_NAME: ${{ inputs.artifact_name || 'pythia-resolver-db' }}
         run: |
           mkdir -p data
@@ -110,23 +111,12 @@ jobs:
           echo "Artifacts downloaded under data/:"
           ls -R data
 
-          # Canonical layout: data/pythia-resolver-db/resolver.duckdb
-          if [ -f data/pythia-resolver-db/resolver.duckdb ]; then
-            SRC="data/pythia-resolver-db/resolver.duckdb"
-          else
-            # Fallback: search any resolver.duckdb
-            SRC=$(find data -maxdepth 4 -type f -name "resolver.duckdb" | head -n 1 || true)
-          fi
-
-          if [ -n "$SRC" ]; then
-            echo "Found resolver DB at $SRC"
-            if [ "$SRC" != "data/resolver.duckdb" ]; then
-              cp "$SRC" data/resolver.duckdb
-            else
-              echo "DB already at canonical path data/resolver.duckdb; no copy needed."
-            fi
-            rm -f data/resolver.duckdb.wal
-          fi
+          # Sealed (resolver.duckdb.zst.gpg) or plain: canonical_crypto.sh
+          # opens or moves it to data/resolver.duckdb. A wrong key or a
+          # damaged file is a named error. A pull request from a fork has no
+          # secrets; this workflow does not run on pull_request.
+          bash scripts/ci/canonical_crypto.sh locate data data/resolver.duckdb || true
+          rm -rf data/pythia-resolver-db
 
           if [ ! -f data/resolver.duckdb ]; then
             echo "ERROR: resolver.duckdb not found in ${ARTIFACT_NAME} for run $BACKFILL_RUN_ID"

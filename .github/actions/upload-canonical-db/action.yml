@@ -1,0 +1,106 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+name: Upload the canonical resolver DB, sealed
+description: >
+  Every upload of a whole resolver database goes through this action
+  (pythia-resolver-db, -staged, -reset). Artifacts of a public repository
+  can be downloaded by any signed-in GitHub user for as long as they are
+  kept, and this DB holds what the public release leaves out (raw ACLED
+  events, EM-DAT, ACAPS narratives, facts_raw, sibyl_evidence). So it is
+  sealed first: zstd, then AES-256 under the CANONICAL_DB_KEY secret
+  (scripts/ci/canonical_crypto.sh), uploaded as resolver.duckdb.zst.gpg with
+  compression-level 0, beside a small "<name>-sealed" marker artifact the
+  cron watchdog reads.
+
+  Without a key the DB is uploaded plain, as before, with a warning: this
+  is the transition, so the change can merge before the secret exists. The
+  guard step (./.github/actions/guard-canonical-upload) stays a separate
+  step just before this one, because chain diagnostics read its outcome by
+  id; resolver/tests/test_ci_shell_sanity.py holds every canonical upload
+  to that order.
+
+inputs:
+  canonical-db-key:
+    description: secrets.CANONICAL_DB_KEY (empty = upload plain, with a warning)
+    default: ""
+  artifact-name:
+    description: Artifact name
+    default: "pythia-resolver-db"
+  db-path:
+    description: The database to upload
+    default: "data/resolver.duckdb"
+  retention-days:
+    description: Artifact retention in days
+    default: "90"
+
+runs:
+  using: composite
+  steps:
+    - name: Seal the database
+      id: seal
+      shell: bash
+      env:
+        CANONICAL_DB_KEY: ${{ inputs.canonical-db-key }}
+        DB_PATH: ${{ inputs.db-path }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+      run: |
+        set -euo pipefail
+        rm -f "${DB_PATH}.wal"
+        if [ -z "${CANONICAL_DB_KEY}" ]; then
+          echo "::warning title=Canonical DB not encrypted::CANONICAL_DB_KEY is not set, so ${ARTIFACT_NAME} is uploaded as a plain database that any signed-in GitHub user can download for its retention period. Create the secret (docs/SECRETS.md)."
+          {
+            echo "sealed=false"
+            echo "path=${DB_PATH}"
+          } >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+        OUT_DIR="${RUNNER_TEMP}/canonical-sealed"
+        rm -rf "${OUT_DIR}"
+        mkdir -p "${OUT_DIR}"
+        START=$(date +%s)
+        bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/canonical_crypto.sh" \
+          seal "${DB_PATH}" "${OUT_DIR}/resolver.duckdb.zst.gpg"
+        END=$(date +%s)
+        DB_BYTES=$(stat -c %s "${DB_PATH}")
+        SEALED_BYTES=$(stat -c %s "${OUT_DIR}/resolver.duckdb.zst.gpg")
+        echo "Sealed ${DB_BYTES} bytes into ${SEALED_BYTES} bytes in $((END - START)) s"
+        printf '{"sealed": true, "artifact": "%s", "db_bytes": %s, "sealed_bytes": %s, "seal_seconds": %s, "run_id": "%s"}\n' \
+          "${ARTIFACT_NAME}" "${DB_BYTES}" "${SEALED_BYTES}" "$((END - START))" "${GITHUB_RUN_ID}" \
+          > "${RUNNER_TEMP}/canonical-sealed-marker.json"
+        {
+          echo "sealed=true"
+          echo "path=${OUT_DIR}/resolver.duckdb.zst.gpg"
+        } >> "${GITHUB_OUTPUT}"
+
+    - name: Upload sealed artifact
+      if: steps.seal.outputs.sealed == 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        retention-days: ${{ inputs.retention-days }}
+        compression-level: 0
+        path: ${{ steps.seal.outputs.path }}
+
+    - name: Upload the sealed marker
+      if: steps.seal.outputs.sealed == 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      with:
+        name: ${{ inputs.artifact-name }}-sealed
+        retention-days: ${{ inputs.retention-days }}
+        path: ${{ runner.temp }}/canonical-sealed-marker.json
+
+    - name: Upload plain artifact
+      if: steps.seal.outputs.sealed != 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        retention-days: ${{ inputs.retention-days }}
+        path: ${{ steps.seal.outputs.path }}
+
+    - name: Remove the sealed copy
+      if: always() && steps.seal.outputs.sealed == 'true'
+      shell: bash
+      run: rm -rf "${RUNNER_TEMP}/canonical-sealed"

@@ -594,3 +594,87 @@ def test_a_pytest_step_cannot_pass_with_no_tests_or_a_usage_error():
                         f"{path}:{lineno}: continue-on-error on a pytest step and no later step "
                         "reads its outcome")
     assert not problems, "\n".join(problems)
+
+
+# --- The canonical DB is sealed before upload (Dec 2026) -------------------
+#
+# Any signed-in GitHub user can download an artifact of a public repository.
+# Every canonical DB upload goes through .github/actions/upload-canonical-db,
+# which seals it with CANONICAL_DB_KEY (scripts/ci/canonical_crypto.sh), and
+# every download hands the key to whatever opens the file.
+
+_UPLOAD_ACTION = ".github/actions/upload-canonical-db"
+_CANONICAL_NAMES = ("pythia-resolver-db", "pythia-resolver-db-staged", "pythia-resolver-db-reset")
+
+
+def _artifact_name(step):
+    m = re.search(r"^\s*(?:name|artifact-name):\s*['\"]?([\w.-]+)", step.split("with:", 1)[-1], re.M)
+    return m.group(1) if m else ""
+
+
+def test_no_canonical_db_is_uploaded_except_through_the_sealing_action():
+    bad = []
+    for path, text in _workflow_texts():
+        if _UPLOAD_ACTION in str(path):
+            continue
+        for line_no, step in _steps(text):
+            if "actions/upload-artifact" not in step:
+                continue
+            name = _artifact_name(step)
+            if name in _CANONICAL_NAMES or "resolver.duckdb" in step:
+                bad.append(f"{path}:{line_no} uploads {name or 'resolver.duckdb'} unsealed")
+    assert not bad, (
+        "A canonical DB is uploaded without the sealing action; use "
+        f"./{_UPLOAD_ACTION} (seals with CANONICAL_DB_KEY):\n" + "\n".join(bad)
+    )
+
+
+def test_every_canonical_upload_is_guarded_first():
+    bad = []
+    for path, text in _workflow_texts():
+        steps = list(_steps(text))
+        for k, (line_no, step) in enumerate(steps):
+            if _UPLOAD_ACTION not in step or _artifact_name(step) != "pythia-resolver-db":
+                continue
+            prev = steps[k - 1][1] if k else ""
+            if "guard-canonical-upload" not in prev:
+                bad.append(f"{path}:{line_no}")
+    assert not bad, (
+        "A canonical upload is not immediately preceded by "
+        "guard-canonical-upload:\n" + "\n".join(bad)
+    )
+
+
+def test_every_canonical_download_is_handed_the_key():
+    bad = []
+    for path, text in _workflow_texts():
+        for line_no, step in _steps(text):
+            if "download-canonical-db" in step and "uses:" in step:
+                if "canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}" not in step:
+                    bad.append(f"{path}:{line_no}")
+    assert not bad, (
+        "A canonical DB download cannot open a sealed artifact without "
+        "`canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}`:\n" + "\n".join(bad)
+    )
+
+
+def test_the_canonical_key_never_reaches_a_command_line():
+    allowed = re.compile(
+        r"^\s*(#.*|CANONICAL_DB_KEY:\s*\$\{\{\s*(secrets\.CANONICAL_DB_KEY|inputs\.canonical-db-key)\s*\}\}"
+        r"|canonical-db-key:\s*\$\{\{\s*secrets\.CANONICAL_DB_KEY\s*\}\})\s*$"
+    )
+    bad = []
+    for path, text in _workflow_texts():
+        for n, line in enumerate(text.splitlines(), 1):
+            if re.search(r"--passphrase(?![-\w])|--passphrase-file", line):
+                bad.append(f"{path}:{n}: {line.strip()}")
+            if "CANONICAL_DB_KEY" in line and "${{" in line and not allowed.match(line):
+                bad.append(f"{path}:{n}: {line.strip()}")
+    script = pathlib.Path("scripts/ci/canonical_crypto.sh").read_text()
+    for n, line in enumerate(script.splitlines(), 1):
+        if re.search(r"--passphrase(?![-\w])|--passphrase-file|echo .*\$\{?CANONICAL_DB_KEY", line):
+            bad.append(f"canonical_crypto.sh:{n}: {line.strip()}")
+    assert not bad, (
+        "The canonical DB key is passed to a tool only through a file "
+        "descriptor (--passphrase-fd) from the step env:\n" + "\n".join(bad)
+    )

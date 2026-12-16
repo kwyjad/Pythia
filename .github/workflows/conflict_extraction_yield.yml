@@ -54,15 +54,28 @@ jobs:
           pip install "duckdb>=1.4,<2"
 
       - name: Download canonical resolver DB
+        id: db
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: ./.github/actions/download-canonical-db
         with:
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           force-run-id: ${{ inputs.db_run_id }}
           include-failed-runs-from: |
             Hazard Backcast
             Resolver Update
 
+      # A pull request from a fork has no secrets, so a sealed canonical DB
+      # cannot be opened there; the run says so and stops without going red.
+      - name: Skip without the canonical DB (pull request)
+        if: github.event_name == 'pull_request' && steps.db.outcome == 'failure'
+        env:
+          MISSING_KEY: ${{ steps.db.outputs.missing-key }}
+        run: |
+          echo "::notice title=Canonical DB not available::This pull request run could not open the canonical DB (missing key: ${MISSING_KEY:-unknown}); the steps that need it are skipped."
+
       - name: Run the report
+        if: steps.db.outcome == 'success'
         env:
           IN_START: ${{ inputs.start || '2024-10' }}
         run: |
@@ -72,7 +85,7 @@ jobs:
             --start "${IN_START}" --out-dir diagnostics/conflict_extraction_yield
 
       - name: Print the report
-        if: always()
+        if: always() && steps.db.outcome == 'success'
         run: |
           f=diagnostics/conflict_extraction_yield/conflict_extraction_yield.md
           if [ -f "$f" ]; then
@@ -83,7 +96,7 @@ jobs:
           fi
 
       - name: Upload the report
-        if: always()
+        if: always() && steps.db.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: conflict-extraction-yield

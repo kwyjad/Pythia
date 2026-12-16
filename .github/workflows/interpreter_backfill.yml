@@ -156,6 +156,7 @@ jobs:
         id: canonical_download
         uses: ./.github/actions/download-canonical-db
         with:
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           force-run-id: ${{ inputs.db_run_id }}
           extra-workflows: |
@@ -445,11 +446,12 @@ jobs:
 
       - name: Upload canonical resolver DB
         if: ${{ success() && (inputs.upload_canonical == true || inputs.upload_canonical == 'true') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: ./.github/actions/upload-canonical-db
         with:
-          name: pythia-resolver-db
-          path: data/resolver.duckdb
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
+          artifact-name: pythia-resolver-db
           retention-days: 90
+          db-path: data/resolver.duckdb
 
       # Opt-in: puts the reports on the dashboard and the PDF on the release.
       # Off by default so a backfill is inspectable before it goes public.

@@ -57,17 +57,17 @@ jobs:
         env:
           IN_DB_ARTIFACT_RUN_ID: ${{ inputs.db_artifact_run_id }}
           IN_DB_ARTIFACT_NAME: ${{ inputs.db_artifact_name }}
+          CANONICAL_DB_KEY: ${{ secrets.CANONICAL_DB_KEY }}
         run: |
+          set -euo pipefail
           gh run download "${IN_DB_ARTIFACT_RUN_ID}" \
             -n "${IN_DB_ARTIFACT_NAME}" \
             --dir data
-          SRC=$(find data -maxdepth 4 -type f -name "resolver.duckdb" | head -n 1)
-          if [ -z "$SRC" ]; then
-            echo "ERROR: resolver.duckdb not found in downloaded artifact"
+          # Sealed or plain; a wrong key or damaged file is a named error.
+          if ! bash scripts/ci/canonical_crypto.sh locate data data/resolver.duckdb; then
+            echo "ERROR: no usable resolver DB in the downloaded artifact"
             exit 1
           fi
-          mv -f "$SRC" data/resolver.duckdb
-          rm -f data/resolver.duckdb.wal
           echo "DB downloaded: $(ls -lh data/resolver.duckdb)"
 
       - name: Is there room to work on the canonical DB
@@ -91,8 +91,9 @@ jobs:
           downloaded-run-id: ${{ inputs.db_artifact_run_id }}
 
       - name: Upload modified DB
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: ./.github/actions/upload-canonical-db
         with:
-          name: pythia-resolver-db
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
+          artifact-name: pythia-resolver-db
           retention-days: 90
-          path: data/resolver.duckdb
+          db-path: data/resolver.duckdb

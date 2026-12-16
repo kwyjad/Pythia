@@ -101,3 +101,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -m scripts.ci.check_drive_archive
+
+  canonical_sealed:
+    # Is the newest canonical DB artifact sealed (Dec 2026)? Artifacts of a
+    # public repository can be downloaded by any signed-in GitHub user, and
+    # the canonical DB holds licensed rows the release leaves out. "plain" is
+    # a warning, never a failure: producers upload plain until the
+    # CANONICAL_DB_KEY secret exists.
+    name: Is the canonical DB artifact sealed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Look for the sealed marker beside the newest artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -m scripts.ci.check_canonical_sealed

@@ -57,15 +57,26 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq rclone zstd >/dev/null
 
       - name: Download canonical resolver DB
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         id: db
         uses: ./.github/actions/download-canonical-db
         with:
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           force-run-id: ${{ inputs.db_run_id }}
 
+      # A pull request from a fork has no secrets, so a sealed canonical DB
+      # cannot be opened there; the run says so and stops without going red.
+      - name: Skip without the canonical DB (pull request)
+        if: github.event_name == 'pull_request' && steps.db.outcome == 'failure'
+        env:
+          MISSING_KEY: ${{ steps.db.outputs.missing-key }}
+        run: |
+          echo "::notice title=Canonical DB not available::This pull request run could not open the canonical DB (missing key: ${MISSING_KEY:-unknown}); the steps that need it are skipped."
+
       # A pull request only plans: no Drive credential, no snapshot.
       - name: Fetch the DB snapshots from Drive
-        if: github.event_name == 'workflow_dispatch'
+        if: steps.db.outcome == 'success' && (github.event_name == 'workflow_dispatch')
         continue-on-error: true
         env:
           RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
@@ -91,6 +102,7 @@ jobs:
           rm -rf "${RUNNER_TEMP}/rclone"
 
       - name: Run the audit
+        if: steps.db.outcome == 'success'
         run: |
           set -euo pipefail
           rm -f data/resolver.duckdb.wal
@@ -104,7 +116,7 @@ jobs:
             --out-dir diagnostics/conflict_asof_audit "${args[@]}"
 
       - name: Upload the report
-        if: always()
+        if: always() && steps.db.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: conflict-asof-audit-${{ github.run_id }}
