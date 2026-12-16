@@ -218,3 +218,12 @@ horizon_scanner/data/crisiswatch_editions/
 .cdsapirc
 .netrc
 .streamlit/secrets.toml
+
+# Kept out of the public repository (security audit, 2026-12-16): local
+# database copies, run logs, scratch output, editor state and build caches.
+data/*.duckdb*
+/logs/
+.tmp/
+*.tsbuildinfo
+/vscode
+/forecasts.csv

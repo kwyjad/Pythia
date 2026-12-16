@@ -308,14 +308,56 @@ def test_workflow_run_consumers_refuse_runs_from_forks():
 
 
 def test_third_party_actions_are_pinned_to_a_commit():
+    # First-party actions too: a moving tag (@v4) is code that changes under
+    # every workflow without a commit here. Local actions (./) and docker
+    # images are the only exceptions.
     offenders = []
     for path, text in _workflow_texts():
         for ref in re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*([^\s#]+)", text):
-            if ref.startswith(("actions/", "./", "docker://")):
+            if ref.startswith(("./", "docker://")):
                 continue
             if not re.search(r"@[0-9a-f]{40}$", ref):
                 offenders.append(f"{path}: {ref}")
-    assert not offenders, "Pin third-party actions to a full commit SHA: " + ", ".join(offenders)
+    assert not offenders, "Pin every action to a full commit SHA: " + ", ".join(offenders)
+
+
+def _checkout_steps(text):
+    """Yield (line number, step text) for every actions/checkout step."""
+
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*)(?:-\s+)?uses:\s*actions/checkout@", line)
+        if not m or line.lstrip().startswith("#"):
+            continue
+        key_indent = line.index("uses")
+        start = i
+        # Walk back to the step's first line ("- " at key_indent - 2).
+        while start > 0 and not lines[start].startswith(" " * (key_indent - 2) + "- "):
+            start -= 1
+        end = i + 1
+        while end < len(lines):
+            nxt = lines[end]
+            if nxt.strip() and not nxt.lstrip().startswith("#"):
+                indent = len(nxt) - len(nxt.lstrip())
+                if indent < key_indent:
+                    break
+            end += 1
+        yield i + 1, "\n".join(lines[start:end])
+
+
+def test_every_checkout_leaves_no_credential_on_disk():
+    # Every step after a checkout runs with the repository on disk; a token
+    # left in .git/config is readable by every package those steps install.
+    # A job that needs to push passes the token to git for one command.
+    offenders = []
+    for path, text in _workflow_texts():
+        for lineno, step in _checkout_steps(text):
+            if not re.search(r"(?m)^\s*persist-credentials:\s*false\s*$", step):
+                offenders.append(f"{path}:{lineno}")
+    assert not offenders, (
+        "Set `persist-credentials: false` on every actions/checkout step: "
+        + ", ".join(offenders)
+    )
 
 
 def test_run_discovery_never_accepts_a_pull_request_run():

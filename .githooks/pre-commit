@@ -16,15 +16,6 @@ set -euo pipefail
 
 STAGED=$(git diff --cached --name-only)
 
-# Block committing these files unless OVERRIDE=1 is set
-if echo "$STAGED" | grep -E -q '^(forecasts\.csv|[Dd]ashboard/data/forecasts\.parquet)$'; then
-  echo "❌ Blocked: committing forecasts.csv or Dashboard/data/forecasts.parquet"
-  echo "   (override with: OVERRIDE=1 git commit ...)"
-  if [ "${OVERRIDE:-}" != "1" ]; then
-    exit 1
-  fi
-fi
-
 # --- Prompt snapshot check ---
 PROMPT_FILES=(
   "forecaster/prompts.py"
