@@ -123,6 +123,17 @@ def diagnostics_memory(
         "threads": _DUCKDB_THREADS,
         "max_concurrent_heavy": _HEAVY_REQUEST_SEMAPHORE._value,
     }
+    # How rate-limited requests were keyed since start: by the edge header
+    # (one bucket per visitor) or by the socket peer (behind a proxy, one
+    # bucket for everyone). Counts only; no address is returned.
+    from pythia.api import security as _security
+
+    counts = _security.key_source_counts()
+    result["rate_limit_keys"] = {
+        "header_name": _security.client_ip_header() or None,
+        "by_header": counts.get("header", 0),
+        "by_peer": counts.get("peer", 0),
+    }
     return result
 
 
