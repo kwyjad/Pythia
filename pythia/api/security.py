@@ -11,16 +11,28 @@ is OOM-killed) and disclosure (a browser treating a response as something
 other than what it is). Both are handled here, in process, with no new
 dependency.
 
-The limiter is a token bucket per client and per route group. Render sits in
-front of the API, so the client is the FIRST hop of ``X-Forwarded-For``; the
-socket peer is Render's proxy and would put every visitor in one bucket. A
-client can forge the header, which lets it pick a new bucket, so this limits
-a careless or ordinary client rather than a determined one; an edge proxy is
-the answer to the second.
+The limiter is a token bucket per client and per route group. Which client a
+request comes from is read from ONE header the edge writes itself, never
+from a header the visitor can write. Render's edge is Cloudflare, which sets
+``CF-Connecting-IP`` on every request and overwrites any value the visitor
+sent; ``X-Forwarded-For`` is appended to, not cleared, so its first hop is
+whatever the visitor typed and keying on it gave a forger a fresh bucket on
+every call. The header name is ``PYTHIA_CLIENT_IP_HEADER`` (default
+``cf-connecting-ip``; empty means the socket peer only), so leaving Render is
+one setting. A value that is not an IP address, or a missing header, falls
+back to the socket peer; no hop of ``X-Forwarded-For`` is ever read.
+
+Behind a proxy the socket peer is the proxy, so a fallback puts every visitor
+in one bucket. That is the safe direction, and the debug-token route
+``/v1/diagnostics/memory`` counts requests keyed each way so the owner can
+see which is in use. The heavy groups also carry a ceiling over ALL clients
+together (``_GROUP_CEILINGS``), so no number of clients, real or forged, can
+spend more than a bounded rate on them.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import threading
 import time
@@ -54,6 +66,21 @@ _GROUPS: Tuple[Tuple[str, Bucket], ...] = (
     ("/v1/", Bucket("default", 240, 240)),
 )
 
+# A ceiling over every client together, for the groups whose requests are
+# expensive. Sized at several times one client's bucket, so one ordinary
+# client never meets it and a crowd of clients (or forged keys) is bounded.
+_GROUP_CEILING_FACTOR = 5
+_GROUP_CEILINGS: Dict[str, Bucket] = {
+    name: Bucket(name, capacity * _GROUP_CEILING_FACTOR, per_minute * _GROUP_CEILING_FACTOR)
+    for name, capacity, per_minute in (
+        ("downloads", 10, 10),
+        ("bundle", 30, 30),
+        ("forecasts", 30, 30),
+        ("diagnostics", 60, 60),
+    )
+}
+_ALL_CLIENTS = "*all-clients*"
+
 # Never limited: Render's health check polls this, and a 429 there would get
 # the instance restarted.
 _EXEMPT = ("/v1/health",)
@@ -82,12 +109,60 @@ def bucket_for(path: str) -> Optional[Bucket]:
     return None
 
 
+DEFAULT_CLIENT_IP_HEADER = "cf-connecting-ip"
+
+_COUNTS_LOCK = threading.Lock()
+_KEY_SOURCE_COUNTS: Dict[str, int] = {"header": 0, "peer": 0}
+
+
+def client_ip_header() -> str:
+    """The one header trusted to name the client; empty means none."""
+
+    raw = os.getenv("PYTHIA_CLIENT_IP_HEADER")
+    if raw is None:
+        return DEFAULT_CLIENT_IP_HEADER
+    return raw.strip().lower()
+
+
+def resolve_client(request: Request) -> Tuple[str, str]:
+    """Return ``(key, source)``; source is ``header`` or ``peer``.
+
+    Only the configured edge header is read, and only a value that parses as
+    an IP address is used. Nothing from ``X-Forwarded-For`` is ever read: the
+    visitor writes its first hop.
+    """
+
+    header = client_ip_header()
+    if header:
+        value = (request.headers.get(header) or "").strip()
+        if value:
+            try:
+                return str(ipaddress.ip_address(value)), "header"
+            except ValueError:
+                pass
+    return (request.client.host if request.client else "unknown"), "peer"
+
+
 def client_key(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    first = forwarded.split(",", 1)[0].strip()
-    if first:
-        return first
-    return request.client.host if request.client else "unknown"
+    return resolve_client(request)[0]
+
+
+def key_source_counts() -> Dict[str, int]:
+    """Requests keyed by the edge header and by the socket peer since start."""
+
+    with _COUNTS_LOCK:
+        return dict(_KEY_SOURCE_COUNTS)
+
+
+def _count_key_source(source: str) -> None:
+    with _COUNTS_LOCK:
+        _KEY_SOURCE_COUNTS[source] = _KEY_SOURCE_COUNTS.get(source, 0) + 1
+
+
+def reset_key_source_counts() -> None:
+    with _COUNTS_LOCK:
+        for name in _KEY_SOURCE_COUNTS:
+            _KEY_SOURCE_COUNTS[name] = 0
 
 
 class RateLimiter:
@@ -128,19 +203,31 @@ class RateLimiter:
 LIMITER = RateLimiter()
 
 
+def _too_many(wait: float) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "Too many requests"},
+        status_code=429,
+        headers={"Retry-After": str(int(wait) + 1)},
+    )
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
-        scale = _scale()
-        if scale > 0 and request.method != "OPTIONS":
+        if request.method != "OPTIONS":
             bucket = bucket_for(request.url.path)
             if bucket is not None:
-                wait = LIMITER.take(client_key(request), bucket, scale)
-                if wait is not None:
-                    return JSONResponse(
-                        {"detail": "Too many requests"},
-                        status_code=429,
-                        headers={"Retry-After": str(int(wait) + 1)},
-                    )
+                key, source = resolve_client(request)
+                _count_key_source(source)
+                scale = _scale()
+                if scale > 0:
+                    wait = LIMITER.take(key, bucket, scale)
+                    if wait is not None:
+                        return _too_many(wait)
+                    ceiling = _GROUP_CEILINGS.get(bucket.name)
+                    if ceiling is not None:
+                        wait = LIMITER.take(_ALL_CLIENTS, ceiling, scale)
+                        if wait is not None:
+                            return _too_many(wait)
         return await call_next(request)
 
 
