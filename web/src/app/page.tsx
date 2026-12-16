@@ -17,7 +17,13 @@ import type {
   VersionResponse,
 } from "../lib/types";
 import type { TrackRecordResponse } from "../lib/track_record";
+import { PAGE_DESCRIPTIONS } from "../lib/site_meta";
 import HomeView from "./_home/HomeView";
+
+export const metadata = {
+  description: PAGE_DESCRIPTIONS.home,
+  alternates: { canonical: "/" },
+};
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;

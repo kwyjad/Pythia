@@ -99,7 +99,7 @@ const Nav = () => {
           <div className="flex items-center justify-between gap-3">
             <Link href="/" className="flex min-h-[44px] items-center gap-3">
               <img
-                src="/brand/fred_logo.png"
+                src="/brand/fred_logo_88.png"
                 alt=""
                 width={44}
                 height={44}

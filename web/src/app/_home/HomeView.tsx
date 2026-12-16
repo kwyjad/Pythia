@@ -8,7 +8,7 @@
 import Link from "next/link";
 
 import DecisionBox from "../../components/DecisionBox";
-import { Term } from "../../components/InfoTooltip";
+import InfoTooltip, { Term } from "../../components/InfoTooltip";
 import MiniTimeline, { TimelineLegend } from "../../components/MiniTimeline";
 import { GLOSSARY } from "../../lib/public_names";
 import { plainTitle } from "../../lib/plain_titles";
@@ -32,7 +32,7 @@ import {
 } from "../interpreter/lib";
 import { homeCardRows, type TrackRecordResponse } from "../../lib/track_record";
 import HomeMap from "./HomeMap";
-import { entryChangeLines, ratioLabel, windowLabel, withTest } from "./format";
+import { entryChangeLines, homeIntroSentence, homeTitle, ratioLabel, windowLabel, withTest } from "./format";
 
 export type HomeViewProps = {
   report: InterpreterReport | null;
@@ -60,21 +60,31 @@ const entryRatio = (
   return null;
 };
 
+const isHunger = (entry: InterpreterAttentionEntry) =>
+  String(entry.hazard_code).toUpperCase() === "DR" &&
+  String(entry.metric).toUpperCase() === "PHASE3PLUS_IN_NEED";
+
 function EntryTitle({
   entry,
   includeTest,
+  hungerTerm = false,
 }: {
   entry: InterpreterAttentionEntry;
   includeTest: boolean;
+  /** The page's first mention of crisis-level hunger: add its tooltip. */
+  hungerTerm?: boolean;
 }) {
   const country = entry.country_name || entry.iso3;
   return (
-    <Link
-      href={withTest(`/countries/${encodeURIComponent(entry.iso3)}`, includeTest)}
-      className="text-lg font-semibold text-fred-primary hover:underline"
-    >
-      {country} · {plainTitle(entry.hazard_code, entry.metric)}
-    </Link>
+    <span className="inline-flex items-center gap-1">
+      <Link
+        href={withTest(`/countries/${encodeURIComponent(entry.iso3)}`, includeTest)}
+        className="text-lg font-semibold text-fred-primary hover:underline"
+      >
+        {country} · {plainTitle(entry.hazard_code, entry.metric)}
+      </Link>
+      {hungerTerm ? <InfoTooltip term="ipc" label="crisis-level hunger" /> : null}
+    </span>
   );
 }
 
@@ -85,8 +95,10 @@ function WorseningCard({
   windowLast,
   todayMonth,
   includeTest,
+  hungerTerm = false,
 }: {
   entry: InterpreterAttentionEntry;
+  hungerTerm?: boolean;
   ratio: number | null;
   issuedMonth: string | null;
   windowLast: string | null;
@@ -107,7 +119,7 @@ function WorseningCard({
       data-testid="worsening-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <EntryTitle entry={entry} includeTest={includeTest} />
+        <EntryTitle entry={entry} includeTest={includeTest} hungerTerm={hungerTerm} />
         {chip ? (
           <span className="rounded-full bg-[#FBEFE8] px-2.5 py-0.5 text-xs font-semibold text-fred-secondary">
             Forecast: {chip} <Term term="usual_level">usual level</Term>
@@ -151,10 +163,12 @@ function StableCard({
   entry,
   issuedMonth,
   includeTest,
+  hungerTerm = false,
 }: {
   entry: InterpreterAttentionEntry;
   issuedMonth: string | null;
   includeTest: boolean;
+  hungerTerm?: boolean;
 }) {
   const sentence = firstSentences(entry.planning_sentence || againstUsualLevel(entry.why_it_stands_out), 1);
   return (
@@ -162,7 +176,7 @@ function StableCard({
       className="space-y-1 rounded-lg border border-fred-border bg-fred-surface p-3"
       data-testid="stable-card"
     >
-      <EntryTitle entry={entry} includeTest={includeTest} />
+      <EntryTitle entry={entry} includeTest={includeTest} hungerTerm={hungerTerm} />
       {sentence ? (
         <p className="text-sm text-fred-text">{sentence}</p>
       ) : null}
@@ -175,6 +189,24 @@ function StableCard({
         hazardCode={entry.hazard_code}
       />
     </article>
+  );
+}
+
+/** The first-visit line above everything else on the home page. */
+export const HOME_INTRO_TEXT =
+  "Fred is an experimental system: AI models forecast floods, storms, conflict and hunger for about 120 countries each month, then check themselves against what happened.";
+
+export function HomeIntro() {
+  return (
+    <p
+      className="rounded-lg border border-fred-primary/30 bg-[#EEF5F8] px-4 py-3 text-sm text-fred-text sm:text-base"
+      data-testid="home-intro"
+    >
+      {HOME_INTRO_TEXT}{" "}
+      <Link href="/how-it-works" className="whitespace-nowrap font-medium text-fred-primary underline">
+        How it works →
+      </Link>
+    </p>
   );
 }
 
@@ -239,9 +271,20 @@ export default function HomeView({
   const pdfHref = safeHref(reportPdfUrl);
   const byRank = (a: InterpreterAttentionEntry, b: InterpreterAttentionEntry) =>
     (a.rank ?? 99) - (b.rank ?? 99);
+  const worseningSorted = worsening.slice().sort(byRank);
+  const stableSorted = stable.slice().sort(byRank);
+  // The tooltip goes on the first hunger entry the page shows, and only there.
+  const firstHunger = [...worseningSorted, ...stableSorted].find(isHunger) ?? null;
+  const introSentence = homeIntroSentence({
+    scanned: attentionMap?.n_countries_scanned ?? null,
+    forecasts: totalForecasts > 0 ? totalForecasts : null,
+    countries: totalCountries > 0 ? totalCountries : null,
+    needAttention: attention.length,
+  });
 
   return (
     <div className="mx-auto max-w-[1240px] space-y-8">
+      <HomeIntro />
       <DegradedBanner items={degraded} />
 
       {!content ? (
@@ -276,10 +319,17 @@ export default function HomeView({
                 .join(" · ")}
             </p>
             <h1 className="max-w-4xl text-2xl font-semibold leading-tight sm:text-3xl text-fred-primary">
-              {content.headline}
+              {homeTitle(win?.first, win?.last)}
             </h1>
-            {content.run_summary ? (
-              <p className="max-w-3xl text-base text-fred-text">{firstSentences(content.run_summary, 2)}</p>
+            {content.headline ? (
+              <p className="max-w-4xl text-[19px] leading-snug text-fred-text sm:text-xl" data-testid="home-lead">
+                {content.headline}
+              </p>
+            ) : null}
+            {introSentence ? (
+              <p className="max-w-3xl text-base text-fred-muted" data-testid="home-summary">
+                {introSentence}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-3">
               <Link
@@ -341,10 +391,11 @@ export default function HomeView({
                 <div className="space-y-3">
                   <h3 className="text-lg font-semibold text-fred-text">Forecast to get worse</h3>
                   <TimelineLegend />
-                  {worsening.slice().sort(byRank).map((entry) => (
+                  {worseningSorted.map((entry) => (
                     <WorseningCard
                       key={`${entry.rank}-${entry.iso3}-${entry.hazard_code}-${entry.metric}`}
                       entry={entry}
+                      hungerTerm={entry === firstHunger}
                       ratio={entryRatio(entry, ratios)}
                       issuedMonth={issuedMonth}
                       windowLast={win?.last ?? null}
@@ -357,10 +408,11 @@ export default function HomeView({
               {stable.length ? (
                 <div className="space-y-3">
                   <h3 className="text-lg font-semibold text-fred-text">Forecast to stay high</h3>
-                  {stable.slice().sort(byRank).map((entry) => (
+                  {stableSorted.map((entry) => (
                     <StableCard
                       key={`${entry.rank}-${entry.iso3}-${entry.hazard_code}-${entry.metric}`}
                       entry={entry}
+                      hungerTerm={entry === firstHunger}
                       issuedMonth={issuedMonth}
                       includeTest={includeTest}
                     />

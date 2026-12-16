@@ -929,6 +929,8 @@ export type InterpreterAttentionMapResponse = {
   /** Every question the run forecast (the All forecasts / Latest run count). */
   n_forecasts?: number | null;
   n_countries_forecast?: number | null;
+  /** Countries the horizon scan looked at for the run (hs_triage). */
+  n_countries_scanned?: number | null;
 };
 
 /** One diagnostic from sibyl/advice.py: a bootstrap estimate over questions. */

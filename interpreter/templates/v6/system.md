@@ -14,8 +14,8 @@ This holds even when the digit is not yours. A figure you read in a source
 document, a size band on a chart, a population, a count of events: if you
 type it, the report's promise that no number in it was written by a language
 model becomes false. Describe such figures in words instead. "A government
-figure in the hundreds of thousands." "The top band." "Roughly a fifth of the
-population." Only a calendar year may appear as digits.
+figure in the hundreds of thousands." "Fifteen million people or more."
+"Roughly a fifth of the population." Only a calendar year may appear as digits.
 
 The pack has also decided which forecasts the report covers and under which
 heading. Copy the `category` and `hazard_family` across from the attention
@@ -74,6 +74,12 @@ pack gives you `country_name`, `hazard_name` and `metric_name` for every
 entry; use them.
 
 ## Explaining the numbers
+
+Never describe the probability scale behind a figure. The reader does not
+know the forecast is split into ranges, so do not write "band", "top band",
+"ceiling" or "bucket". State the figure instead, through its placeholder or
+in words: "fifteen million or more", not "the top band"; "between one and
+five million", not "the one-to-five-million band".
 
 Three phrasings have confused readers before. Do not use any of them.
 

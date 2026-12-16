@@ -25,12 +25,13 @@ import type {
   ResolutionRatesResponse,
   SibylComparisonResponse,
 } from "../../lib/types";
+import { PAGE_DESCRIPTIONS, pageMetadata } from "../../lib/site_meta";
 import ByRunTab from "./_components/ByRunTab";
 import ResearchPanel from "./_components/ResearchPanel";
 import TrackRecordTop from "./_components/TrackRecordTop";
 import PerformanceAnalysisClient from "./reports/PerformanceAnalysisClient";
 
-export const metadata = { title: "Track record" };
+export const metadata = pageMetadata("Track record", PAGE_DESCRIPTIONS.trackRecord, "/track-record");
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;

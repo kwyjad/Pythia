@@ -36,9 +36,15 @@ beforeEach(() => apiGet.mockClear());
 describe("single forecast page", () => {
   it("answers first, in words, from the published forecast", () => {
     render(<QuestionDetailView bundle={bundle} overview={overview} countryName="Sudan" />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+    // The tooltip trigger ("?") on "crisis-level hunger" is left out of the text.
+    const h1 = screen.getByRole("heading", { level: 1 }).cloneNode(true) as HTMLElement;
+    h1.querySelectorAll("button, [role=button]").forEach((b) => b.remove());
+    expect(h1.textContent).toBe(
       "Sudan: how many people will be in crisis-level hunger, January – June 2027?"
     );
+    expect(
+      within(screen.getByRole("heading", { level: 1 })).getByRole("button", { name: "What is IPC?" })
+    ).toBeInTheDocument();
     const card = screen.getByTestId("answer-card");
     expect(within(card).getByTestId("answer-headline").textContent).toBe("Very likely 15 million or more each month");
     expect(card.textContent).toContain("95% chance in that band.");

@@ -67,7 +67,7 @@ describe("2. links use the site's link colour", () => {
 describe("4. page titles end '| Fred'", () => {
   it("templates and builds specific titles", () => {
     expect(TITLE_TEMPLATE).toBe("%s | Fred");
-    expect(HOME_TITLE).toBe("This month's forecast | Fred");
+    expect(HOME_TITLE).toBe("Fred: monthly AI forecasts of humanitarian impact");
     expect(countryPageTitle("pak", "Pakistan")).toBe("Pakistan");
     expect(countryPageTitle("xyz", null)).toBe("XYZ");
     expect(questionPageTitle("PAK_DR_PHASE3PLUS_IN_NEED_2027-01", "Pakistan")).toBe(

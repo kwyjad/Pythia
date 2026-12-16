@@ -80,3 +80,47 @@ export function entryChangeLines(changes?: EntryChanges | null): string[] {
   if (changes.left.length) lines.push(`No longer on it: ${describeRows(changes.left)}.`);
   return lines;
 }
+
+/** "Fred's forecast for January – June 2027" (the home page H1). */
+export function homeTitle(first?: string | null, last?: string | null): string {
+  const w = windowLabel(first, last);
+  return `Fred's forecast for ${w ?? "the coming six months"}`;
+}
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+/**
+ * The home page's one plain sentence, computed from the data:
+ * "This month Fred looked at 120 countries and made 132 forecasts for 87 of
+ * them. 5 need attention." A part whose figure is missing is left out.
+ */
+export function homeIntroSentence({
+  scanned,
+  forecasts,
+  countries,
+  needAttention,
+}: {
+  scanned: number | null | undefined;
+  forecasts: number | null | undefined;
+  countries: number | null | undefined;
+  needAttention: number | null | undefined;
+}): string | null {
+  const fmt = (n: number) => n.toLocaleString("en-GB");
+  let first: string | null = null;
+  if (forecasts && countries) {
+    const made = `made ${fmt(forecasts)} ${plural(forecasts, "forecast", "forecasts")}`;
+    first =
+      scanned && scanned >= countries
+        ? `This month Fred looked at ${fmt(scanned)} countries and ${made} for ${fmt(countries)} of them.`
+        : `This month Fred ${made} for ${fmt(countries)} ${plural(countries, "country", "countries")}.`;
+  } else if (scanned) {
+    first = `This month Fred looked at ${fmt(scanned)} countries.`;
+  }
+  if (!first) return null;
+  if (needAttention == null) return first;
+  const second =
+    needAttention === 0
+      ? "None needs attention."
+      : `${fmt(needAttention)} ${plural(needAttention, "needs", "need")} attention.`;
+  return `${first} ${second}`;
+}
