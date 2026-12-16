@@ -32,6 +32,14 @@ file, reach a network address or exhaust the host; script running in the
 dashboard's origin; or a way for a pull request from a fork to influence what
 the scheduled pipeline runs or publishes.
 
+## How the repository guards itself
+
+Every pull request runs a secret scan over the tracked files
+(`scripts/ci/tests/test_repo_secret_scan.py`, using the credential shapes in
+`pythia/secret_scrub.py`). Every GitHub Action is pinned to a commit, and no
+checkout leaves a token on disk. Dependabot proposes updates; they are
+reviewed before they merge.
+
 ## Scope
 
 The code in this repository, the GitHub Actions workflows in

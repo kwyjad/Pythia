@@ -257,10 +257,10 @@ python resolver/ingestion/reliefweb_client.py
 ```
 ### ReliefWeb appname
 
-- Default appname: `UNICEF-Resolver-P1L1T6` (set in `ingestion/config/reliefweb.yml`).
+- Default appname: `your-approved-reliefweb-appname` (set in `ingestion/config/reliefweb.yml`).
 - Override without code changes:
-  - Windows PowerShell: `$env:RELIEFWEB_APPNAME = "UNICEF-Resolver-P1L1T6"`
-  - Bash: `export RELIEFWEB_APPNAME="UNICEF-Resolver-P1L1T6"`
+  - Windows PowerShell: `$env:RELIEFWEB_APPNAME = "your-approved-reliefweb-appname"`
+  - Bash: `export RELIEFWEB_APPNAME="your-approved-reliefweb-appname"`
 
 After ReliefWeb approves your appname/IP:
 - Remove/avoid `RESOLVER_SKIP_RELIEFWEB=1` in CI/local.
