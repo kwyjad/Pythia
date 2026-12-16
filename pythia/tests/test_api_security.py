@@ -47,6 +47,8 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Path, 
     _app_mod._READ_CON = None
     _app_mod._FORCE_SYNC_LAST_AT = None
     security.LIMITER.reset()
+    security.reset_key_source_counts()
+    monkeypatch.delenv("PYTHIA_CLIENT_IP_HEADER", raising=False)
     try:
         yield db_path
     finally:
@@ -145,15 +147,96 @@ def test_the_rate_limiter_answers_429_once_a_bucket_is_spent(api_env, monkeypatc
     client = TestClient(app)
     bucket = security.bucket_for("/v1/diagnostics/memory")
     capacity = int(bucket.capacity * 0.5)
-    headers = {"X-Fred-Debug-Token": TOKEN, "X-Forwarded-For": "203.0.113.7, 10.0.0.1"}
+    headers = {"X-Fred-Debug-Token": TOKEN, "CF-Connecting-IP": "203.0.113.7"}
     codes = [client.get("/v1/diagnostics/memory", headers=headers).status_code for _ in range(capacity + 2)]
     assert codes[:capacity] == [200] * capacity
     assert codes[-1] == 429
     refused = client.get("/v1/diagnostics/memory", headers=headers)
     assert refused.headers.get("X-Content-Type-Options") == "nosniff"
-    # Another client, keyed on its own first forwarded hop, is unaffected.
-    other = {"X-Fred-Debug-Token": TOKEN, "X-Forwarded-For": "198.51.100.9"}
+    # Another client, named by the edge's own header, is unaffected.
+    other = {"X-Fred-Debug-Token": TOKEN, "CF-Connecting-IP": "198.51.100.9"}
     assert client.get("/v1/diagnostics/memory", headers=other).status_code == 200
+
+
+def test_a_forged_forwarded_for_does_not_buy_a_new_bucket(api_env, monkeypatch):
+    # Render appends to X-Forwarded-For and keeps what the visitor sent, so
+    # its first hop is the visitor's to choose. Changing it must not reset
+    # the visitor's bucket.
+    monkeypatch.setenv("PYTHIA_RATE_LIMIT_SCALE", "0.5")
+    client = TestClient(app)
+    capacity = int(security.bucket_for("/v1/diagnostics/memory").capacity * 0.5)
+    codes = [
+        client.get(
+            "/v1/diagnostics/memory",
+            headers={"X-Fred-Debug-Token": TOKEN, "X-Forwarded-For": f"203.0.113.{i}, 10.0.0.1"},
+        ).status_code
+        for i in range(capacity + 2)
+    ]
+    assert codes[-1] == 429
+
+
+def test_two_edge_addresses_get_two_buckets():
+    from starlette.requests import Request as _Req
+
+    def req(headers):
+        scope = {
+            "type": "http",
+            "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+            "client": ("10.0.0.1", 1234),
+        }
+        return _Req(scope)
+
+    assert security.client_key(req({"CF-Connecting-IP": "203.0.113.7"})) == "203.0.113.7"
+    assert security.client_key(req({"CF-Connecting-IP": "198.51.100.9"})) == "198.51.100.9"
+    # A forged forwarded hop is never read, with or without the edge header.
+    assert security.client_key(req({"X-Forwarded-For": "1.2.3.4"})) == "10.0.0.1"
+    # A junk value is not an address: the socket peer stands in.
+    assert security.resolve_client(req({"CF-Connecting-IP": "not-an-ip"})) == ("10.0.0.1", "peer")
+    assert security.resolve_client(req({"CF-Connecting-IP": "2001:db8::1"})) == ("2001:db8::1", "header")
+
+
+def test_the_client_header_is_configurable(monkeypatch):
+    from starlette.requests import Request as _Req
+
+    scope = {
+        "type": "http",
+        "headers": [(b"cf-connecting-ip", b"203.0.113.7"), (b"x-real-ip", b"198.51.100.9")],
+        "client": ("10.0.0.1", 1234),
+    }
+    monkeypatch.setenv("PYTHIA_CLIENT_IP_HEADER", "X-Real-IP")
+    assert security.client_key(_Req(scope)) == "198.51.100.9"
+    monkeypatch.setenv("PYTHIA_CLIENT_IP_HEADER", "")
+    assert security.client_key(_Req(scope)) == "10.0.0.1"
+
+
+def test_the_group_ceiling_binds_across_many_clients(api_env, monkeypatch):
+    monkeypatch.setenv("PYTHIA_RATE_LIMIT_SCALE", "0.1")
+    client = TestClient(app)
+    ceiling = security._GROUP_CEILINGS["diagnostics"]
+    per_client = int(security.bucket_for("/v1/diagnostics/memory").capacity * 0.1)
+    limit = int(ceiling.capacity * 0.1)
+    codes = []
+    for i in range(limit + 5):
+        headers = {"X-Fred-Debug-Token": TOKEN, "CF-Connecting-IP": f"198.51.{i // 250}.{i % 250 + 1}"}
+        resp = client.get("/v1/diagnostics/memory", headers=headers)
+        codes.append(resp.status_code)
+    # Every client is well inside its own bucket ...
+    assert per_client >= 1
+    # ... yet the group as a whole stops at its ceiling.
+    assert codes[:limit] == [200] * limit
+    assert codes[-1] == 429
+    assert resp.headers.get("Retry-After")
+
+
+def test_memory_diagnostics_count_how_requests_were_keyed(api_env):
+    client = TestClient(app)
+    client.get("/v1/diagnostics/memory", headers={"X-Fred-Debug-Token": TOKEN, "CF-Connecting-IP": "203.0.113.7"})
+    body = client.get("/v1/diagnostics/memory", headers={"X-Fred-Debug-Token": TOKEN}).json()
+    counts = body["rate_limit_keys"]
+    assert counts["header_name"] == "cf-connecting-ip"
+    assert counts["by_header"] >= 1
+    assert counts["by_peer"] >= 1
+    assert "203.0.113.7" not in str(body)
 
 
 def test_health_is_never_rate_limited(api_env, monkeypatch):
