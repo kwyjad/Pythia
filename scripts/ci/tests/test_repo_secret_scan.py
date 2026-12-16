@@ -27,7 +27,7 @@ MAX_BYTES = 2_000_000
 # Fixtures that carry a credential SHAPE on purpose, each with its reason.
 # A path here is exempt from the scan; keep the list short and reasoned.
 ALLOWED: dict[str, str] = {
-    "docs/archive/claude_md_failure_modes.md": "quotes the retired ?token=$FRED_DEBUG_TOKEN pattern by its variable name",
+    "docs/archive/claude_md_failure_modes.md": "quotes the retired token-in-URL pattern by its variable name, no value",
     "resolver/ingestion/idmc/client.py": "a ?client_id={...} format string; the value is read from the environment",
     "forecaster/tests/test_debug_bundle_operational.py": "fake keys the bundle redaction test must remove",
     "forecaster/tests/test_gemini_key_header.py": "fake Gemini key proving it never reaches a URL",
