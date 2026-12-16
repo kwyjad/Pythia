@@ -740,6 +740,16 @@ jobs:
             # are diagnosable instead of producing a silently-empty manifest.
             print(f"WARN: manifest enrichment failed: {exc}")
 
+          # Tables the release builder left out because no one has classified
+          # them (Dec 2026 allow list). The cron watchdog reads this count.
+          try:
+            with open("diagnostics/release_build.json", encoding="utf-8") as fh:
+              build = json.load(fh)
+            event["unclassified_tables"] = sorted(build.get("unclassified_tables") or [])
+          except Exception as exc:
+            event["unclassified_tables"] = None
+            print(f"WARN: could not read release_build.json: {exc}")
+
           with open("data_out/manifest.json", "w", encoding="utf-8") as f:
             json.dump(event, f, indent=2, sort_keys=True)
 

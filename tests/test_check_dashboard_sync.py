@@ -87,3 +87,19 @@ def test_served_key_prefers_what_was_downloaded():
     assert cds.served_key({"db_sha256": "m", "sync_status": {"downloaded_key": "d"}}) == "d"
     assert cds.served_key({"db_sha256": "m"}) == "m"
     assert cds.served_key({}) is None
+
+
+def test_unclassified_tables_are_reported_and_never_fail_the_watchdog(monkeypatch, capsys):
+    manifest = dict(_manifest(), unclassified_tables=["new_third_party_text"])
+    _patch(monkeypatch, manifest, [_version(SHA_NEW)])
+    assert cds.run(_args()) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=Unclassified tables::1 table(s)" in out
+    assert "new_third_party_text" in out
+
+
+def test_zero_and_missing_unclassified_counts_are_stated(capsys):
+    assert cds.report_unclassified({"unclassified_tables": []}) == 0
+    assert cds.report_unclassified({}) is None
+    out = capsys.readouterr().out
+    assert "Unclassified tables: 0" in out and "not recorded" in out

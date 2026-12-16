@@ -185,6 +185,7 @@ on:
       - "scripts/ci/tests/test_advice_arm_text.py"
       - "scripts/ci/advice_arm_text.py"
       - "scripts/ci/build_release_db.py"
+      - "scripts/ci/release_table_scan.py"
       - "scripts/ci/tests/test_build_release_db.py"
       - "scripts/ci/db_table_sizes.py"
       - "scripts/ci/tests/test_db_table_sizes.py"

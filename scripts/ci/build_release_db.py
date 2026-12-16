@@ -45,6 +45,11 @@ workflow BEFORE it clobbers a working asset.
 Since Oct 2026 it also drops licensed and internal tables (``EXCLUDED_TABLES``)
 and scrubs every text column of credential-shaped strings
 (``scrub_database``), because the release is public.
+
+Since Dec 2026 the release is also an ALLOW list: a table must be named in
+``PUBLISHED_TABLES`` to ship. A table in neither list is dropped, named in a
+``::warning title=Unclassified table::`` line and counted in the report JSON
+(``unclassified_tables``); the publish still succeeds.
 """
 
 from __future__ import annotations
@@ -149,6 +154,110 @@ EXCLUDED_TABLES = frozenset(
         "escalation_precursor_docs",
         "escalation_judgements",
         "escalation_screen_models",
+        # Classified by the Dec 2026 allow-list audit: tables the code creates
+        # that were absent from the release of 13 Dec 2026 and that no served
+        # path reads. Histories of ACLED and GDACS values (derived, but finer
+        # than anything published), the extended pre-2018 ACLED series, and
+        # the event-anchored weights. Move one to PUBLISHED_TABLES when a
+        # dashboard view needs it.
+        "acled_monthly_fatalities_extended",
+        "acled_monthly_history",
+        "gdacs_alert_history",
+        "anchored_event_weights",
+    }
+)
+
+# Every table the public release carries, by name (Dec 2026 security audit).
+# Built from the tables of the release published on 2026-12-13
+# (db_sha256 1075a9a0...), not from memory. A table in neither this list nor
+# EXCLUDED_TABLES is dropped from the release, named in a warning and counted
+# in the report JSON: a new table never ships by default.
+# ``scripts/ci/tests/test_build_release_db.py`` fails the pull request that
+# creates a table in neither list, so the decision is made there.
+PUBLISHED_TABLES = frozenset(
+    {
+        "acaps_inform_severity",
+        "acaps_inform_severity_trend",
+        "ace_pa_eligibility",
+        "acled_border_month",
+        "acled_country_month_features",
+        "acled_monthly_fatalities",
+        "acled_nowcast",
+        "acled_nowcast_fit",
+        "anchored_pool_weights",
+        "baseline_scored_forecasts",
+        "billing_reconciliation",
+        "bucket_centroids",
+        "bucket_definitions",
+        "calibration_advice",
+        "calibration_weights",
+        "canonical_lineage",
+        "conflict_displacement_candidates",
+        "conflict_displacement_cell_ledger",
+        "conflict_doc_extractions",
+        "conflict_forecasts",
+        "crisiswatch_backfill_attempts",
+        "crisiswatch_entries",
+        "db_growth_log",
+        "diagnostic_issue_history",
+        "diagnostic_refused_resources",
+        "dtm_conflict_lower_bounds",
+        "dtm_conflict_rounds",
+        "eiv_scores",
+        "enso_state",
+        "escalation_outcomes",
+        "escalation_screen",
+        "facts_deltas",
+        "facts_resolved",
+        "family_recalibration",
+        "forecast_deviation",
+        "forecasts_ensemble",
+        "forecasts_raw",
+        "gdelt_conflict_indicators",
+        "hdx_signals",
+        "hs_adversarial_checks",
+        "hs_country_reports",
+        "hs_hazard_tail_packs",
+        "hs_rc_shadow",
+        "hs_runs",
+        "hs_scenarios",
+        "hs_stage_state",
+        "hs_triage",
+        "interpretations",
+        "llm_calls",
+        "manifests",
+        "outside_forecast_hit_rates",
+        "phase3_eligibility",
+        "primary_aggregate_stamp",
+        "question_context",
+        "question_research",
+        "question_run_metrics",
+        "questions",
+        "rc_movement",
+        "rc_recall_check",
+        "rc_transition",
+        "relative_recalibration",
+        "reliefweb_reports",
+        "resolution_vintages",
+        "resolutions",
+        "run_provenance",
+        "run_questions",
+        "scenarios",
+        "scores",
+        "seasonal_forecasts",
+        "seasonal_tc_context_cache",
+        "seasonal_tc_outlooks",
+        "sibyl_calibration_advice",
+        "sibyl_forecasts",
+        "sibyl_lessons",
+        "sibyl_pool_weights",
+        "sibyl_postmortem_notes",
+        "sibyl_runs",
+        "sibyl_variant_scores",
+        "signal_hit_rates",
+        "snapshots",
+        "source_coverage",
+        "views_scored_forecasts",
     }
 )
 
@@ -210,6 +319,27 @@ def tables_in(con, alias: str) -> list[str]:
         [alias],
     ).fetchall()
     return [str(r[0]) for r in rows]
+
+
+def base_tables_in(con, alias: str) -> set[str]:
+    """Base tables only. A view (facts_monthly_deltas) holds no data of its
+    own: it is published with the tables it reads, and DROP TABLE refuses it."""
+
+    rows = con.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_catalog = ? AND table_schema = 'main' "
+        "AND table_type = 'BASE TABLE'",
+        [alias],
+    ).fetchall()
+    return {str(r[0]) for r in rows}
+
+
+def is_published(table: str) -> bool:
+    return table.lower() in PUBLISHED_TABLES and not is_excluded(table)
+
+
+def is_unclassified(table: str) -> bool:
+    return not is_excluded(table) and table.lower() not in PUBLISHED_TABLES
 
 
 def is_excluded(table: str) -> bool:
@@ -354,6 +484,7 @@ def build_release_db(
 
     src_bytes = src_path.stat().st_size
     dropped: list[str] = []
+    unclassified: list[str] = []
     scrub: dict[str, object] = {"scrubbed": {}, "residual": {}}
     before: list[str] = []
     after: list[str] = []
@@ -374,18 +505,24 @@ def build_release_db(
         if not keep_all:
             # Row counts of what the release drops, so a report on the release
             # copy can say "canonical: N rows" rather than "no table".
+            base = base_tables_in(con, "work")
             for table in all_tables:
-                if is_excluded(table):
+                if is_excluded(table) or (table in base and is_unclassified(table)):
                     try:
                         canonical_counts[table] = int(con.execute(
                             f'SELECT COUNT(*) FROM work."{table}"').fetchone()[0])
                     except Exception:
                         pass
         if not keep_all:
+            base_tables = base_tables_in(con, "work")
             for table in tables_in(con, "work"):
                 if is_excluded(table):
                     con.execute(f"DROP TABLE IF EXISTS work.{table}")
                     dropped.append(table)
+                elif table in base_tables and is_unclassified(table):
+                    # A table nobody decided about never ships by default.
+                    con.execute(f'DROP TABLE IF EXISTS work."{table}"')
+                    unclassified.append(table)
         # The scrub runs whatever --keep-all says: keeping a table is a
         # decision about size, never about publishing a credential.
         scrub = scrub_database(con, "work")
@@ -408,6 +545,7 @@ def build_release_db(
         "storage_version": storage_version,
         "writer_version": writer,
         "dropped_tables": dropped,
+        "unclassified_tables": unclassified,
         "canonical_counts": canonical_counts,
         "canonical_table_count": canonical_table_count,
         "scrubbed": scrub["scrubbed"],
@@ -448,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.report_json).write_text(json.dumps({
                 k: stats.get(k) for k in (
                     "src_bytes", "out_bytes", "dropped_tables",
+                    "unclassified_tables",
                     "canonical_counts", "canonical_table_count",
                 )
             }, indent=2))
@@ -463,6 +602,16 @@ def main(argv: list[str] | None = None) -> int:
             "licensed sources, pipeline internals): %s",
             len(stats["dropped_tables"]), ", ".join(stats["dropped_tables"]),
         )
+    if stats["unclassified_tables"]:
+        # The publish still succeeds; the table simply does not ship until a
+        # pull request puts it in PUBLISHED_TABLES or EXCLUDED_TABLES.
+        names = ", ".join(sorted(stats["unclassified_tables"]))
+        LOGGER.warning("dropped %d unclassified table(s): %s",
+                       len(stats["unclassified_tables"]), names)
+        print("::warning title=Unclassified table::"
+              f"{len(stats['unclassified_tables'])} table(s) in neither "
+              f"PUBLISHED_TABLES nor EXCLUDED_TABLES were left out of the "
+              f"release: {names}. Classify each in scripts/ci/build_release_db.py.")
     if stats["scrubbed"]:
         # A non-zero count means a credential reached the canonical DB and
         # would have been published: rotate it, whatever else this run does.

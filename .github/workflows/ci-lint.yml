@@ -62,6 +62,19 @@ jobs:
           set -e
           pytest -vv --noconftest scripts/ci/tests/test_repo_secret_scan.py
 
+      # A table can be created anywhere in the repo, so the check that every
+      # table is classified for the public release (PUBLISHED_TABLES or
+      # EXCLUDED_TABLES in scripts/ci/build_release_db.py) runs on every PR.
+      # It runs the schema pass on an empty in-memory DB, so it needs duckdb,
+      # PyYAML and pandas beside pytest.
+      - name: Every table is classified for the public release
+        env:
+          PYTHONPATH: .
+        run: |
+          set -e
+          pip install "duckdb>=1.4,<2" pyyaml "pandas>=2.2,<3"
+          pytest -vv --noconftest scripts/ci/tests/test_release_tables_classified.py
+
       # The cron watchdog guards .github/workflows/** the same way the sanity
       # checks do (one of its tests reads every workflow's `name:` to catch a
       # typo in the watched list), and it is stdlib-only, so it belongs in the
