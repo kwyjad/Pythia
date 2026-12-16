@@ -49,11 +49,12 @@ const EMPTY_SIBYL: SibylComparisonResponse = {
 /** Hazards the site no longer forecasts; their questions are never checked. */
 const BLOCKED_HAZARDS = new Set(["DI", "HW", "CU", "ACO"]);
 
-export default async function TrackRecordPage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function TrackRecordPage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
   const test = includeTest || undefined;
   const rawTab = typeof searchParams?.tab === "string" ? searchParams.tab : null;

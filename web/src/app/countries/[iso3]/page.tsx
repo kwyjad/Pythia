@@ -18,13 +18,14 @@ import { countryPageTitle } from "../../../lib/page_titles";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export async function generateMetadata({ params }: { params: { iso3: string } }) {
+export async function generateMetadata(props: { params: Promise<{ iso3: string }> }) {
+  const params = await props.params;
   return { title: countryPageTitle(params.iso3, await lookupCountryName(params.iso3)) };
 }
 
 type CountryPageProps = {
-  params: { iso3: string };
-  searchParams: { [key: string]: string | string[] | undefined };
+  params: Promise<{ iso3: string }>;
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 };
 
 type CountryQuestionRow = QuestionsResponse["rows"][number] & {
@@ -108,7 +109,9 @@ function addMonthsYYYYMM(value: string, months: number): string | null {
   return `${String(outYear).padStart(4, "0")}-${String(outMonth).padStart(2, "0")}`;
 }
 
-const CountryPage = async ({ params, searchParams }: CountryPageProps) => {
+const CountryPage = async (props: CountryPageProps) => {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const includeTest = searchParams?.include_test === "true";
   const test = includeTest || undefined;
   const iso3 = params.iso3.toUpperCase();

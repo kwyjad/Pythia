@@ -24,11 +24,12 @@ const safeGet = async <T,>(path: string, fallback: T, params?: QueryParams): Pro
   }
 };
 
-const CostsPage = async ({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) => {
+const CostsPage = async (
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) => {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
   const testParam: QueryParams = includeTest ? { include_test: true } : {};
 

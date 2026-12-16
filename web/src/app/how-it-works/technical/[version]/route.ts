@@ -9,10 +9,8 @@ export const dynamic = "force-dynamic";
 
 /** One archived version of the system overview, as Markdown. Only versions
  *  listed in docs/overview/versions.json are served; anything else is 404. */
-export async function GET(
-  _request: Request,
-  { params }: { params: { version: string } },
-): Promise<Response> {
+export async function GET(_request: Request, props: { params: Promise<{ version: string }> }): Promise<Response> {
+  const params = await props.params;
   const markdown = await loadListedOverview(params.version);
   if (markdown === null) {
     return new Response("Not found", { status: 404 });

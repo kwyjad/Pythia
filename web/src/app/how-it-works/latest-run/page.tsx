@@ -28,11 +28,12 @@ const formatLastUpdated = (timestamp: string | null | undefined) => {
   return timestamp;
 };
 
-export default async function RunSummaryPage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function RunSummaryPage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
 
   if (process.env.NODE_ENV !== "production") {

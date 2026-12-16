@@ -16,11 +16,12 @@ type HsRunsResponse = {
   rows: HsRunRow[];
 };
 
-export default async function HsTriagePage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function HsTriagePage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
 
   let runs: HsRunRow[] = [];

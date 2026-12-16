@@ -11,6 +11,8 @@ Minimal Next.js dashboard scaffold for the Pythia API.
 
 ## Setup
 
+Requires Node 22 (Next.js 16, Vitest 5). Render must use Node 22 too.
+
 ```bash
 cd web
 npm install
@@ -31,7 +33,8 @@ Open http://localhost:3000.
 
 ```bash
 npm run build
-npm run lint
+npm run lint   # ESLint 9, flat config in eslint.config.mjs
+npm test
 ```
 
 ## Maps

@@ -12,11 +12,12 @@ export const metadata = { title: "Deep research (Sibyl)" };
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function SibylPage({
-  searchParams,
-}: {
-  searchParams: { [key: string]: string | string[] | undefined };
-}) {
+export default async function SibylPage(
+  props: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const includeTest = searchParams?.include_test === "true";
   const sibylRunId =
     typeof searchParams?.sibyl_run_id === "string"
