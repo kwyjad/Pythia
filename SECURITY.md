@@ -41,6 +41,14 @@ Every pull request runs a secret scan over the tracked files
 checkout leaves a token on disk. Dependabot proposes updates; they are
 reviewed before they merge.
 
+The working database the pipeline passes between workflows (the
+`pythia-resolver-db` artifact) carries more than the release does: raw ACLED
+events, EM-DAT rows, ACAPS narratives and every prompt and response. It is
+compressed and encrypted (zstd, then GnuPG AES-256 with the `CANONICAL_DB_KEY`
+secret) before it is uploaded, so an artifact downloaded from a run is
+unreadable without the key. Artifacts uploaded before December 2026, or by a
+run without the key, are plain and expire after 90 days.
+
 ## Scope
 
 The code in this repository, the GitHub Actions workflows in

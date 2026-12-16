@@ -10,6 +10,30 @@ running in GitHub Actions.
 
 Remove any legacy references to `DTM_API_PRIMARY_KEY`, `DTM_API_SECONDARY_KEY`, or `DTM_SUBSCRIPTION_KEY`; the connector now reads only `DTM_API_KEY`.
 
+## Canonical DB encryption (`CANONICAL_DB_KEY`)
+
+Every workflow that produces the working database (the `pythia-resolver-db`, `-staged` and `-reset` artifacts) seals it before upload: zstd, then GnuPG symmetric AES-256 with this passphrase (`scripts/ci/canonical_crypto.sh`, `.github/actions/upload-canonical-db`). Every workflow that downloads it opens it with the same passphrase. The database carries licensed source data and full model transcripts, and in a public repository any signed-in GitHub user can download a run's artifacts for 90 days.
+
+| Secret | Used by | Notes |
+|---|---|---|
+| `CANONICAL_DB_KEY` | every canonical-DB producer and consumer (through the two composite actions), `archive_to_drive.yml`, `publish_latest_data.yml`, `run_horizon_scanner.yml`, `inspect_resolver_duckdb.yml`, `mark_test_runs.yml`, `scripts/sync_db.py` | A passphrase, never printed or passed on a command line: gpg reads it from a file descriptor. |
+
+**Create it.** Generate 32 random bytes, base64-encoded, on your own machine:
+
+```bash
+openssl rand -base64 32
+```
+
+(PowerShell: `[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))`, or the `openssl` that ships with Git for Windows.) Paste the output into **Settings → Secrets and variables → Actions → New repository secret**, name `CANONICAL_DB_KEY`. Keep a copy in your password manager.
+
+**If you lose it**, every sealed artifact is unreadable. A download that cannot open the newest artifact moves on to an older candidate; a workflow that writes the database then stops red at the upload guard (a newer canonical DB exists), so a lost key fails loudly rather than rolling the database back. To recover, set a new key and restore the newest Drive snapshot (`Fred_archive/db_snapshots/`, plain zstd in your own Drive, not sealed with this key) as the canonical artifact; no workflow does that restore yet.
+
+**Until it is set**, producers upload the database plain with a `::warning title=Canonical DB not encrypted::` and every run still works; the daily watchdog reports whether the newest artifact is sealed. Downloads accept both sealed and plain artifacts, so the switch needs no coordinated change.
+
+**After it is set**: dispatch one producer (Ingest Structured Data is the cheapest), check the watchdog reports `sealed`, and once two sealed generations exist run **Purge plaintext canonical DB artifacts** (`purge_plaintext_canonical.yml`) with the sealed run's id, first as a dry run, then with `apply`.
+
+**Rotating it** strands every artifact sealed with the old key. Rotate right after a producer run, then dispatch a producer at once so the newest artifact carries the new key; any run in between that downloads the old artifact fails with "wrong CANONICAL_DB_KEY".
+
 ## Google Drive archive (`RCLONE_CONF_B64`)
 
 The **Archive Run to Drive** workflow (`.github/workflows/archive_to_drive.yml`) copies every finished chain into a `Fred_archive` folder at the root of your Google Drive: one zip per chain, loose summaries beside it, and a compressed DB snapshot after each forecast chain. It reaches Drive with [rclone](https://rclone.org), signed in as you, with the `drive.file` scope. That scope lets rclone see only the files and folders rclone itself created, nothing else in your Drive.

@@ -10,7 +10,10 @@ Usage
     python -m scripts.sync_db                   # latest HS run
     python -m scripts.sync_db --run 23382871054 # specific run ID
 
-Requires the ``gh`` CLI to be installed and authenticated.
+Requires the ``gh`` CLI to be installed and authenticated. Since Dec 2026
+the artifact is sealed (``resolver.duckdb.zst.gpg``); set CANONICAL_DB_KEY
+in the environment (and have zstd and gpg on the PATH) to open it. A plain
+artifact from before sealing still works without the key.
 """
 
 from __future__ import annotations
@@ -78,8 +81,12 @@ def _download_artifact(run_id: int, dest: Path) -> None:
             sys.exit(1)
 
         src = Path(tmp) / _DB_FILENAME
-        if not src.exists():
-            print(f"✗ Artifact downloaded but {_DB_FILENAME} not found")
+        script = Path(__file__).resolve().parent / "ci" / "canonical_crypto.sh"
+        res = subprocess.run(["bash", str(script), "locate", tmp, str(src)],
+                             capture_output=True, text=True)
+        if res.returncode != 0 or not src.exists():
+            print(f"✗ No usable {_DB_FILENAME} in the artifact "
+                  f"(exit {res.returncode}): {res.stderr.strip()[-300:]}")
             sys.exit(1)
 
         dest.parent.mkdir(parents=True, exist_ok=True)

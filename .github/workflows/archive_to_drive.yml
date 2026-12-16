@@ -224,6 +224,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARCHIVE_SPEC: ${{ matrix.spec }}
           PUBLISH_RUN_ID: ${{ matrix.publish_run_id }}
+          # Opens a sealed canonical artifact before the Drive snapshot.
+          CANONICAL_DB_KEY: ${{ secrets.CANONICAL_DB_KEY }}
         run: |
           python -m scripts.ci.drive_archive leg --out-dir archive_out \
             --report "archive_leg/leg_${PUBLISH_RUN_ID}.json"

@@ -85,17 +85,29 @@ jobs:
           pip install "duckdb>=1.4,<2"
 
       - name: Download canonical resolver DB
+        id: db
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: ./.github/actions/download-canonical-db
         with:
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           force-run-id: ${{ inputs.db_run_id }}
+
+      # A pull request from a fork has no secrets, so a sealed canonical DB
+      # cannot be opened there; the run says so and stops without going red.
+      - name: Skip without the canonical DB (pull request)
+        if: github.event_name == 'pull_request' && steps.db.outcome == 'failure'
+        env:
+          MISSING_KEY: ${{ steps.db.outputs.missing-key }}
+        run: |
+          echo "::notice title=Canonical DB not available::This pull request run could not open the canonical DB (missing key: ${MISSING_KEY:-unknown}); the steps that need it are skipped."
 
       # Rescore mode: no key, no spend. The earlier run's rows (its
       # hindcast_forecasts.csv) are imported into this copy of the DB and
       # scored against the reference pools; its report and dating check are
       # carried over so the new artifact describes the same run.
       - name: Rescore an earlier hindcast run
-        if: inputs.rescore_from_run_id != ''
+        if: steps.db.outcome == 'success' && (inputs.rescore_from_run_id != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -113,7 +125,7 @@ jobs:
             --rows-csv "${RUNNER_TEMP}/hc_src/hindcast_forecasts.csv" --out-dir diagnostics/hindcast
 
       - name: Run the hindcast
-        if: inputs.rescore_from_run_id == ''
+        if: steps.db.outcome == 'success' && (inputs.rescore_from_run_id == '')
         env:
           # A pull request only plans (no key, no spend).
           ANTHROPIC_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.ANTHROPIC_API_KEY || '' }}
@@ -136,7 +148,7 @@ jobs:
             --out-dir diagnostics/hindcast "${extra[@]}"
 
       - name: Summarise
-        if: always()
+        if: always() && steps.db.outcome == 'success'
         run: |
           f=diagnostics/hindcast/hindcast_summary.csv
           {
@@ -151,7 +163,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the summary
-        if: always()
+        if: always() && steps.db.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: hindcast-${{ github.run_id }}
@@ -167,11 +179,11 @@ jobs:
       # because an artifact expires in 14 days. Skipped with a notice when the
       # archive's rclone secret is absent.
       - name: Install rclone
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: steps.db.outcome == 'success' && (always() && github.event_name == 'workflow_dispatch')
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone >/dev/null
 
       - name: Archive the summary to Drive
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: steps.db.outcome == 'success' && (always() && github.event_name == 'workflow_dispatch')
         continue-on-error: true
         env:
           RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}

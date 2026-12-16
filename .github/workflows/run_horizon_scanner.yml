@@ -305,6 +305,7 @@ jobs:
           IN_DB_RUN_ID: ${{ github.event.inputs.db_run_id }}
           IN_DB_ARTIFACT_NAME: ${{ github.event.inputs.db_artifact_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANONICAL_DB_KEY: ${{ secrets.CANONICAL_DB_KEY }}
         run: |
           set -euo pipefail
           mkdir -p data diagnostics
@@ -518,7 +519,7 @@ jobs:
               DB_ARTIFACT_NAME="pythia-resolver-db"
 
               rm -rf data/pythia-resolver-db
-              rm -f data/resolver.duckdb data/resolver.duckdb.wal
+              rm -f data/resolver.duckdb data/resolver.duckdb.wal data/resolver.duckdb.zst.gpg
 
               # Discovery probes ONE attempt per candidate (like the
               # composite action): 3 of 4 "Pythia Pipeline Stage" runs never
@@ -530,21 +531,15 @@ jobs:
                 continue
               fi
 
-              if [ -f data/pythia-resolver-db/resolver.duckdb ]; then
-                SRC="data/pythia-resolver-db/resolver.duckdb"
-              else
-                SRC=$(find data -maxdepth 4 -type f -name "resolver.duckdb" | head -n 1 || true)
-              fi
-
-              if [ -z "${SRC}" ]; then
-                echo "resolver.duckdb not found in downloaded artifact from ${DB_RUN_ID}; trying next candidate."
+              # Sealed (resolver.duckdb.zst.gpg) or plain: canonical_crypto.sh
+              # opens or moves it into place; a wrong key or damaged file is a
+              # named error and the next candidate is tried.
+              if ! bash scripts/ci/canonical_crypto.sh locate data data/resolver.duckdb; then
+                rm -rf data/pythia-resolver-db data/resolver.duckdb.zst.gpg
+                echo "No usable resolver DB in the artifact from ${DB_RUN_ID}; trying next candidate."
                 continue
               fi
-
-              if [ "$SRC" != "data/resolver.duckdb" ]; then
-                cp "$SRC" data/resolver.duckdb
-              fi
-              rm -f data/resolver.duckdb.wal
+              rm -rf data/pythia-resolver-db
 
               if python -m scripts.ci.db_signature write \
                   --db data/resolver.duckdb \
@@ -573,25 +568,18 @@ jobs:
 
           if [ -n "$OVERRIDE_RUN_ID" ]; then
             rm -rf data/pythia-resolver-db
-            rm -f data/resolver.duckdb data/resolver.duckdb.wal
+            rm -f data/resolver.duckdb data/resolver.duckdb.wal data/resolver.duckdb.zst.gpg
             if ! download_artifact_with_retries "$DB_RUN_ID" "${DB_ARTIFACT_NAME:-pythia-resolver-db}" data 6; then
               exit 1
             fi
           fi
 
-          if [ -f data/pythia-resolver-db/resolver.duckdb ]; then
-            SRC="data/pythia-resolver-db/resolver.duckdb"
-          else
-            SRC=$(find data -maxdepth 4 -type f -name "resolver.duckdb" | head -n 1 || true)
-          fi
-
-          if [ -z "${SRC}" ]; then
-            echo "ERROR: resolver.duckdb not found in downloaded artifact from ${DB_RUN_ID}."
-            exit 1
-          fi
-
-          if [ "$SRC" != "data/resolver.duckdb" ]; then
-            cp "$SRC" data/resolver.duckdb
+          if [ -n "$OVERRIDE_RUN_ID" ] || [ ! -f data/resolver.duckdb ]; then
+            if ! bash scripts/ci/canonical_crypto.sh locate data data/resolver.duckdb; then
+              echo "ERROR: no usable resolver DB in the artifact from ${DB_RUN_ID}."
+              exit 1
+            fi
+            rm -rf data/pythia-resolver-db
           fi
           rm -f data/resolver.duckdb.wal
           # Which canonical run this DB came from, for the upload guard.
@@ -1153,8 +1141,9 @@ jobs:
 
       - name: Upload canonical resolver DB
         if: success() && env.CANONICAL_DB_READY == 'true' && steps.signature_after.outputs.signature_ok == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: ./.github/actions/upload-canonical-db
         with:
-          name: pythia-resolver-db
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
+          artifact-name: pythia-resolver-db
           retention-days: 90
-          path: data/resolver.duckdb
+          db-path: data/resolver.duckdb

@@ -1,0 +1,90 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+# Delete the plain (unsealed) canonical DB artifacts once sealed ones exist.
+#
+# Until Dec 2026 every producer uploaded pythia-resolver-db as a plain
+# DuckDB file, and artifacts of a public repository can be downloaded by any
+# signed-in GitHub user for 90 days. Once CANONICAL_DB_KEY is set and two
+# sealed generations exist, run this with the id of a sealed run: it deletes
+# every pythia-resolver-db, -staged and -reset artifact created BEFORE that
+# run. A dry run (the default) lists what it would delete and deletes
+# nothing. Run it by hand, once; nothing schedules it.
+---
+name: Purge plaintext canonical DB artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      sealed_run_id:
+        description: "Run id of a SEALED canonical upload (it must carry pythia-resolver-db-sealed). Older DB artifacts are deleted."
+        required: true
+      apply:
+        description: "Delete for real (default: dry run)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Delete DB artifacts older than the sealed run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SEALED_RUN_ID: ${{ inputs.sealed_run_id }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          set -euo pipefail
+          if ! echo "${SEALED_RUN_ID}" | grep -Eq '^[0-9]+$'; then
+            echo "::error::sealed_run_id must be a numeric run id"; exit 1
+          fi
+          REPO="${GITHUB_REPOSITORY}"
+          NAMES=$(gh api "repos/${REPO}/actions/runs/${SEALED_RUN_ID}/artifacts?per_page=100" --jq '.artifacts[].name')
+          if ! printf '%s\n' "${NAMES}" | grep -qx 'pythia-resolver-db-sealed'; then
+            echo "::error::run ${SEALED_RUN_ID} carries no pythia-resolver-db-sealed marker; refusing to purge against a plain upload."
+            exit 1
+          fi
+          CUTOFF=$(gh api "repos/${REPO}/actions/runs/${SEALED_RUN_ID}" --jq '.created_at')
+          echo "Cutoff: artifacts created before ${CUTOFF} (run ${SEALED_RUN_ID})"
+          COUNT=0
+          for NAME in pythia-resolver-db pythia-resolver-db-staged pythia-resolver-db-reset; do
+            PAGE=1
+            while :; do
+              LINES=$(gh api "repos/${REPO}/actions/artifacts?name=${NAME}&per_page=100&page=${PAGE}" \
+                --jq '.artifacts[] | select(.expired | not) | "\(.id) \(.created_at) \(.workflow_run.id)"')
+              N=0
+              while read -r ID CREATED RUN; do
+                [ -n "${ID:-}" ] || continue
+                N=$((N + 1))
+                # ISO-8601 UTC timestamps order as strings.
+                if [[ ! "${CREATED}" < "${CUTOFF}" ]]; then
+                  continue
+                fi
+                COUNT=$((COUNT + 1))
+                if [ "${APPLY}" = "true" ]; then
+                  gh api -X DELETE "repos/${REPO}/actions/artifacts/${ID}"
+                  echo "deleted ${NAME} ${ID} (run ${RUN}, ${CREATED})"
+                else
+                  echo "would delete ${NAME} ${ID} (run ${RUN}, ${CREATED})"
+                fi
+              done <<< "${LINES}"
+              if [ "${N}" -lt 100 ]; then
+                break
+              fi
+              PAGE=$((PAGE + 1))
+            done
+          done
+          if [ "${APPLY}" = "true" ]; then
+            MODE="deleted"
+          else
+            MODE="would delete (dry run)"
+          fi
+          echo "### Plaintext canonical DB purge: ${COUNT} artifact(s) ${MODE}" >> "$GITHUB_STEP_SUMMARY"
+          echo "${COUNT} artifact(s) ${MODE}"

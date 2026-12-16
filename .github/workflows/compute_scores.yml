@@ -85,6 +85,7 @@ jobs:
         id: canonical_download
         uses: ./.github/actions/download-canonical-db
         with:
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ github.event.workflow_run.id }}
 
@@ -136,11 +137,12 @@ jobs:
       - name: Upload canonical resolver DB
         id: upload
         if: success()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: ./.github/actions/upload-canonical-db
         with:
-          name: pythia-resolver-db
+          canonical-db-key: ${{ secrets.CANONICAL_DB_KEY }}
+          artifact-name: pythia-resolver-db
           retention-days: 90
-          path: data/resolver.duckdb
+          db-path: data/resolver.duckdb
 
       # GitHub fires no workflow_run event for a run that GITHUB_TOKEN
       # dispatched, so a chain started that way (compact_resolver_db's
