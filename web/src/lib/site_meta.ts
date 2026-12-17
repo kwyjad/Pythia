@@ -35,6 +35,20 @@ export const SITE_DESCRIPTION =
 export const SOCIAL_DESCRIPTION_MAX = 90;
 export const SOCIAL_DESCRIPTION =
   "AI forecasts of floods, storms, conflict and hunger in 120 countries, checked every month.";
+/**
+ * The preview description every client but WhatsApp gets for the site. LinkedIn
+ * warns below 100 characters, so this one is longer than WhatsApp can show;
+ * WhatsApp keeps SOCIAL_DESCRIPTION (see socialDescriptionFor).
+ */
+export const SOCIAL_DESCRIPTION_LONG =
+  "AI forecasts of floods, storms, conflict and hunger in 120 countries, every month, with resolution and accuracy scoring";
+/** LinkedIn's minimum before its Post Inspector warns. */
+export const LINKEDIN_DESCRIPTION_MIN = 100;
+
+/** The site's preview description for a request with this User-Agent. */
+export function socialDescriptionFor(userAgent?: string | null): string {
+  return isWhatsApp(userAgent) ? SOCIAL_DESCRIPTION : SOCIAL_DESCRIPTION_LONG;
+}
 export const OG_IMAGE_ALT = "Fred: monthly AI forecasts of humanitarian impact";
 /**
  * The square in the middle of the 1200x630 card, in pixels from the left.
@@ -106,14 +120,14 @@ export function rootMetadata(userAgent?: string | null): Metadata {
       siteName: SITE_NAME,
       locale: "en_GB",
       title: SITE_TITLE,
-      description: SOCIAL_DESCRIPTION,
+      description: socialDescriptionFor(userAgent),
       url,
       images: [ogImageFor(userAgent)],
     },
     twitter: {
       card: "summary_large_image",
       title: SITE_TITLE,
-      description: SOCIAL_DESCRIPTION,
+      description: SOCIAL_DESCRIPTION_LONG,
       images: [twitterImage()],
     },
   };
