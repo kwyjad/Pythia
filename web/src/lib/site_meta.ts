@@ -34,7 +34,6 @@ export const SOCIAL_DESCRIPTION_MAX = 90;
 export const SOCIAL_DESCRIPTION =
   "AI forecasts of floods, storms, conflict and hunger in 120 countries, checked every month.";
 export const OG_IMAGE_ALT = "Fred: monthly AI forecasts of humanitarian impact";
-export const OG_HEADLINE = "Monthly AI forecasts of humanitarian impact";
 /**
  * The square in the middle of the 1200x630 card, in pixels from the left.
  * WhatsApp shows a centre square cut from the wide card as its thumbnail,

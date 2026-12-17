@@ -1,7 +1,10 @@
 // Pythia / Copyright (c) 2025 Kevin Wyjad
 //
 // The link-preview card LinkedIn, Slack, X and WhatsApp show for every
-// page (1200x630), laid out to survive WhatsApp's centre square crop. Drawn with next/og at build time from the logo in
+// page (1200x630), laid out to survive WhatsApp's centre square crop. WhatsApp
+// shrinks that square to about 140px, where any line of text smaller than the
+// name turns to a smear, so the card carries only the robot and "Fred"; the
+// tagline is the preview's bold title beside it. Drawn with next/og at build time from the logo in
 // public/brand: no external font or image, which the CSP would refuse.
 
 import { readFile } from "node:fs/promises";
@@ -9,7 +12,7 @@ import path from "node:path";
 
 import { ImageResponse } from "next/og";
 
-import { OG_HEADLINE, OG_IMAGE_ALT } from "../lib/site_meta";
+import { OG_IMAGE_ALT } from "../lib/site_meta";
 
 export const alt = OG_IMAGE_ALT;
 export const size = { width: 1200, height: 630 };
@@ -37,25 +40,13 @@ export default async function OpengraphImage() {
           alignItems: "center",
           justifyContent: "center",
           background: "#FAFAF8",
-          gap: "12px",
+          gap: "0px",
         }}
       >
         {logo ? (
-          <img src={logo} width={210} height={210} alt="" />
+          <img src={logo} width={330} height={330} alt="" />
         ) : null}
-        <div style={{ fontSize: 112, fontWeight: 700, color: "#156082", lineHeight: 1 }}>Fred</div>
-        <div
-          style={{
-            display: "flex",
-            fontSize: 40,
-            color: "#3A3A3A",
-            lineHeight: 1.2,
-            maxWidth: 520,
-            textAlign: "center",
-          }}
-        >
-          {OG_HEADLINE}
-        </div>
+        <div style={{ fontSize: 150, fontWeight: 700, color: "#156082", lineHeight: 1 }}>Fred</div>
       </div>
     ),
     { ...size },
