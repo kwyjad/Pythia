@@ -29,6 +29,8 @@ import {
   SOCIAL_DESCRIPTION,
   SOCIAL_DESCRIPTIONS,
   SOCIAL_DESCRIPTION_MAX,
+  SOCIAL_DESCRIPTION_LONG,
+  LINKEDIN_DESCRIPTION_MIN,
   pageMetadata,
   rootMetadata,
   siteUrl,
@@ -52,9 +54,17 @@ describe("link preview metadata", () => {
       siteName: "Fred",
       locale: "en_GB",
       title: "Fred: monthly AI forecasts of humanitarian impact",
-      description: SOCIAL_DESCRIPTION,
+      description: SOCIAL_DESCRIPTION_LONG,
     });
-    expect(m.twitter).toMatchObject({ card: "summary_large_image", description: SOCIAL_DESCRIPTION });
+    expect(m.twitter).toMatchObject({ card: "summary_large_image", description: SOCIAL_DESCRIPTION_LONG });
+  });
+
+  it("gives LinkedIn a description of 100 characters or more and WhatsApp the short one", () => {
+    const linkedin = rootMetadata("LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)");
+    const whatsapp = rootMetadata("WhatsApp/2.23.20.0 A");
+    expect(linkedin.openGraph?.description).toBe(SOCIAL_DESCRIPTION_LONG);
+    expect(SOCIAL_DESCRIPTION_LONG.length).toBeGreaterThanOrEqual(LINKEDIN_DESCRIPTION_MIN);
+    expect(whatsapp.openGraph?.description).toBe(SOCIAL_DESCRIPTION);
   });
 
   it("reads the site URL from NEXT_PUBLIC_SITE_URL", () => {
@@ -83,8 +93,7 @@ describe("link preview metadata", () => {
 
   it("keeps every preview description short enough for WhatsApp to show whole", async () => {
     const previews = [
-      rootMetadata().openGraph?.description,
-      rootMetadata().twitter?.description,
+      rootMetadata("WhatsApp/2.23.20.0 A").openGraph?.description,
       (await trackRecordMetadata()).openGraph?.description,
       (await questionsMetadata()).openGraph?.description,
       (await howItWorksMetadata()).openGraph?.description,
