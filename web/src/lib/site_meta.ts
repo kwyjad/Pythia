@@ -2,8 +2,9 @@
 //
 // What a link preview (LinkedIn, Slack, X, WhatsApp) shows for the site,
 // and the per-page descriptions. One place, so the layout, the pages and the tests
-// read the same words. The preview image is the static public/static/og-fred-v6.png,
-// drawn from web/scripts/og/og-fred-v6.svg by web/scripts/og/render_og.js.
+// read the same words. The preview image depends on who asks (ogImageFor):
+// WhatsApp gets the square public/static/og-whatsapp-v7.png, everyone else the
+// landscape og-linkedin-v7.png, both built by web/scripts/og/build_og_v7.py.
 
 import type { Metadata } from "next";
 
@@ -42,21 +43,36 @@ export const OG_IMAGE_ALT = "Fred: monthly AI forecasts of humanitarian impact";
  */
 export const OG_SAFE_SQUARE = { left: 285, right: 915 } as const;
 /**
- * The preview image. The version is in the filename because WhatsApp and
+ * The two preview images. The version is in the filename because WhatsApp and
  * LinkedIn cache an image by its URL: a new card needs a new name.
+ * WhatsApp shows a small square, so it gets the robot alone at 600x600;
+ * every other client (LinkedIn, Slack, X) gets the 1200x627 landscape card.
  */
-export const OG_IMAGE_PATH = "/static/og-fred-v6.png";
-export const OG_IMAGE_SIZE = { width: 1200, height: 630 } as const;
+export const OG_IMAGES = {
+  whatsapp: { path: "/static/og-whatsapp-v7.png", width: 600, height: 600 },
+  landscape: { path: "/static/og-linkedin-v7.png", width: 1200, height: 627 },
+} as const;
 
-/** The one og:image every page carries, as an absolute https URL. */
-export function ogImage() {
+/** True for WhatsApp's link-preview fetcher ("WhatsApp/2.23.20.0 A", ...). */
+export function isWhatsApp(userAgent: string | null | undefined): boolean {
+  return /whatsapp/i.test(userAgent ?? "");
+}
+
+/** The one og:image for a request with this User-Agent, as an absolute https URL. */
+export function ogImageFor(userAgent?: string | null) {
+  const img = isWhatsApp(userAgent) ? OG_IMAGES.whatsapp : OG_IMAGES.landscape;
   return {
-    url: `${siteUrl()}${OG_IMAGE_PATH}`,
-    width: OG_IMAGE_SIZE.width,
-    height: OG_IMAGE_SIZE.height,
+    url: `${siteUrl()}${img.path}`,
+    width: img.width,
+    height: img.height,
     type: "image/png",
     alt: OG_IMAGE_ALT,
   };
+}
+
+/** The landscape card, which X's summary_large_image wants whoever asks. */
+function twitterImage(): string {
+  return `${siteUrl()}${OG_IMAGES.landscape.path}`;
 }
 
 /** One plain sentence per main page. */
@@ -78,8 +94,8 @@ export const SOCIAL_DESCRIPTIONS = {
   howItWorks: "How Fred scans 120 countries, asks AI models for forecasts and grades them each month.",
 } as const satisfies Record<keyof typeof PAGE_DESCRIPTIONS, string>;
 
-/** The site-wide defaults the root layout exports. */
-export function rootMetadata(): Metadata {
+/** The site-wide defaults the root layout returns for a request with this User-Agent. */
+export function rootMetadata(userAgent?: string | null): Metadata {
   const url = siteUrl();
   return {
     metadataBase: new URL(url),
@@ -92,13 +108,13 @@ export function rootMetadata(): Metadata {
       title: SITE_TITLE,
       description: SOCIAL_DESCRIPTION,
       url,
-      images: [ogImage()],
+      images: [ogImageFor(userAgent)],
     },
     twitter: {
       card: "summary_large_image",
       title: SITE_TITLE,
       description: SOCIAL_DESCRIPTION,
-      images: [ogImage().url],
+      images: [twitterImage()],
     },
   };
 }
@@ -106,7 +122,8 @@ export function rootMetadata(): Metadata {
 /**
  * A page's own title and description, carried into the link preview too.
  * Next replaces a parent's openGraph object rather than merging it, so the
- * page restates type, site name, locale and the one preview image. The search
+ * page restates type, site name, locale and the one preview image, chosen by
+ * the request's User-Agent (see requestUserAgent in preview_ua.ts). The search
  * description may be long; the preview takes `social`, which should be at
  * most SOCIAL_DESCRIPTION_MAX characters.
  */
@@ -115,6 +132,7 @@ export function pageMetadata(
   description: string,
   path: string,
   social: string = description,
+  userAgent?: string | null,
 ): Metadata {
   const full = `${title} | ${SITE_NAME}`;
   return {
@@ -128,9 +146,9 @@ export function pageMetadata(
       title: full,
       description: social,
       url: path,
-      images: [ogImage()],
+      images: [ogImageFor(userAgent)],
     },
-    twitter: { card: "summary_large_image", title: full, description: social, images: [ogImage().url] },
+    twitter: { card: "summary_large_image", title: full, description: social, images: [twitterImage()] },
   };
 }
 

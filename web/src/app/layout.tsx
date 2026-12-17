@@ -5,12 +5,16 @@ import type { Metadata } from "next";
 
 import Footer from "../components/Footer";
 import Nav from "../components/Nav";
+import { requestUserAgent } from "../lib/preview_ua";
 import { rootMetadata } from "../lib/site_meta";
 
 // Every page states only what it is about; " | Fred" is appended by the
 // title template. metadataBase comes from NEXT_PUBLIC_SITE_URL so the link
-// preview's image URL is absolute.
-export const metadata: Metadata = rootMetadata();
+// preview's image URL is absolute. The preview image follows the fetcher's
+// User-Agent: WhatsApp gets a square, everyone else the landscape card.
+export async function generateMetadata(): Promise<Metadata> {
+  return rootMetadata(await requestUserAgent());
+}
 
 type RootLayoutProps = {
   children: React.ReactNode;

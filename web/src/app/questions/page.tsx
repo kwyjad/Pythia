@@ -6,10 +6,14 @@
 import { apiGet } from "../../lib/api";
 import type { ForecastOverviewResponse } from "../../lib/types";
 import { PAGE_DESCRIPTIONS, SOCIAL_DESCRIPTIONS, pageMetadata } from "../../lib/site_meta";
+import { requestUserAgent } from "../../lib/preview_ua";
+import type { Metadata } from "next";
 import ForecastsView from "./ForecastsView";
 import { parseFilters } from "./filters";
 
-export const metadata = pageMetadata("All forecasts", PAGE_DESCRIPTIONS.allForecasts, "/questions", SOCIAL_DESCRIPTIONS.allForecasts);
+export async function generateMetadata(): Promise<Metadata> {
+  return pageMetadata("All forecasts", PAGE_DESCRIPTIONS.allForecasts, "/questions", SOCIAL_DESCRIPTIONS.allForecasts, await requestUserAgent());
+}
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;

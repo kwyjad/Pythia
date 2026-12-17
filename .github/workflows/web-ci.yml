@@ -85,6 +85,19 @@ jobs:
         working-directory: web
         run: npm run build
 
+      # The link preview is chosen by User-Agent: request real pages as
+      # WhatsApp and as LinkedInBot and check each gets its own single
+      # og:image, and that the image files answer 200 image/png.
+      - name: Link preview by user agent
+        working-directory: web
+        run: |
+          npx next start -p 3200 > /tmp/next-start.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -s -o /dev/null http://localhost:3200/robots.txt; then break; fi
+            sleep 2
+          done
+          node scripts/og/check_og_by_ua.mjs http://localhost:3200 --images-from-base
+
       - name: Report Next.js cache size
         run: du -sh web/.next/cache || true
 
