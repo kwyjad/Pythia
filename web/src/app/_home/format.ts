@@ -4,7 +4,7 @@
 
 import { monthLabel } from "../interpreter/lib";
 import { plainTitle } from "../../lib/plain_titles";
-import type { EntryChangeRow, EntryChanges } from "../../lib/types";
+import type { ActionSize, EntryChangeRow, EntryChanges, HazardHighlight } from "../../lib/types";
 
 /** "2027-01".."2027-06" -> "January – June 2027"; across a year boundary both years. */
 export function windowLabel(first?: string | null, last?: string | null): string | null {
@@ -123,4 +123,56 @@ export function homeIntroSentence({
       ? "None needs attention."
       : `${fmt(needAttention)} ${plural(needAttention, "needs", "need")} attention.`;
   return `${first} ${second}`;
+}
+
+/** One action size in words: "50,000 people or 1% of the population,
+ * whichever is lower". Read from the API (interpreter.packs.action_sizes), so
+ * the report panel and this page state the same sizes. */
+export function actionSizeWords(size: ActionSize): string {
+  const n = Math.round(size.absolute).toLocaleString("en-GB");
+  const base = `${n} ${size.unit}`;
+  const share = size.population_share;
+  if (typeof share === "number" && share > 0) {
+    const pct = share * 100;
+    const pctText = Number.isInteger(pct) ? `${pct}` : pct.toFixed(1);
+    return `${base} or ${pctText}% of the population, whichever is lower`;
+  }
+  return base;
+}
+
+const ACTION_SIZE_LABELS: Record<string, string> = {
+  PA: "People affected or displaced",
+  PHASE3PLUS_IN_NEED: "Crisis-level hunger",
+  FATALITIES: "Conflict deaths",
+};
+
+/** The tooltip lines for the ranking note, one per kind of measure. */
+export function actionSizeLines(sizes: ActionSize[] | null | undefined): string[] {
+  return (sizes ?? []).map(
+    (s) => `${ACTION_SIZE_LABELS[s.metric] ?? s.label ?? s.metric}: ${actionSizeWords(s)}`
+  );
+}
+
+/** The plain-words name of each highlight slot. */
+export const HIGHLIGHT_SLOT_LABELS: Record<string, string> = {
+  hunger: "Hunger",
+  conflict: "Conflict",
+  flood: "Floods",
+  storm: "Storms",
+  drought: "Drought",
+};
+
+/** The gate a highlight passed, in plain words. */
+export function highlightGateLabel(h: HazardHighlight): string {
+  if (h.status === "no_forecast") return `No ${(HIGHLIGHT_SLOT_LABELS[h.slot] ?? h.slot).toLowerCase()} forecast this month`;
+  switch (h.gate) {
+    case "larger than usual":
+      return "Forecast to get worse";
+    case "heavy burden":
+      return "Forecast to stay high";
+    case "unusual, small scale":
+      return "Unusual but small";
+    default:
+      return "Nothing cleared Fred's attention tests this month";
+  }
 }

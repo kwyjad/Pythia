@@ -268,3 +268,44 @@ def test_attention_map_include_test(api_env) -> None:
     by_iso3 = {r["iso3"]: r for r in body["rows"]}
     assert "TST" in by_iso3
     assert by_iso3["TST"]["attention"] == pytest.approx(0.69 / math.log(2.0), abs=1e-6)
+
+
+def test_latest_serves_stored_hazard_highlights_and_action_sizes(api_env) -> None:
+    client = api_env()
+    db_url = pythia_config.load()["app"]["db_url"].replace("duckdb:///", "")
+    _app_mod._READ_CON = None
+    con = duckdb.connect(db_url)
+    figures = {
+        "per_question": {}, "global": {},
+        "extras": {
+            "rank_mode": "multiple",
+            "hazard_highlights": [
+                {"slot": "conflict", "status": "gated", "question_id": QID_ACE,
+                 "iso3": "ETH", "hazard_code": "ACE", "metric": "FATALITIES",
+                 "gate": "larger than usual", "score": 8.5,
+                 "score_kind": "movement_multiple", "in_main_list": False},
+                {"slot": "storm", "status": "no_forecast", "question_id": None},
+            ],
+        },
+    }
+    con.execute(
+        "UPDATE interpretations SET figures_json = ? WHERE interpretation_id = 'int_combined_fc_1_v2'",
+        [json.dumps(figures)],
+    )
+    con.close()
+    body = client.get("/v1/interpreter/latest?kind=combined").json()
+    hl = body["hazard_highlights"]
+    assert [h["slot"] for h in hl] == ["conflict", "storm"]
+    # A name the stored entry lacked is filled from interpreter/names.py.
+    assert hl[0]["country_name"] == "Ethiopia"
+    assert body["rank_mode"] == "multiple"
+    # Not stored with this report, so served from today's configuration.
+    sizes = {s["metric"]: s for s in body["action_sizes"]}
+    assert sizes["FATALITIES"]["absolute"] == 100
+    assert sizes["PA"]["absolute"] == 50000
+
+
+def test_latest_without_stored_highlights_serves_none(api_env) -> None:
+    client = api_env()
+    body = client.get("/v1/interpreter/latest?kind=combined").json()
+    assert body["hazard_highlights"] is None

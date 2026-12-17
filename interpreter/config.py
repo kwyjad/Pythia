@@ -36,6 +36,9 @@ v3 selection and report knobs (all with defaults below):
 
 v4 knobs:
 - PYTHIA_INTERPRETER_GATE_MODE (delta|level) — how materiality is tested.
+- PYTHIA_INTERPRETER_RANK_MODE (multiple|raw) — how the report's lists are
+  ordered: by multiples of the action size (default, Dec 2026) or by raw
+  people and deaths (the earlier ordering, kept as a rollback).
 - PYTHIA_INTERPRETER_MAX_WATCHLIST — watchlist lines PER HAZARD before the
   rest are left to the appendix question table.
 - PYTHIA_INTERPRETER_MAX_TENSIONS_PER_ENTRY — reconciled contradictions.
@@ -290,6 +293,19 @@ def gate_mode() -> str:
     raw = (os.getenv("PYTHIA_INTERPRETER_GATE_MODE") or DEFAULT_GATE_MODE)
     value = raw.strip().lower()
     return value if value in ("delta", "level") else DEFAULT_GATE_MODE
+
+
+DEFAULT_RANK_MODE = "multiple"
+
+
+def rank_mode() -> str:
+    """``multiple`` (default): the report's lists are ordered by how many
+    times the action size a forecast sits above its usual level, so hunger,
+    flood, storm and conflict compete on one scale. ``raw`` restores the
+    earlier ordering by people or deaths, without a deploy."""
+    raw = (os.getenv("PYTHIA_INTERPRETER_RANK_MODE") or DEFAULT_RANK_MODE)
+    value = raw.strip().lower()
+    return value if value in ("multiple", "raw") else DEFAULT_RANK_MODE
 
 
 def max_tensions_per_entry() -> int:

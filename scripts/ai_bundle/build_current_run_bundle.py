@@ -582,7 +582,10 @@ def build_attention_rows(
     # box a row belongs in is the gate's decision, and this only orders the
     # gated rows by expected excess and cuts them to length. The validator
     # then holds the model to the result.
-    _selection.assign_categories(rows, max_entries=_interp_config.max_entries())
+    _selection.assign_categories(
+        rows, max_entries=_interp_config.max_entries(),
+        rank_mode=_interp_config.rank_mode(),
+    )
 
     # The decision calendar. Derived, never invented: the peak horizon the
     # materiality gate already found, less the hazard's configured lead time.
@@ -695,6 +698,8 @@ ATTENTION_FIELDS = [
     "baserate_p50_peak", "baserate_p90_peak", "delta_p50", "delta_p90",
     "movement_threshold", "material_movement", "movement_shape",
     "passed_worsening",
+    # Dec 2026: the unit-free figures the report's lists are ranked by.
+    "level_threshold", "movement_multiple", "burden_multiple",
     # Dec 2026: the published conflict-death figure blends the models with a
     # reference pool; how much weight the models carry, and in which pool.
     "primary_aggregate", "anchored_member_weight", "anchored_weight_group",

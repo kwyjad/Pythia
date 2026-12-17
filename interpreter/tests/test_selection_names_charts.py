@@ -32,6 +32,9 @@ def _row(qid, family, *, log_ev=None, per_100k=None, nominal=0.0, gate=None,
         "gate": gate,
         "excess_nominal": excess if excess is not None else nominal,
         "baserate_thin": thin,
+        # One action size for every row, so the unit-free multiples order
+        # these rows as their raw figures do (Dec 2026).
+        "movement_threshold": 1.0,
     }
 
 
@@ -678,7 +681,10 @@ class TestPanels:
         # about this report a reader is most likely to get wrong.
         # Each section states its own ordering, because the two differ.
         assert "planning figures sit above the usual level" in panel["ordering"]
-        assert "expected number of people affected" in panel["ordering"]
+        assert "multiple of that size" in panel["ordering"]
+        # The raw rollback describes the raw ordering.
+        raw = panels.selection_panel({"considered": 1, "rank_mode": "raw"})
+        assert "expected number of people affected" in raw["ordering"]
 
     def test_thresholds_never_hardcode_a_number_in_prose(self):
         from interpreter import config, panels

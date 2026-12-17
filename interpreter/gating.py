@@ -364,7 +364,10 @@ def gate_rows(
     they are tested against. Each row gains ``passed_unusual``,
     ``passed_material`` (the LEVEL test, which decides heavy burden),
     ``passed_worsening`` (the MOVEMENT test), ``material_movement``,
-    ``movement_shape``, ``peak_horizon``, ``gate`` and ``baserate_thin``.
+    ``movement_shape``, ``peak_horizon``, ``gate`` and ``baserate_thin``,
+    plus the unit-free ordering figures ``level_threshold``,
+    ``movement_multiple`` and ``burden_multiple`` (Dec 2026), which order the
+    report and never change which gate a row passes.
 
     The counts are returned rather than recomputed by the caller, because the
     selection panel, the entry tags and the appendix table must agree and the
@@ -412,6 +415,10 @@ def gate_rows(
             # FEWER people than usual landed under "potentially worsening".
             excess = row.get("excess_nominal")
             moved = cleared and excess is not None and float(excess) > 0
+
+        row["level_threshold"] = level_threshold(row)
+        row["movement_multiple"] = movement_multiple(row)
+        row["burden_multiple"] = burden_multiple(row)
 
         row["passed_unusual"] = unusual
         row["passed_material"] = cleared
@@ -472,21 +479,121 @@ def rank_key(row: dict[str, Any], *, per_capita: bool = False) -> tuple:
     )
 
 
-def movement_rank_key(row: dict[str, Any]) -> tuple:
-    """Sort key for the worsening list: by how far the planning figures moved.
+RANK_MULTIPLE = "multiple"
+RANK_RAW = "raw"
 
-    Two lists, two orderings, each in the units that suit its purpose. The
-    worsening list answers "what has changed", so it is ordered by the change;
-    the heavy-burden list answers "where is the need", so it is ordered by the
-    need. Ranking both by one number is what let a cyclone question carrying
-    most of its weight on "nobody affected" lead a report.
+
+def _is_binary(row: dict[str, Any]) -> bool:
+    family = str(row.get("score_family") or "").strip().lower()
+    if family:
+        return family == "binary"
+    return str(row.get("metric") or "").strip().upper() == "EVENT_OCCURRENCE"
+
+
+def _positive(value: Any) -> float | None:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 and math.isfinite(v) else None
+
+
+def level_threshold(row: dict[str, Any]) -> float | None:
+    """The size the LEVEL test measured this row against, in its own units.
+
+    ``min(absolute, share x population)``, the materiality threshold. It is
+    the same number ``compute_deviation`` stores as ``movement_threshold`` for
+    a range forecast, because the level test and the movement test share one
+    definition of "worth mobilising against" (`config.movement_threshold`), so
+    it is read from there rather than recomputed without the population. A
+    row that already carries ``level_threshold`` keeps it. Binary questions
+    have no size, so None.
     """
-    value = row.get("material_movement")
-    return (
-        1 if row.get("baserate_thin") else 0,
-        -(float(value) if value is not None else float("-inf")),
-        str(row.get("question_id") or ""),
-    )
+    if row.get("level_threshold") is not None:
+        return _positive(row.get("level_threshold"))
+    if _is_binary(row):
+        return None
+    return _positive(row.get("movement_threshold"))
+
+
+def movement_multiple(row: dict[str, Any]) -> float | None:
+    """How many times the action size the planning figures sit above usual.
+
+    ``material_movement / movement_threshold``. Unit-free, so a hunger
+    movement in millions, a flood movement in thousands and a conflict
+    movement in deaths compete on one scale: each is divided by the size that
+    would call for action for its own kind of hazard. For a binary question
+    both figures are probability points, so the multiple is points over the
+    points the gate tested. None when either is missing or the threshold is 0.
+    """
+    movement = row.get("material_movement")
+    if movement is None:
+        movement = material_movement(row.get("delta_p50"), row.get("delta_p90"))
+    threshold = _positive(row.get("movement_threshold"))
+    if movement is None or threshold is None:
+        return None
+    try:
+        return float(movement) / threshold
+    except (TypeError, ValueError):
+        return None
+
+
+def burden_multiple(row: dict[str, Any]) -> float | None:
+    """Expected impact as a multiple of the action size (the level threshold).
+
+    None for binary questions and rows with no expected impact.
+    """
+    if _is_binary(row):
+        return None
+    eiv = row.get("eiv_nominal")
+    threshold = level_threshold(row)
+    if eiv is None or threshold is None:
+        return None
+    try:
+        return float(eiv) / threshold
+    except (TypeError, ValueError):
+        return None
+
+
+def _desc(value: Any) -> float:
+    return -(float(value) if value is not None else float("-inf"))
+
+
+def movement_rank_key(row: dict[str, Any], *, mode: str = RANK_MULTIPLE) -> tuple:
+    """Sort key for the worsening list and the watchlist.
+
+    Thin anchors after clear ones, then by how many times the action size the
+    planning figures sit above the usual level (``movement_multiple``),
+    descending, then question_id. Rows with no multiple sort after the ranked
+    ones. ``mode="raw"`` restores the pre-Dec-2026 ordering by the raw
+    movement in people or deaths, which let a hunger movement in millions
+    outrank every flood and conflict movement whatever their size relative
+    to what would call for action.
+    """
+    thin = 1 if row.get("baserate_thin") else 0
+    qid = str(row.get("question_id") or "")
+    if str(mode or RANK_MULTIPLE).strip().lower() == RANK_RAW:
+        return (thin, _desc(row.get("material_movement")), qid)
+    value = row.get("movement_multiple")
+    if value is None:
+        value = movement_multiple(row)
+    return (thin, 1 if value is None else 0, _desc(value), qid)
+
+
+def burden_rank_key(row: dict[str, Any], *, mode: str = RANK_MULTIPLE) -> tuple:
+    """Sort key for the heavy-burden list: expected impact as a multiple of
+    the action size, thin anchors after clear ones, rows with no multiple
+    (binary questions) after the ranked ones. ``mode="raw"`` restores the
+    pre-Dec-2026 ordering by ``eiv_nominal`` with no thin demotion."""
+    qid = str(row.get("question_id") or "")
+    if str(mode or RANK_MULTIPLE).strip().lower() == RANK_RAW:
+        eiv = row.get("eiv_nominal")
+        return (1 if eiv is None else 0, _desc(eiv), qid)
+    value = row.get("burden_multiple")
+    if value is None:
+        value = burden_multiple(row)
+    thin = 1 if row.get("baserate_thin") else 0
+    return (1 if value is None else 0, thin, _desc(value), qid)
 
 
 def calibration_table(runs: dict[str, dict[str, int]]) -> str:

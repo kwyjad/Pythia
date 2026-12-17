@@ -24,15 +24,19 @@ and cuts them to length. That is why a worsening entry can no longer be
 relabelled "roughly stable" when a cap crowds it out: a row has one gate, and
 the two sections read different gates.
 
-**Two lists, two orderings, each in the units that suit its purpose.** The
-worsening list answers "what has changed", so it is ordered by the change:
-how far the planning and contingency figures moved above the anchor
-(`gating.movement_rank_key`, in people or deaths). The stable-major list
-answers "where is the need", so it is ordered by the expected burden itself,
-because "already in trouble" is a statement about size and not about change.
-Ranking both by one number is what let a cyclone question carrying most of
-its weight on "nobody affected" lead a report. Thin anchors are demoted in
-both, never dropped.
+**Two lists, two orderings, both unit-free (Dec 2026).** The worsening list
+answers "what has changed", so it is ordered by how far the planning and
+contingency figures sit above the usual level, as a multiple of the size that
+would call for action for that kind of hazard (`gating.movement_rank_key`).
+The stable-major list answers "where is the need", so it is ordered by the
+expected impact as a multiple of the same action size
+(`gating.burden_rank_key`). Dividing by the action size is what lets hunger
+(millions of people), flood and storm (thousands) and conflict (deaths)
+compete on one scale: in raw people a hunger movement outranked every other
+hazard by construction, and the December 2026 report was five hunger entries.
+It is NOT the ratio to the base rate, which is dominated by whichever anchor
+sits closest to zero. Thin anchors are demoted in both, never dropped.
+``PYTHIA_INTERPRETER_RANK_MODE=raw`` restores ordering by people or deaths.
 
 The report carries at most `max_entries` entries in total, split between the
 two categories. Fifteen pages with twelve entries is not a briefing, and the
@@ -67,9 +71,28 @@ CATEGORY_LABELS = {
 # can see the ordering can check it; a reader who cannot has to take the
 # sequence on trust.
 CATEGORY_ORDERINGS = {
+    CATEGORY_WORSENING: (
+        "ranked by how many times the action size the planning figures sit "
+        "above the usual level"
+    ),
+    CATEGORY_STABLE_MAJOR: "ranked by expected impact as a multiple of the action size",
+}
+
+# The same headings under the raw rollback (PYTHIA_INTERPRETER_RANK_MODE=raw).
+CATEGORY_ORDERINGS_RAW = {
     CATEGORY_WORSENING: "ranked by how far the planning figures sit above the usual level",
     CATEGORY_STABLE_MAJOR: "ranked by the expected number of people affected",
 }
+
+
+def category_ordering(category: str, rank_mode: str = gating.RANK_MULTIPLE) -> str:
+    """The ordering a section heading states, for the rank mode in force."""
+    table = (
+        CATEGORY_ORDERINGS_RAW
+        if str(rank_mode or "").strip().lower() == gating.RANK_RAW
+        else CATEGORY_ORDERINGS
+    )
+    return table.get(category, "")
 
 # Section order in the report: what is changing comes before what is merely
 # large, and within each, climate before conflict.
@@ -110,28 +133,22 @@ def direction(log_ev_ratio: float | None, *, deadband: float = 0.05) -> str | No
     return "at"
 
 
-def _sorted_by(rows: Iterable[dict[str, Any]], key: str) -> list[dict[str, Any]]:
-    """Descending on ``key``, Nones last, question_id breaking ties so the
-    ordering is stable across runs."""
-    candidates = [r for r in rows if r.get(key) is not None]
-    candidates.sort(key=lambda r: (-float(r[key]), str(r.get("question_id") or "")))
-    return candidates
-
-
 def select_worsening(
     rows: Iterable[dict[str, Any]],
     *,
     max_entries: int,
+    rank_mode: str = gating.RANK_MULTIPLE,
 ) -> list[dict[str, Any]]:
-    """The rows the gate called ``larger than usual``, biggest movement first.
+    """The rows the gate called ``larger than usual``, largest multiple first.
 
     Membership is the gate's, so this cannot admit a forecast sitting BELOW
     its anchor (clearing a positive movement threshold is the direction test)
-    nor one whose planning figures barely moved. Ordering is the movement
-    itself, with thin anchors demoted: `gating.movement_rank_key`.
+    nor one whose planning figures barely moved. Ordering is the movement as
+    a multiple of the action size, with thin anchors demoted:
+    `gating.movement_rank_key`.
     """
     picked = [r for r in rows if r.get("gate") == gating.GATE_WORSENING]
-    picked.sort(key=gating.movement_rank_key)
+    picked.sort(key=lambda r: gating.movement_rank_key(r, mode=rank_mode))
     return picked[:max(0, int(max_entries))]
 
 
@@ -140,12 +157,14 @@ def select_stable_major(
     *,
     exclude_question_ids: set[str],
     max_entries: int,
+    rank_mode: str = gating.RANK_MULTIPLE,
 ) -> list[dict[str, Any]]:
     """The rows the gate called ``heavy burden``, largest first.
 
     These are the places already in trouble: material enough to mobilise
     against, without a call that things are departing from the usual. Ordered
-    by the expected burden itself rather than by excess, because the reason a
+    by the expected burden as a multiple of the action size (thin anchors
+    demoted, binary questions after the ranked rows), because the reason a
     reader needs them is the size of the caseload, not its novelty.
 
     A worsening entry can no longer leak in here even when the cap crowds it
@@ -157,12 +176,10 @@ def select_stable_major(
         if r.get("gate") == gating.GATE_MAJOR
         and str(r.get("question_id")) not in exclude_question_ids
     ]
-    ordered = _sorted_by(eligible, "eiv_nominal")
-    # Rows with no impact centroid (binary questions) still belong; they sort
-    # after the ranked ones rather than vanishing.
-    unranked = [r for r in eligible if r.get("eiv_nominal") is None]
-    unranked.sort(key=lambda r: str(r.get("question_id") or ""))
-    return (ordered + unranked)[:max(0, int(max_entries))]
+    # Rows with no impact centroid (binary questions) still belong; the key
+    # sorts them after the ranked ones rather than dropping them.
+    eligible.sort(key=lambda r: gating.burden_rank_key(r, mode=rank_mode))
+    return eligible[:max(0, int(max_entries))]
 
 
 def split_budget(max_entries: int, n_worsening: int, n_major: int) -> tuple[int, int]:
@@ -185,6 +202,7 @@ def assign_categories(
     rows: list[dict[str, Any]],
     *,
     max_entries: int,
+    rank_mode: str = gating.RANK_MULTIPLE,
 ) -> list[dict[str, Any]]:
     """Stamp ``category`` and ``category_rank`` on the rows the report covers.
 
@@ -209,10 +227,11 @@ def assign_categories(
         max_entries, len(worsening_pool), len(major_pool)
     )
 
-    worsening = select_worsening(rows, max_entries=n_worsening)
+    worsening = select_worsening(rows, max_entries=n_worsening, rank_mode=rank_mode)
     selected_ids = {str(r.get("question_id")) for r in worsening}
     major = select_stable_major(
-        rows, exclude_question_ids=selected_ids, max_entries=n_major
+        rows, exclude_question_ids=selected_ids, max_entries=n_major,
+        rank_mode=rank_mode,
     )
 
     for rank, row in enumerate(worsening, start=1):
@@ -235,3 +254,143 @@ def selected_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         )
     )
     return picked
+
+
+# --- Per-hazard highlights (Dec 2026) ----------------------------------------
+# One entry per kind of hazard, so a month whose main list is all hunger still
+# says what Fred thinks about conflict, floods and storms. Each slot lists the
+# (hazard, metrics) pools it draws from, in preference order; a metric of None
+# matches any metric of that hazard.
+HIGHLIGHT_SLOTS: tuple[tuple[str, tuple[tuple[str, str | None], ...]], ...] = (
+    ("hunger", (("DR", "PHASE3PLUS_IN_NEED"),)),
+    ("conflict", (("ACE", "FATALITIES"), ("ACE", "PA"), ("ACO", None))),
+    ("flood", (("FL", "PA"), ("FL", "EVENT_OCCURRENCE"), ("FL", None))),
+    ("storm", (("TC", "PA"), ("TC", "EVENT_OCCURRENCE"), ("TC", None))),
+)
+# Drought proper: any DR metric other than crisis-level hunger. Shown only in
+# a month that has such rows.
+DROUGHT_SLOT = "drought"
+
+HIGHLIGHT_GATED = "gated"
+HIGHLIGHT_NONE = "none"
+HIGHLIGHT_NO_FORECAST = "no_forecast"
+
+_GATE_TIER = {
+    gating.GATE_WORSENING: 0,
+    gating.GATE_MAJOR: 1,
+    gating.GATE_WATCHLIST: 2,
+}
+
+
+def _highlight_score(row: dict[str, Any]) -> tuple[float | None, str | None]:
+    """The unit-free score a highlight is ranked and printed by.
+
+    A heavy burden is a statement about size, so it reads the burden
+    multiple; worsening and watchlist rows read the movement multiple. A
+    binary heavy burden has no size and falls back to its movement.
+    """
+    if row.get("gate") == gating.GATE_MAJOR:
+        value = row.get("burden_multiple")
+        if value is None:
+            value = gating.burden_multiple(row)
+        if value is not None:
+            return float(value), "burden_multiple"
+    value = row.get("movement_multiple")
+    if value is None:
+        value = gating.movement_multiple(row)
+    return (float(value), "movement_multiple") if value is not None else (None, None)
+
+
+def _highlight_key(row: dict[str, Any]) -> tuple:
+    score, _ = _highlight_score(row)
+    return (
+        _GATE_TIER.get(row.get("gate"), 3),
+        1 if row.get("baserate_thin") else 0,
+        1 if score is None else 0,
+        -(score if score is not None else 0.0),
+        str(row.get("question_id") or ""),
+    )
+
+
+def _pool(rows: list[dict[str, Any]], hazard: str, metric: str | None,
+          exclude_metric: str | None = None) -> list[dict[str, Any]]:
+    out = []
+    for r in rows:
+        hz = str(r.get("hazard_code") or "").strip().upper()
+        mt = str(r.get("metric") or "").strip().upper()
+        if hz != hazard:
+            continue
+        if metric is not None and mt != metric:
+            continue
+        if exclude_metric is not None and mt == exclude_metric:
+            continue
+        out.append(r)
+    return out
+
+
+def _highlight_entry(slot: str, row: dict[str, Any] | None, status: str) -> dict[str, Any]:
+    if row is None:
+        return {"slot": slot, "status": status, "question_id": None, "iso3": None,
+                "hazard_code": None, "metric": None, "gate": None, "score": None,
+                "score_kind": None, "in_main_list": False}
+    score, kind = _highlight_score(row)
+    return {
+        "slot": slot,
+        "status": status,
+        "question_id": row.get("question_id"),
+        "iso3": row.get("iso3"),
+        "hazard_code": row.get("hazard_code"),
+        "metric": row.get("metric"),
+        "gate": row.get("gate") or None,
+        "score": score,
+        "score_kind": kind,
+        "in_main_list": bool(row.get("category")),
+    }
+
+
+def _pick_slot(slot: str, pools: list[list[dict[str, Any]]]) -> dict[str, Any]:
+    """The slot's entry from its pools, in preference order.
+
+    The first pool holding a row that passed any gate supplies the entry:
+    gate tier first, then the unit-free score, thin anchors demoted,
+    question_id breaking ties. With no gated row anywhere, the entry is the
+    row furthest above its usual level (largest movement multiple) from the
+    first pool that has rows, marked ``none``. With no rows at all, the slot
+    says so (``no_forecast``) rather than vanishing.
+    """
+    for pool in pools:
+        gated = [r for r in pool if r.get("gate") in _GATE_TIER]
+        if gated:
+            gated.sort(key=_highlight_key)
+            return _highlight_entry(slot, gated[0], HIGHLIGHT_GATED)
+    for pool in pools:
+        if pool:
+            def _furthest(r: dict[str, Any]) -> tuple:
+                m = r.get("movement_multiple")
+                if m is None:
+                    m = gating.movement_multiple(r)
+                return (1 if m is None else 0, -(m or 0.0),
+                        str(r.get("question_id") or ""))
+            best = min(pool, key=_furthest)
+            return _highlight_entry(slot, best, HIGHLIGHT_NONE)
+    return _highlight_entry(slot, None, HIGHLIGHT_NO_FORECAST)
+
+
+def select_hazard_highlights(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fred's top forecast for each kind of hazard, one entry per slot.
+
+    Slots, in order: hunger (DR crisis-level hunger), conflict (ACE deaths,
+    then ACE displacement, then ACO), flood (FL people affected, then the
+    alert question), storm (TC, same rule), and drought (any other DR
+    measure, only when this run has such rows). Reads the gate and the
+    unit-free multiples ``gating.gate_rows`` stamped; changes nothing.
+    """
+    rows = list(rows)
+    out = [
+        _pick_slot(slot, [_pool(rows, hz, mt) for hz, mt in pools])
+        for slot, pools in HIGHLIGHT_SLOTS
+    ]
+    drought_rows = _pool(rows, "DR", None, exclude_metric="PHASE3PLUS_IN_NEED")
+    if drought_rows:
+        out.append(_pick_slot(DROUGHT_SLOT, [drought_rows]))
+    return out

@@ -246,11 +246,22 @@ questions cleared and what the near misses were; `run_sibyl.yml` runs both
 modes every cycle into the step summary and the `pythia-interpreter-gate-diagnostics`
 artifact.
 
-**Two lists, two orderings, each in the units that suit its purpose.** The
-worsening list is ordered by `max(delta_p50, delta_p90)` in people or deaths
-(`gating.movement_rank_key`); the heavy-burden list by the expected burden
-itself, because "already in trouble" is a statement about size and not about
-change. Each section heading states its own ordering
+**Two lists, two orderings, both unit-free (Dec 2026).** The worsening list
+is ordered by `movement_multiple` = `max(delta_p50, delta_p90) /
+movement_threshold` (`gating.movement_rank_key`; a binary question's points
+over the points it was tested against); the heavy-burden list by
+`burden_multiple` = `eiv_nominal / level_threshold` (`gating.burden_rank_key`;
+binary rows after the ranked ones), where `level_threshold` is the materiality
+threshold the level test used, stamped on the row by `gate_rows`. Dividing by
+the action size lets hunger, flood, storm and conflict compete: by raw people
+the December 2026 report was five hunger entries. Thin anchors are demoted in
+both. Gate membership and the 60/40 budget split are unchanged.
+`PYTHIA_INTERPRETER_RANK_MODE=raw` restores the raw ordering, and the report
+records the mode in `extras.rank_mode` so its headings describe the ordering it
+was made with. `selection.select_hazard_highlights` gives one entry per hazard
+slot (hunger, conflict, flood, storm, and drought when the run has other DR
+rows) for the home page, stored as `extras.hazard_highlights` and served by
+`/v1/interpreter/latest`. Each section heading states its own ordering
 (`selection.CATEGORY_ORDERINGS`), so a reader who can see it can check it.
 
 Gates, in the words the report prints: `larger than usual` (unusual AND
