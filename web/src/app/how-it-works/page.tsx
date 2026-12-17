@@ -17,11 +17,15 @@ import {
   parseForecastTable,
 } from "../../lib/overview_sections";
 import { PAGE_DESCRIPTIONS, SOCIAL_DESCRIPTIONS, pageMetadata } from "../../lib/site_meta";
+import { requestUserAgent } from "../../lib/preview_ua";
+import type { Metadata } from "next";
 import HowItWorksView, { figuresFrom } from "./_components/HowItWorksView";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = pageMetadata("How it works", PAGE_DESCRIPTIONS.howItWorks, "/how-it-works", SOCIAL_DESCRIPTIONS.howItWorks);
+export async function generateMetadata(): Promise<Metadata> {
+  return pageMetadata("How it works", PAGE_DESCRIPTIONS.howItWorks, "/how-it-works", SOCIAL_DESCRIPTIONS.howItWorks, await requestUserAgent());
+}
 
 export default async function HowItWorksPage() {
   const [overviewResult, decksResult, registerResult, summaryResult] = await Promise.allSettled([

@@ -13,9 +13,9 @@ import NotFound, { NOT_FOUND_LINKS } from "../not-found";
 import robots from "../robots";
 import sitemap from "../sitemap";
 import { metadata as homeMetadata } from "../page";
-import { metadata as howItWorksMetadata } from "../how-it-works/page";
-import { metadata as questionsMetadata } from "../questions/page";
-import { metadata as trackRecordMetadata } from "../track-record/page";
+import { generateMetadata as howItWorksMetadata } from "../how-it-works/page";
+import { generateMetadata as questionsMetadata } from "../questions/page";
+import { generateMetadata as trackRecordMetadata } from "../track-record/page";
 import { homeIntroSentence, homeTitle } from "../_home/format";
 import { withGlossaryTerms } from "../../components/GlossaryText";
 import PageSkeleton from "../../components/PageSkeleton";
@@ -81,13 +81,13 @@ describe("link preview metadata", () => {
     expect(m.twitter).toMatchObject({ card: "summary_large_image", description: SOCIAL_DESCRIPTIONS.trackRecord });
   });
 
-  it("keeps every preview description short enough for WhatsApp to show whole", () => {
+  it("keeps every preview description short enough for WhatsApp to show whole", async () => {
     const previews = [
       rootMetadata().openGraph?.description,
       rootMetadata().twitter?.description,
-      trackRecordMetadata.openGraph?.description,
-      questionsMetadata.openGraph?.description,
-      howItWorksMetadata.openGraph?.description,
+      (await trackRecordMetadata()).openGraph?.description,
+      (await questionsMetadata()).openGraph?.description,
+      (await howItWorksMetadata()).openGraph?.description,
       ...Object.values(SOCIAL_DESCRIPTIONS),
     ];
     for (const d of previews) {

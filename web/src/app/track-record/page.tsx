@@ -26,12 +26,16 @@ import type {
   SibylComparisonResponse,
 } from "../../lib/types";
 import { PAGE_DESCRIPTIONS, SOCIAL_DESCRIPTIONS, pageMetadata } from "../../lib/site_meta";
+import { requestUserAgent } from "../../lib/preview_ua";
+import type { Metadata } from "next";
 import ByRunTab from "./_components/ByRunTab";
 import ResearchPanel from "./_components/ResearchPanel";
 import TrackRecordTop from "./_components/TrackRecordTop";
 import PerformanceAnalysisClient from "./reports/PerformanceAnalysisClient";
 
-export const metadata = pageMetadata("Track record", PAGE_DESCRIPTIONS.trackRecord, "/track-record", SOCIAL_DESCRIPTIONS.trackRecord);
+export async function generateMetadata(): Promise<Metadata> {
+  return pageMetadata("Track record", PAGE_DESCRIPTIONS.trackRecord, "/track-record", SOCIAL_DESCRIPTIONS.trackRecord, await requestUserAgent());
+}
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
