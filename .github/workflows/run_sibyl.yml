@@ -92,12 +92,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.11"
 
@@ -421,7 +421,7 @@ jobs:
       - name: Upload gate diagnostics
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-interpreter-gate-diagnostics
           path: |
@@ -433,7 +433,7 @@ jobs:
       - name: Upload current-run bundle
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-current-run-bundle
           path: ai_bundle/current_run_analysis__*.zip
@@ -513,7 +513,7 @@ jobs:
       - name: Upload interpreter report
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-interpreter-report
           path: |
@@ -623,7 +623,7 @@ jobs:
       - name: Upload health report
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-health-report
           path: |
@@ -636,7 +636,7 @@ jobs:
       - name: Upload LLM prompt artifact
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-llm-prompts
           path: diagnostics/prompt_artifact.md
@@ -646,7 +646,7 @@ jobs:
       - name: Upload question metrics
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-question-metrics
           path: debug/question_metrics__*.csv
@@ -656,7 +656,7 @@ jobs:
       - name: Upload evidence packs
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-evidence-packs
           path: |
@@ -668,7 +668,7 @@ jobs:
       - name: Upload LLM call detail
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-llm-calls-detail
           path: debug/llm_calls_detail__*.jsonl.gz
@@ -678,7 +678,7 @@ jobs:
       - name: Upload SPD tables
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-spd-tables
           path: debug/spd_tables__*.csv
@@ -688,7 +688,7 @@ jobs:
       - name: Upload debug bundle
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-debug-bundle
           path: debug/pythia_debug_bundle__*.zip
@@ -701,7 +701,7 @@ jobs:
       - name: Upload debug bundle workflow logs
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-debug-bundle-workflow-logs
           path: debug/pythia_debug_bundle_workflow_logs__*.zip
@@ -733,7 +733,7 @@ jobs:
       - name: Upload forecast attribution bundle
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-forecast-attribution-bundle
           path: ai_bundle/forecast_attribution__*.zip
@@ -802,7 +802,7 @@ jobs:
       - name: Upload stage diagnostics
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythia-stage-diagnostics-sibyl
           path: |
@@ -832,7 +832,7 @@ jobs:
       - name: Upload chain diagnostics
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: chain-diagnostics-sibyl-${{ github.run_id }}
           path: diagnostics/sibyl
