@@ -92,7 +92,7 @@ jobs:
         working-directory: web
         run: |
           npx next start -p 3200 > /tmp/next-start.log 2>&1 &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -s -o /dev/null http://localhost:3200/robots.txt; then break; fi
             sleep 2
           done
