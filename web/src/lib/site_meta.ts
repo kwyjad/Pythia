@@ -1,7 +1,7 @@
 // Pythia / Copyright (c) 2025 Kevin Wyjad
 //
-// What a link preview (LinkedIn, Slack, X) shows for the site, and the
-// per-page descriptions. One place, so the layout, the pages and the tests
+// What a link preview (LinkedIn, Slack, X, WhatsApp) shows for the site,
+// and the per-page descriptions. One place, so the layout, the pages and the tests
 // read the same words. The preview image itself is app/opengraph-image.tsx.
 
 import type { Metadata } from "next";
@@ -25,9 +25,22 @@ export const SITE_NAME = "Fred";
 export const SITE_TITLE = HOME_TITLE;
 export const SITE_DESCRIPTION =
   "An experimental system in which AI models forecast floods, storms, conflict and hunger for about 120 countries each month, then check themselves against what happened.";
+/**
+ * The longest description a link preview shows whole. WhatsApp keeps about
+ * two lines, roughly 90 characters, and cut the 168-character search
+ * description off at "for about 120". Search engines show the long one.
+ */
+export const SOCIAL_DESCRIPTION_MAX = 90;
+export const SOCIAL_DESCRIPTION =
+  "AI forecasts of floods, storms, conflict and hunger in 120 countries, checked every month.";
 export const OG_IMAGE_ALT = "Fred: monthly AI forecasts of humanitarian impact";
 export const OG_HEADLINE = "Monthly AI forecasts of humanitarian impact";
-export const OG_SMALL_LINE = "Experimental · open source";
+/**
+ * The square in the middle of the 1200x630 card, in pixels from the left.
+ * WhatsApp shows a centre square cut from the wide card as its thumbnail,
+ * so everything that matters sits in here; the rest is background.
+ */
+export const OG_SAFE_SQUARE = { left: 285, right: 915 } as const;
 
 /** One plain sentence per main page. */
 export const PAGE_DESCRIPTIONS = {
@@ -39,6 +52,14 @@ export const PAGE_DESCRIPTIONS = {
   howItWorks:
     "How Fred scans about 120 countries each month, asks a panel of AI models for forecasts, and grades them against what happened.",
 } as const;
+
+/** The same pages in words short enough for a link preview (90 characters at most). */
+export const SOCIAL_DESCRIPTIONS = {
+  home: SOCIAL_DESCRIPTION,
+  trackRecord: "How Fred's past forecasts compare with what happened, checked month by month.",
+  allForecasts: "Every forecast Fred made this month, by country and hazard, with a map and filters.",
+  howItWorks: "How Fred scans 120 countries, asks AI models for forecasts and grades them each month.",
+} as const satisfies Record<keyof typeof PAGE_DESCRIPTIONS, string>;
 
 /** The site-wide defaults the root layout exports. */
 export function rootMetadata(): Metadata {
@@ -52,13 +73,13 @@ export function rootMetadata(): Metadata {
       siteName: SITE_NAME,
       locale: "en_GB",
       title: SITE_TITLE,
-      description: SITE_DESCRIPTION,
+      description: SOCIAL_DESCRIPTION,
       url,
     },
     twitter: {
       card: "summary_large_image",
       title: SITE_TITLE,
-      description: SITE_DESCRIPTION,
+      description: SOCIAL_DESCRIPTION,
     },
   };
 }
@@ -67,9 +88,16 @@ export function rootMetadata(): Metadata {
  * A page's own title and description, carried into the link preview too.
  * Next replaces a parent's openGraph object rather than merging it, so the
  * page restates type, site name and locale; the image comes from the root
- * opengraph-image file, which Next adds to every page under it.
+ * opengraph-image file, which Next adds to every page under it. The search
+ * description may be long; the preview takes `social`, which should be at
+ * most SOCIAL_DESCRIPTION_MAX characters.
  */
-export function pageMetadata(title: string, description: string, path: string): Metadata {
+export function pageMetadata(
+  title: string,
+  description: string,
+  path: string,
+  social: string = description,
+): Metadata {
   const full = `${title} | ${SITE_NAME}`;
   return {
     title,
@@ -80,10 +108,10 @@ export function pageMetadata(title: string, description: string, path: string): 
       siteName: SITE_NAME,
       locale: "en_GB",
       title: full,
-      description,
+      description: social,
       url: path,
     },
-    twitter: { card: "summary_large_image", title: full, description },
+    twitter: { card: "summary_large_image", title: full, description: social },
   };
 }
 

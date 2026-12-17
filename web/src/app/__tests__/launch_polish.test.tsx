@@ -13,6 +13,9 @@ import NotFound, { NOT_FOUND_LINKS } from "../not-found";
 import robots from "../robots";
 import sitemap from "../sitemap";
 import { metadata as homeMetadata } from "../page";
+import { metadata as howItWorksMetadata } from "../how-it-works/page";
+import { metadata as questionsMetadata } from "../questions/page";
+import { metadata as trackRecordMetadata } from "../track-record/page";
 import { homeIntroSentence, homeTitle } from "../_home/format";
 import { withGlossaryTerms } from "../../components/GlossaryText";
 import PageSkeleton from "../../components/PageSkeleton";
@@ -23,6 +26,9 @@ import {
   DEFAULT_SITE_URL,
   PAGE_DESCRIPTIONS,
   SITE_DESCRIPTION,
+  SOCIAL_DESCRIPTION,
+  SOCIAL_DESCRIPTIONS,
+  SOCIAL_DESCRIPTION_MAX,
   pageMetadata,
   rootMetadata,
   siteUrl,
@@ -46,9 +52,9 @@ describe("link preview metadata", () => {
       siteName: "Fred",
       locale: "en_GB",
       title: "Fred: monthly AI forecasts of humanitarian impact",
-      description: SITE_DESCRIPTION,
+      description: SOCIAL_DESCRIPTION,
     });
-    expect(m.twitter).toMatchObject({ card: "summary_large_image", description: SITE_DESCRIPTION });
+    expect(m.twitter).toMatchObject({ card: "summary_large_image", description: SOCIAL_DESCRIPTION });
   });
 
   it("reads the site URL from NEXT_PUBLIC_SITE_URL", () => {
@@ -62,11 +68,33 @@ describe("link preview metadata", () => {
     expect(homeMetadata.description).toBe(PAGE_DESCRIPTIONS.home);
   });
 
-  it("carries a page's description into its link preview", () => {
-    const m = pageMetadata("Track record", PAGE_DESCRIPTIONS.trackRecord, "/track-record");
+  it("keeps the long description for search and a short one for the preview", () => {
+    const m = pageMetadata(
+      "Track record",
+      PAGE_DESCRIPTIONS.trackRecord,
+      "/track-record",
+      SOCIAL_DESCRIPTIONS.trackRecord,
+    );
     expect(m.title).toBe("Track record");
-    expect(m.openGraph).toMatchObject({ title: "Track record | Fred", description: PAGE_DESCRIPTIONS.trackRecord });
-    expect(m.twitter).toMatchObject({ card: "summary_large_image" });
+    expect(m.description).toBe(PAGE_DESCRIPTIONS.trackRecord);
+    expect(m.openGraph).toMatchObject({ title: "Track record | Fred", description: SOCIAL_DESCRIPTIONS.trackRecord });
+    expect(m.twitter).toMatchObject({ card: "summary_large_image", description: SOCIAL_DESCRIPTIONS.trackRecord });
+  });
+
+  it("keeps every preview description short enough for WhatsApp to show whole", () => {
+    const previews = [
+      rootMetadata().openGraph?.description,
+      rootMetadata().twitter?.description,
+      trackRecordMetadata.openGraph?.description,
+      questionsMetadata.openGraph?.description,
+      howItWorksMetadata.openGraph?.description,
+      ...Object.values(SOCIAL_DESCRIPTIONS),
+    ];
+    for (const d of previews) {
+      expect(typeof d).toBe("string");
+      expect((d as string).length).toBeLessThanOrEqual(SOCIAL_DESCRIPTION_MAX);
+    }
+    expect(Object.keys(SOCIAL_DESCRIPTIONS).sort()).toEqual(Object.keys(PAGE_DESCRIPTIONS).sort());
   });
 
   it("serves robots.txt and a sitemap of the main pages, not questions", () => {
