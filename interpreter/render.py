@@ -535,6 +535,9 @@ def _question_table_lines(rows: list[dict[str, Any]] | None) -> list[str]:
     """Every question considered, one row each: the report's audit trail."""
     if not rows:
         return []
+    # Reports stored before Dec 2026 carry no multiple; their table keeps its
+    # old columns rather than printing an empty one.
+    with_multiple = any("move_multiple" in r for r in rows)
     lines = [
         "",
         "### Every question considered",
@@ -543,16 +546,20 @@ def _question_table_lines(rows: list[dict[str, Any]] | None) -> list[str]:
         "see what was weighed and left out as well as what was chosen.",
         "",
         "| Country | Hazard | Measure | Expected excess | Movement in the "
-        "planning figure | Movement in the contingency figure | Selected as | "
-        "Record |",
-        "| --- | --- | --- | ---: | ---: | ---: | --- | --- |",
+        "planning figure | Movement in the contingency figure | "
+        + ("Movement, times the action size | " if with_multiple else "")
+        + "Selected as | Record |",
+        "| --- | --- | --- | ---: | ---: | ---: | "
+        + ("---: | " if with_multiple else "")
+        + "--- | --- |",
     ]
     for row in rows:
+        multiple = f"{row.get('move_multiple', '')} | " if with_multiple else ""
         lines.append(
             f"| {row.get('country', '')} | {row.get('hazard', '')} | "
             f"{row.get('metric', '')} | {row.get('excess', '')} | "
             f"{row.get('move_p50', '')} | {row.get('move_p90', '')} | "
-            f"{row.get('gate', '')} | {row.get('anchor', '')} |"
+            f"{multiple}{row.get('gate', '')} | {row.get('anchor', '')} |"
         )
     lines.append("")
     return lines
@@ -1053,13 +1060,17 @@ def render_markdown(
             # The heading states the ordering. A reader who can see it can
             # check it; a reader who cannot has to take the sequence on trust,
             # and the two sections are deliberately ordered differently.
+            # A report stored before the rank mode existed was ordered by
+            # raw people or deaths, so it is described that way.
+            ordering = selection.category_ordering(
+                category, str(extras.get("rank_mode") or "raw")
+            )
             lines += [
                 "",
                 f"## {selection.CATEGORY_LABELS[category]}: "
                 f"{names.FAMILY_LABELS.get(family, family).lower()}",
                 "",
-                f"*{selection.CATEGORY_ORDERINGS.get(category, '')}.*"
-                if selection.CATEGORY_ORDERINGS.get(category) else "",
+                f"*{ordering}.*" if ordering else "",
                 "",
             ]
             for entry in sorted(group, key=lambda e: int(e.get("rank") or 99)):

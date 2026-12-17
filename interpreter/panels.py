@@ -84,6 +84,29 @@ def _rest(n: int) -> str:
     return "rests" if n == 1 else "rest"
 
 
+def _ordering_text(rank_mode: str) -> str:
+    """How the two sections are ordered, for the rank mode in force."""
+    if str(rank_mode).strip().lower() == gating.RANK_RAW:
+        return (
+            "The two sections are ordered differently, and each heading says "
+            "how. Worsening situations are ordered by how far the planning "
+            "figures sit above the usual level. Heavy burdens are ordered by "
+            "the expected number of people affected. A forecast can be many "
+            "times its usual level and still concern very few people, which "
+            "is why neither section is ordered by a multiple of its usual level."
+        )
+    return (
+        "Both sections are ranked against the size that would call for action "
+        "for each kind of hazard (the sizes below), so people affected, people "
+        "in crisis-level hunger and deaths can be compared. Worsening "
+        "situations are ranked by how many times that size the planning "
+        "figures sit above the usual level. Heavy burdens are ranked by the "
+        "expected impact as a multiple of that size. Neither is ranked by a "
+        "multiple of the usual level: a forecast can be many times its usual "
+        "level and still concern very few people."
+    )
+
+
 def selection_panel(counts: dict[str, Any]) -> dict[str, Any]:
     """The "How these entries were chosen" panel, as structured data.
 
@@ -121,14 +144,7 @@ def selection_panel(counts: dict[str, Any]) -> dict[str, Any]:
         )
     return {
         "title": "How these entries were chosen",
-        "ordering": (
-            "The two sections are ordered differently, and each heading says "
-            "how. Worsening situations are ordered by how far the planning "
-            "figures sit above the usual level. Heavy burdens are ordered by the expected "
-            "number of people affected. A forecast can be many times its "
-            "usual level and still concern very few people, which is why "
-            "neither section is ordered by a multiple."
-        ),
+        "ordering": _ordering_text(str(counts.get("rank_mode") or config.rank_mode())),
         "tests": [
             (
                 f"Unusual: the forecast departs from its own history by more "
@@ -232,6 +248,16 @@ def _signed_round(value: float) -> str:
     return f"{sign}{magnitude:,.0f}"
 
 
+def _multiple_cell(value: float | None) -> str:
+    """"2.4x the action size", or the reason there is none."""
+    if value is None:
+        return "no movement figure"
+    v = float(value)
+    if abs(v) >= 10:
+        return f"{v:+.0f}x"
+    return f"{v:+.1f}x"
+
+
 def question_table(rows: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
     """Every question considered, one row each: the audit trail.
 
@@ -243,6 +269,9 @@ def question_table(rows: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
     """
     out: list[dict[str, str]] = []
     for row in sorted(rows, key=gating.rank_key):
+        mm = row.get("movement_multiple")
+        if mm is None:
+            mm = gating.movement_multiple(row)
         excess = row.get("excess_nominal")
         metric = str(row.get("metric") or "")
         family = str(row.get("score_family") or "")
@@ -263,6 +292,9 @@ def question_table(rows: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
                 row.get("delta_p90"), metric=metric, score_family=family,
                 has_anchor=has_anchor, side="p90",
             ),
+            # The movement as a multiple of the action size, the figure the
+            # report's lists are ranked by (Dec 2026).
+            "move_multiple": _multiple_cell(mm),
             "gate": str(row.get("gate") or "not selected"),
             "anchor": "thin" if row.get("baserate_thin") else "",
         })

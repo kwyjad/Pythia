@@ -350,14 +350,25 @@ def report_extras(pack: Pack) -> dict[str, Any]:
                     # the CSV's strings.
                     "delta_p50", "delta_p90", "movement_threshold",
                     "material_movement", "p50_peak", "p90_peak",
-                    "p_zero_peak", "baserate_p50_peak", "baserate_p90_peak"):
+                    "p_zero_peak", "baserate_p50_peak", "baserate_p90_peak",
+                    # Dec 2026: the unit-free ordering figures.
+                    "eiv_nominal", "eiv_baserate", "ev_multiple", "log_ev_ratio",
+                    "level_threshold", "movement_multiple", "burden_multiple"):
             row[key] = _as_float(row.get(key))
         row["baserate_thin"] = str(row.get("baserate_thin") or "").lower() in (
             "true", "1", "yes"
         )
+        # A pack built before the multiples were stamped: derive them from
+        # the same figures, by the same functions.
+        if row.get("movement_multiple") is None:
+            row["movement_multiple"] = gating.movement_multiple(row)
+        if row.get("burden_multiple") is None:
+            row["burden_multiple"] = gating.burden_multiple(row)
+    rank_mode = config.rank_mode()
     counts = {
         "considered": len(rows),
         "mode": config.gate_mode(),
+        "rank_mode": rank_mode,
         "both": sum(1 for r in rows if r.get("gate") == gating.GATE_WORSENING),
         "major": sum(1 for r in rows if r.get("gate") == gating.GATE_MAJOR),
         "watchlist": sum(1 for r in rows if r.get("gate") == gating.GATE_WATCHLIST),
@@ -440,10 +451,70 @@ def report_extras(pack: Pack) -> dict[str, Any]:
         # already holds every row. Thirty lines reading "a major disaster
         # alert" with no figure attached is a list nobody finishes.
         "watchlist": _watchlist(rows, config.max_watchlist()),
+        # How the lists were ordered, so the stored report's headings can
+        # say so whatever the env says when it is rendered later.
+        "rank_mode": rank_mode,
+        # The sizes the lists are ranked against, for the dashboard tooltip.
+        "action_sizes": action_sizes(),
+        # Fred's top forecast for each kind of hazard (Dec 2026). Generated.
+        "hazard_highlights": hazard_highlights(rows),
         "watchlist_total": sum(
             1 for r in rows if r.get("gate") == gating.GATE_WATCHLIST
         ),
     }
+
+
+def action_sizes() -> list[dict[str, Any]]:
+    """The size that would call for action, per kind of measure, as data.
+
+    One source for the report panel and the dashboard tooltip, so the two
+    cannot state different sizes.
+    """
+    from interpreter import config
+
+    out = []
+    for metric in ("PA", "PHASE3PLUS_IN_NEED", "FATALITIES"):
+        absolute = config.threshold_for_metric(metric)
+        if absolute is None:
+            continue
+        share = config.population_share_for_metric(metric)
+        out.append({
+            "metric": metric,
+            "label": names.metric_name(metric, short=True),
+            "absolute": absolute,
+            "unit": "deaths" if metric == "FATALITIES" else "people",
+            "population_share": share,
+        })
+    return out
+
+
+def hazard_highlights(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`selection.select_hazard_highlights`, with the words the page prints.
+
+    The pure selection decides; this adds the country name, the planning
+    sentence the report already generates for the row, and the multiple of
+    the usual level, read off the same row.
+    """
+    by_qid = {str(r.get("question_id")): r for r in rows}
+    out = []
+    for entry in selection.select_hazard_highlights(rows):
+        row = by_qid.get(str(entry.get("question_id"))) or {}
+        item = dict(entry)
+        if row:
+            item["country_name"] = row.get("country_name") or names.country_name(row.get("iso3"))
+            item["planning_sentence"] = panels.planning_sentence(row) or None
+            # As the dashboard's country outlook: range forecasts only, and
+            # only over a usual level of at least one, or the ratio is a
+            # division by almost nothing.
+            base = row.get("eiv_baserate")
+            item["usual_level_ratio"] = (
+                row.get("ev_multiple")
+                if str(row.get("score_family") or "") != "binary"
+                and base is not None and base >= 1 else None
+            )
+            item["peak_month"] = row.get("peak_month") or None
+        out.append(item)
+    return out
 
 
 def _watchlist(rows: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:

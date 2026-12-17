@@ -14,8 +14,10 @@ import { GLOSSARY } from "../../lib/public_names";
 import { plainTitle } from "../../lib/plain_titles";
 import { safeHref } from "../../lib/safe_href";
 import type {
+  ActionSize,
   CountryOutlookRow,
   EntryChanges,
+  HazardHighlight,
   InterpreterAttentionEntry,
   InterpreterAttentionMapResponse,
   InterpreterReport,
@@ -32,12 +34,29 @@ import {
 } from "../interpreter/lib";
 import { homeCardRows, type TrackRecordResponse } from "../../lib/track_record";
 import HomeMap from "./HomeMap";
-import { entryChangeLines, homeIntroSentence, homeTitle, ratioLabel, windowLabel, withTest } from "./format";
+import {
+  actionSizeLines,
+  entryChangeLines,
+  HIGHLIGHT_SLOT_LABELS,
+  highlightGateLabel,
+  homeIntroSentence,
+  homeTitle,
+  ratioLabel,
+  windowLabel,
+  withTest,
+} from "./format";
 
 export type HomeViewProps = {
   report: InterpreterReport | null;
   /** The list's own changes since the previous report (API, generated). */
   entryChanges?: EntryChanges | null;
+  /** Fred's top forecast per kind of hazard (API, generated). Absent for a
+   * report stored before Dec 2026: the section is then hidden. */
+  hazardHighlights?: HazardHighlight[] | null;
+  /** The sizes the list is ranked against, for the ranking note's tooltip. */
+  actionSizes?: ActionSize[] | null;
+  /** "multiple" when the list is ranked against the action size. */
+  rankMode?: string | null;
   attentionMap: InterpreterAttentionMapResponse | null;
   outlookRows: CountryOutlookRow[];
   /** /v1/performance/track_record: the Track record page's own response. */
@@ -192,6 +211,63 @@ function StableCard({
   );
 }
 
+function HighlightCard({
+  highlight,
+  ratio,
+  includeTest,
+}: {
+  highlight: HazardHighlight;
+  ratio: number | null;
+  includeTest: boolean;
+}) {
+  const slot = HIGHLIGHT_SLOT_LABELS[highlight.slot] ?? highlight.slot;
+  const label = highlightGateLabel(highlight);
+  if (highlight.status === "no_forecast" || !highlight.iso3) {
+    return (
+      <article
+        className="space-y-1 rounded-lg border border-fred-border bg-fred-surface p-3"
+        data-testid="highlight-card"
+      >
+        <p className="text-xs font-semibold uppercase tracking-wide text-fred-muted">{slot}</p>
+        <p className="text-sm text-fred-muted">{label}.</p>
+      </article>
+    );
+  }
+  const country = highlight.country_name || highlight.iso3;
+  const chip = ratioLabel(ratio);
+  const sentence = firstSentences(highlight.planning_sentence ?? "", 1);
+  return (
+    <article
+      className="space-y-1 rounded-lg border border-fred-border bg-fred-surface p-3"
+      data-testid="highlight-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-fred-muted">{slot}</p>
+        {chip ? (
+          <span className="rounded-full bg-[#FBEFE8] px-2.5 py-0.5 text-xs font-semibold text-fred-secondary">
+            {chip} <Term term="usual_level">usual level</Term>
+          </span>
+        ) : null}
+      </div>
+      <Link
+        href={withTest(`/countries/${encodeURIComponent(highlight.iso3)}`, includeTest)}
+        className="font-semibold text-fred-primary hover:underline"
+      >
+        {country} · {plainTitle(highlight.hazard_code ?? "", highlight.metric ?? "")}
+      </Link>
+      {sentence ? <p className="text-sm text-fred-text">{sentence}</p> : null}
+      <p className="text-sm text-fred-muted">
+        {label}
+        {highlight.in_main_list ? <span className="font-medium"> · also listed above</span> : null}
+      </p>
+    </article>
+  );
+}
+
+/** The ranking note under the main list's heading (Dec 2026). */
+export const RANKING_NOTE =
+  "Ranked against the size that would call for action for each kind of hazard, so people and deaths can be compared.";
+
 /** The first-visit line above everything else on the home page. */
 export const HOME_INTRO_TEXT =
   "Fred is an experimental system: AI models forecast floods, storms, conflict and hunger for about 120 countries each month, then check themselves against what happened.";
@@ -227,6 +303,9 @@ export function DegradedBanner({ items }: { items: string[] }) {
 export default function HomeView({
   report,
   entryChanges = null,
+  hazardHighlights = null,
+  actionSizes = null,
+  rankMode = null,
   attentionMap,
   outlookRows,
   trackRecord,
@@ -259,6 +338,8 @@ export default function HomeView({
   outlookRows.forEach((r) => {
     if (r.usual_level_ratio != null) ratios.set(r.question_id, r.usual_level_ratio);
   });
+  const highlights = Array.isArray(hazardHighlights) ? hazardHighlights : [];
+  const sizeLines = actionSizeLines(actionSizes);
   const worsening = attention.filter((e) => e.category === "worsening");
   const stable = attention.filter((e) => e.category === "stable_major");
   const mapRows = attentionMap?.has_data ? attentionMap.rows : [];
@@ -383,6 +464,18 @@ export default function HomeView({
                     {attention.length} of {totalForecasts} forecasts, from {totalCountries} countries
                   </p>
                 ) : null}
+                {rankMode === "multiple" && attention.length ? (
+                  <p className="flex items-center gap-1 text-sm text-fred-muted" data-testid="ranking-note">
+                    {RANKING_NOTE}
+                    {sizeLines.length ? (
+                      <InfoTooltip
+                        label="the size that would call for action"
+                        plain={`The size that would call for action: ${sizeLines.join("; ")}.`}
+                        technical="Each entry's movement above its usual level (or, for heavy burdens, its expected impact) is divided by this size, the same size the attention tests use, and the list is ranked by the result."
+                      />
+                    ) : null}
+                  </p>
+                ) : null}
               </div>
               {attention.length === 0 ? (
                 <p className="text-sm text-fred-muted">No forecast was flagged for attention this month.</p>
@@ -417,6 +510,25 @@ export default function HomeView({
                       includeTest={includeTest}
                     />
                   ))}
+                </div>
+              ) : null}
+              {highlights.length ? (
+                <div className="space-y-3" data-testid="hazard-highlights">
+                  <h3 className="text-lg font-semibold text-fred-text">Top forecast for each hazard</h3>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {highlights.map((h) => (
+                      <HighlightCard
+                        key={h.slot}
+                        highlight={h}
+                        ratio={
+                          (h.question_id ? ratios.get(h.question_id) : null) ??
+                          h.usual_level_ratio ??
+                          null
+                        }
+                        includeTest={includeTest}
+                      />
+                    ))}
+                  </div>
                 </div>
               ) : null}
             </section>

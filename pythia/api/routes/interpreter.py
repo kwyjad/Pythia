@@ -234,6 +234,7 @@ def interpreter_latest(
     )
     if not rows:
         return {"has_interpretation": False, "kind": kind}
+    extras = (_maybe_json(rows[0].get("figures_json")) or {}).get("extras") or {}
     shaped = _shape_full(rows[0])
     out = {
         "has_interpretation": True,
@@ -242,7 +243,49 @@ def interpreter_latest(
     }
     if kind == "combined":
         out["entry_changes"] = _entry_changes(con, shaped, include_test)
+        out["hazard_highlights"] = _hazard_highlights(extras)
+        out["action_sizes"] = _action_sizes(extras)
+        out["rank_mode"] = extras.get("rank_mode")
     return out
+
+
+def _hazard_highlights(extras: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """Fred's top forecast for each kind of hazard, as stored with the report
+    (``figures_json.extras.hazard_highlights``, Dec 2026). None for a report
+    stored before it existed, so the page hides the section rather than
+    inventing one. Names are filled where the stored entry lacks them."""
+    items = extras.get("hazard_highlights")
+    if not isinstance(items, list):
+        return None
+    try:
+        from interpreter import names as _names
+    except Exception:  # noqa: BLE001
+        _names = None
+    out: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        if _names is not None and entry.get("iso3") and not entry.get("country_name"):
+            entry["country_name"] = _names.country_name(entry.get("iso3"))
+        out.append(entry)
+    return out
+
+
+def _action_sizes(extras: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """The sizes the report's lists are ranked against: as stored with the
+    report, else today's configuration (one implementation,
+    ``interpreter.packs.action_sizes``)."""
+    stored = extras.get("action_sizes")
+    if isinstance(stored, list) and stored:
+        return stored
+    try:
+        from interpreter.packs import action_sizes
+
+        return action_sizes()
+    except Exception:  # a tooltip, never a 500
+        logger.debug("action sizes unavailable", exc_info=True)
+        return None
 
 
 def _entry_key(e: Dict[str, Any]) -> tuple[str, str, str]:
