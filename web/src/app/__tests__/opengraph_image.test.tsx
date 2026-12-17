@@ -78,7 +78,7 @@ describe("opengraph image", () => {
     expect(OG_SAFE_SQUARE.right - OG_SAFE_SQUARE.left).toBe(630);
     expect(OG_SAFE_SQUARE.left + OG_SAFE_SQUARE.right).toBe(1200);
 
-    const bg = [0xfa, 0xfa, 0xf8];
+    const bg = [0x15, 0x60, 0x82];
     const margin = 40;
     let outside = 0;
     let inside = 0;
