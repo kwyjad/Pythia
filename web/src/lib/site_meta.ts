@@ -2,7 +2,8 @@
 //
 // What a link preview (LinkedIn, Slack, X, WhatsApp) shows for the site,
 // and the per-page descriptions. One place, so the layout, the pages and the tests
-// read the same words. The preview image itself is app/opengraph-image.tsx.
+// read the same words. The preview image is the static public/static/og-fred-v6.png,
+// drawn from web/scripts/og/og-fred-v6.svg by web/scripts/og/render_og.js.
 
 import type { Metadata } from "next";
 
@@ -40,6 +41,23 @@ export const OG_IMAGE_ALT = "Fred: monthly AI forecasts of humanitarian impact";
  * so everything that matters sits in here; the rest is background.
  */
 export const OG_SAFE_SQUARE = { left: 285, right: 915 } as const;
+/**
+ * The preview image. The version is in the filename because WhatsApp and
+ * LinkedIn cache an image by its URL: a new card needs a new name.
+ */
+export const OG_IMAGE_PATH = "/static/og-fred-v6.png";
+export const OG_IMAGE_SIZE = { width: 1200, height: 630 } as const;
+
+/** The one og:image every page carries, as an absolute https URL. */
+export function ogImage() {
+  return {
+    url: `${siteUrl()}${OG_IMAGE_PATH}`,
+    width: OG_IMAGE_SIZE.width,
+    height: OG_IMAGE_SIZE.height,
+    type: "image/png",
+    alt: OG_IMAGE_ALT,
+  };
+}
 
 /** One plain sentence per main page. */
 export const PAGE_DESCRIPTIONS = {
@@ -74,11 +92,13 @@ export function rootMetadata(): Metadata {
       title: SITE_TITLE,
       description: SOCIAL_DESCRIPTION,
       url,
+      images: [ogImage()],
     },
     twitter: {
       card: "summary_large_image",
       title: SITE_TITLE,
       description: SOCIAL_DESCRIPTION,
+      images: [ogImage().url],
     },
   };
 }
@@ -86,8 +106,7 @@ export function rootMetadata(): Metadata {
 /**
  * A page's own title and description, carried into the link preview too.
  * Next replaces a parent's openGraph object rather than merging it, so the
- * page restates type, site name and locale; the image comes from the root
- * opengraph-image file, which Next adds to every page under it. The search
+ * page restates type, site name, locale and the one preview image. The search
  * description may be long; the preview takes `social`, which should be at
  * most SOCIAL_DESCRIPTION_MAX characters.
  */
@@ -109,8 +128,9 @@ export function pageMetadata(
       title: full,
       description: social,
       url: path,
+      images: [ogImage()],
     },
-    twitter: { card: "summary_large_image", title: full, description: social },
+    twitter: { card: "summary_large_image", title: full, description: social, images: [ogImage().url] },
   };
 }
 
