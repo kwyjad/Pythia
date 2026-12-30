@@ -46,13 +46,14 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import inspect
 
 import duckdb
 import numpy as np
 
 from pathlib import Path
+from pythia import conflict_prompt
 from pythia.buckets import labels_for as bucket_labels_for
 from pythia.buckets import NUM_HORIZONS, n_buckets_for
 from pythia.db.schema import connect, ensure_schema
@@ -1359,6 +1360,8 @@ from .prompts import (  # noqa: E402
     build_spd_prompt_v2,
     load_member_calibration_advice,
     merge_evidence_packs,
+    legacy_prior_anchor_block_version,
+    legacy_rc_guidance_version,
     rc_guidance_version,
     rc_shift_arm,
     adversarial_arm_applied,
@@ -1850,7 +1853,10 @@ def _write_spd_members_v2_to_db(
         try:
             from forecaster.prompts import load_prior_anchor
 
-            _anchor = load_prior_anchor(dict(question_row))
+            _sent = conflict_prompt.active(dict(question_row).get("question_id"))
+            _anchor = ({"spds": _sent.get("anchor_spds") or {}}
+                       if _sent and _sent.get("block_version") == base_rate_block_version
+                       else load_prior_anchor(dict(question_row)))
             if _anchor:
                 _anchor_month1 = list(_anchor["spds"][1])
         except Exception:  # noqa: BLE001 — a diagnostic never costs a forecast
@@ -5027,6 +5033,93 @@ def _lane_variant_stat(variant: str, key: str, inc: float = 1) -> None:
     d[key] = d.get(key, 0) + inc
 
 
+def _track1_production_prompt(
+    run_id: str, rec: Mapping[str, Any], hazard: str, metric: str, build: Callable[[], tuple],
+) -> Dict[str, Any]:
+    """The prompt every Track 1 member of one question is sent.
+
+    ``{"prompt": (prefix, suffix), "legacy": (prefix, suffix), "version",
+    "reason"}``. ``build`` returns the prompt as ``build_spd_prompt_v2`` makes
+    it. Outside the switch's scope (``pythia/conflict_prompt.py``) that is what
+    is sent and nothing is recorded. In scope, the ``ace_v2b`` transform the
+    lanes and the hindcast use is applied; if any part of it cannot be, the
+    question gets the old prompt whole, with the reason stored.
+
+    The submit stage stores both texts and the collect stage reads them back: a
+    prompt rebuilt a day later is not the one the other members answered.
+    """
+    cp = conflict_prompt
+    qid = str(rec.get("question_id") or "")
+    cp.clear_active(qid)
+    if not cp.applies(hazard, metric, 1):
+        pair = build()
+        return {"prompt": pair, "legacy": pair, "version": cp.LEGACY, "reason": ""}
+
+    def _db(fn):
+        # Opened and closed around each use: the prompt builder's loaders open
+        # and close handles of their own on the same file.
+        con = connect(read_only=False)
+        try:
+            return fn(con)
+        finally:
+            con.close()
+
+    if _batch_collect_active():
+        have = _db(lambda con: cp.load(con, run_id, qid))
+        if have and have["version"] == cp.V2B:
+            cp.set_active(qid, {"block_version": have["block_version"], "anchor_spds": have["anchor_spds"]})
+            try:
+                build()  # its records of what the question was eligible for, not its text
+            except Exception:  # noqa: BLE001
+                LOG.debug("prompt rebuild skipped for %s", qid, exc_info=True)
+            return {"prompt": (have["prompt_prefix"] or "", have["prompt_suffix"] or ""),
+                    "legacy": (have["legacy_prefix"] or "", have["legacy_suffix"] or ""),
+                    "version": cp.V2B, "reason": ""}
+        pair = build()
+        return {"prompt": pair, "legacy": pair, "version": cp.LEGACY,
+                "reason": (have or {}).get("reason") or "the submit stage recorded no prompt"}
+
+    try:
+        from forecaster.prompt_lanes import (
+            STRONG_MEMBER_LANE, build_variant_prompt, production_problems, variant_data,
+        )
+        from .prompts import _forecast_month_keys_from_question
+
+        keys = _forecast_month_keys_from_question(dict(rec), horizon_months=6)
+        known_at = os.getenv("PYTHIA_PRIOR_ANCHOR_TODAY", "").strip() or date.today().isoformat()
+        data = _db(lambda con: variant_data(
+            con, iso3=str(rec.get("iso3") or "").upper(),
+            window_ym=str(rec.get("window_start_date") or "")[:7],
+            known_at=known_at, forecast_keys=keys, variant=STRONG_MEMBER_LANE,
+        ))
+        # Registered before the build: the base text then carries no
+        # regime-change split-test arm (prompts.rc_shift_arm).
+        cp.set_active(qid, {"block_version": data.get("block_version"),
+                            "anchor_spds": data.get("anchor_spds") or {}})
+        legacy = build()
+        prefix, suffix, rep = build_variant_prompt(legacy[0], legacy[1], STRONG_MEMBER_LANE, data)
+        problems = production_problems(prefix + suffix, rep, data)
+        if not problems:
+            _db(lambda con: cp.store(
+                con, run_id=run_id, question_id=qid, version=cp.V2B,
+                block_version=data.get("block_version"), anchor_spds=data.get("anchor_spds"),
+                applied=rep.get("applied"), prompt=(prefix, suffix), legacy=legacy, is_test=_IS_TEST,
+            ))
+            return {"prompt": (prefix, suffix), "legacy": legacy, "version": cp.V2B, "reason": ""}
+        reason = "; ".join(problems)
+    except Exception as exc:  # noqa: BLE001 - the old prompt always works
+        reason = f"{type(exc).__name__}: {exc}"
+    cp.clear_active(qid)
+    LOG.warning("[conflict-prompt] %s keeps the old prompt: %s", qid, reason)
+    pair = build()
+    try:
+        _db(lambda con: cp.store(con, run_id=run_id, question_id=qid, version=cp.LEGACY, reason=reason,
+                                 prompt=pair, legacy=pair, is_test=_IS_TEST))
+    except Exception:  # noqa: BLE001
+        LOG.warning("[conflict-prompt] version not recorded for %s", qid, exc_info=True)
+    return {"prompt": pair, "legacy": pair, "version": cp.LEGACY, "reason": reason}
+
+
 def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, Any]]) -> None:
     """``PYTHIA_PROMPT_LANES=auto``: decide (or, in a collect stage, read back)
     which batch 3 variants run in this forecaster run. Never raises; with no
@@ -5052,6 +5145,7 @@ def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, An
                 opus_fallback=[v for v, d in VARIANTS.items() if d.get("opus_fallback")],
                 hindcast_path=os.getenv("PYTHIA_HINDCAST_SUMMARY_PATH") or None,
                 is_test=_IS_TEST, explore_cap_usd=_pl.lanes_explore_usd(), n_by_track=n_by_track,
+                track1_production=conflict_prompt.configured(),
             )
         finally:
             con.close()
@@ -5098,14 +5192,19 @@ async def _run_prompt_lanes(
     resolution_source: str,
     anchor_month: Optional[str],
     wording: str,
+    production: Optional[str] = None,
 ) -> None:
     """Call each configured lane for one ACE/FATALITIES question and write it
     as ``<model>__lane_<variant>`` (``prompt_variant`` set). A paired shadow:
     never pooled, weighted, advised or recalibrated. Off (no lane configured)
-    does nothing at all. Never raises."""
+    does nothing at all. ``prompt_prefix``/``prompt_suffix`` are the prompt
+    BEFORE any transform, whatever production sent (``production`` names it):
+    a lane is one transform of that text, never a transform of a transform.
+    Never raises."""
     try:
         from forecaster.prompt_lanes import (
             LANE_BATCH_FAMILY,
+            LEGACY_LANE,
             auto_configured,
             build_variant_prompt,
             configured_lanes,
@@ -5172,7 +5271,7 @@ async def _run_prompt_lanes(
         # lanes with no evidence of their own (PYTHIA_PROMPT_LANES_EXPLORE_USD).
         cap = lanes_max_usd() + (lanes_explore_usd() if auto_configured() else 0.0)
         _skipped: List[Dict[str, Any]] = []
-        _pairs = order_for_cap(lane_specs(specs, track, lanes, skipped=_skipped))
+        _pairs = order_for_cap(lane_specs(specs, track, lanes, skipped=_skipped, production=production))
         for _sk in _skipped:
             _sk.update({"question_id": qid, "track": track})
             _LANE_STATE["skipped"].append(_sk)
@@ -5185,7 +5284,11 @@ async def _run_prompt_lanes(
                 # where it matters, so there is nothing to compare.
                 _LANE_STATE["skipped_no_anchor"] += 1
                 continue
-            lp, ls, report = build_variant_prompt(prompt_prefix, prompt_suffix, variant, data)
+            if variant == LEGACY_LANE:
+                lp, ls, report = prompt_prefix, prompt_suffix, {}
+                data = {**data, "block_version": legacy_prior_anchor_block_version(rec)}
+            else:
+                lp, ls, report = build_variant_prompt(prompt_prefix, prompt_suffix, variant, data)
             if report.get("missing"):
                 LOG.warning("[prompt-lanes] %s %s: anchors not found %s", qid, variant, report["missing"])
             lane_prompt = lp + ls
@@ -5259,7 +5362,7 @@ async def _run_prompt_lanes(
                 per_model_spds=per_model,
                 raw_calls=raw_calls,
                 resolution_source=resolution_source,
-                rc_guidance=rc_guidance_version(track=track, question_id=qid),
+                rc_guidance=legacy_rc_guidance_version(qid) if track < 2 else None,
                 base_rate_block_version=None,
                 recalibrate=False,
             )
@@ -6259,26 +6362,35 @@ async def _run_spd_for_question(run_id: str, question_row: Any) -> None:
         # by every question of this (hazard, metric, track) group — the
         # Anthropic cache_control anchor. Under legacy order it is "" and
         # caching stays off. Evidence appends below only touch the tail.
-        prompt_prefix, prompt_suffix = build_spd_prompt_v2(
-            question={
-                "question_id": qid,
-                "iso3": iso3,
-                "hazard_code": hz,
-                "metric": metric,
-                "resolution_source": resolution_source,
-                "wording": wording,
-                "window_start_date": rec.get("window_start_date"),
-                "target_months": target_months,
-            },
-            history_summary=history_summary,
-            hs_triage_entry=hs_entry,
-            research_json=research_json,
-            structured_data=structured_data,
-            return_parts=True,
-        )
+        def _build_prompt() -> tuple:
+            return build_spd_prompt_v2(
+                question={
+                    "question_id": qid,
+                    "iso3": iso3,
+                    "hazard_code": hz,
+                    "metric": metric,
+                    "resolution_source": resolution_source,
+                    "wording": wording,
+                    "window_start_date": rec.get("window_start_date"),
+                    "target_months": target_months,
+                },
+                history_summary=history_summary,
+                hs_triage_entry=hs_entry,
+                research_json=research_json,
+                structured_data=structured_data,
+                return_parts=True,
+            )
+
+        # ACE/FATALITIES may be sent the rewritten prompt (PYTHIA_ACE_T1_PROMPT);
+        # every other question gets _build_prompt() as it is.
+        sent = _track1_production_prompt(run_id, rec, hz, metric, _build_prompt)
+        prompt_prefix, prompt_suffix = sent["prompt"]
         prompt = prompt_prefix + prompt_suffix
         spd_cache_prefix = prompt_prefix or None
-        spd_prompt_cache_key = f"pythia:spd_v2:{hz}:{metric}:t1"
+        base_prompt_cache_key = f"pythia:spd_v2:{hz}:{metric}:t1"
+        spd_prompt_cache_key = base_prompt_cache_key
+        if sent["version"] != conflict_prompt.LEGACY:
+            spd_prompt_cache_key = f"{base_prompt_cache_key}:{sent['version']}"
         if question_evidence_pack:
             prompt = append_retriever_evidence_to_prompt(prompt, question_evidence_pack)
 
@@ -6479,11 +6591,12 @@ async def _run_spd_for_question(run_id: str, question_row: Any) -> None:
                     "question_id": qid, "iso3": iso3, "hazard_code": hz, "metric": metric,
                     "window_start_date": rec.get("window_start_date"),
                 },
-                prompt_prefix=prompt_prefix,
-                prompt_suffix=prompt_suffix,
+                prompt_prefix=sent["legacy"][0],
+                prompt_suffix=sent["legacy"][1],
                 specs=specs_active,
                 track=1,
-                base_cache_key=spd_prompt_cache_key,
+                production=sent["version"],
+                base_cache_key=base_prompt_cache_key,
                 hs_run_id=hs_run_id,
                 resolution_source=resolution_source,
                 anchor_month=anchor_month,

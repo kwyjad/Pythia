@@ -17,22 +17,23 @@ which model and track, so nobody has to act:
    worse on either with the interval clear of zero is excluded on that track,
    whatever its rank. Break pairs alone (17 to 30) gave intervals so wide that
    the gate bound on four cells and admitted lanes clearly worse on all months.
-2. TRACK 1 RESTRICTION (prompt 13). While every fitted Track 1 member weight
-   of the published anchored pool (``anchored_pool_weights``, newest
-   ``as_of_month``) is below :data:`TRACK1_WEIGHT_FLOOR` (0.15), a Track 1
-   lane cannot move what Fred publishes, so at most two run there:
-   ``ace_dated`` and ``ace_v2b`` as its comparison, on Opus only (each still
-   gated). When a weight reaches 0.15 the normal rule applies again.
+2. TRACK 1 PRODUCTION. From the 13 January 2027 run Track 1 members are sent
+   the ``ace_v2b`` prompt (``pythia/conflict_prompt.py``). Its lane is then not
+   run on Track 1, since production already asks it, and ``ace_legacy``, the
+   prompt it replaced, runs on the Claude member, paid for first out of the
+   main budget. The rule that let only two lanes run on Track 1 while its
+   member weights were under 0.15 (prompt 13) was removed with that change:
+   the published figure now carries a minimum model share.
 3. A lane that passes runs on the model the hindcast was made on (Opus; the
    Claude member carries lanes on Track 1 only), admitted best first by its
    paired RPS difference from ``ace_v2b`` (live lane scores where a model has
    30 pairs, else the hindcast) until the projected spend reaches
-   ``PYTHIA_PROMPT_LANES_MAX_USD`` (USD 3).
+   ``PYTHIA_PROMPT_LANES_MAX_USD`` (USD 8).
 4. A lane with no evidence of its own on a (model, track) — every flash lane,
    since the flash model has no documented knowledge cutoff and is never
    hindcast, and every live-only lane — may run only on the flash model on
    Track 2 (:data:`EXPLORE_ON`), inside ``PYTHIA_PROMPT_LANES_EXPLORE_USD``
-   (USD 0.5), lanes that passed the gate on another model first.
+   (USD 1.5), lanes that passed the gate on another model first.
 
 The decision and its reason per lane, model and track are stored in
 ``prompt_lane_selection`` (``decisions_json``, ``gate_json``; one row per
@@ -63,19 +64,17 @@ GATE_ALL_COMPARISON = "ref_pool_v2_all"
 #: Below this many break pairs a hindcast is not evidence for the gate
 #: (``conflict_breaks.MIN_PAIRS``).
 GATE_MIN_PAIRS = 10
-#: Prompt 13: while every fitted Track 1 member weight is below this, Track 1
-#: runs only :data:`TRACK1_RESTRICTED_LANES`, on Opus.
-TRACK1_WEIGHT_FLOOR = 0.15
-TRACK1_RESTRICTED_LANES = ("ace_dated", "ace_v2b")
-WEIGHTS_TABLE = "anchored_pool_weights"
+#: The prompt Track 1 production sent before ``ace_v2b``, and its lane.
+V2B = "ace_v2b"
+LEGACY_LANE = "ace_legacy"
 TRACKS = ("1", "2")
 #: Which models carry lanes on which track (``prompt_lanes.lane_specs``): the
 #: flash model on both (Track 1 member, Track 2 model), the Claude member on
 #: Track 1 only.
 PROVIDERS_ON_TRACK = {"1": ("google", "anthropic"), "2": ("google",)}
 #: ``PYTHIA_PROMPT_LANES_EXPLORE_USD``: what lanes with no hindcast evidence of
-#: their own may spend per run (prompt 13: 1.5 -> 0.5).
-DEFAULT_EXPLORE_USD = 0.5
+#: their own may spend per run (prompt 14: 0.5 -> 1.5).
+DEFAULT_EXPLORE_USD = 1.5
 FLASH = "google"
 OPUS = "anthropic"
 #: Prompt 13: the only (model, track) a lane with no evidence of its own may
@@ -226,8 +225,9 @@ def latest_hindcast(con) -> Tuple[Optional[str], List[Dict[str, Any]]]:
 
 def live_evidence(con, variants: Iterable[str]) -> Dict[Tuple[str, str], Dict[str, Any]]:
     """``{(variant, provider): {mean, lo90, hi90, n_pairs, n_questions}}``:
-    the variant lane minus the ``ace_v2b`` lane of the same model, on the
-    same run, question and horizon (RPS, scored questions only)."""
+    the variant lane minus the same model's ``ace_v2b`` answer (its lane, or
+    its production forecast where production sent that prompt), on the same
+    run, question and horizon (RPS, scored questions only)."""
     out: Dict[Tuple[str, str], Dict[str, Any]] = {}
     if not _table_exists(con, "scores"):
         return out
@@ -235,18 +235,21 @@ def live_evidence(con, variants: Iterable[str]) -> Dict[Tuple[str, str], Dict[st
         from scripts.ai_bundle.error_attribution import _cluster_mean_ci
     except Exception:  # noqa: BLE001
         return out
+    from pythia.conflict_prompt import v2b_reference_sql
+
+    ref = v2b_reference_sql(con)
     for v in variants:
         marker = "__lane_" + v
         like = "%" + marker.replace("_", "\\_")
         try:
             rows = con.execute(
-                """
+                f"""
                 SELECT sa.question_id, sa.model_name, sa.value - sb.value
                 FROM scores sa
-                JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
+                JOIN {ref} sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
                      AND sb.score_type = sa.score_type
                      AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')
-                     AND sb.model_name = replace(sa.model_name, ?, '__lane_ace_v2b')
+                     AND sb.base_model = replace(sa.model_name, ?, '')
                 JOIN questions q ON q.question_id = sa.question_id
                 WHERE sa.score_type = 'crps' AND sa.model_name LIKE ? ESCAPE '\\'
                   AND NOT COALESCE(q.is_test, FALSE)
@@ -364,17 +367,15 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
            opus_fallback: Iterable[str] = (), live_only: Iterable[str] = (),
            explore_cap_usd: Optional[float] = None,
            n_by_track: Optional[Mapping[str, Mapping[str, int]]] = None,
-           track1_restricted: bool = False,
-           track1_lanes: Sequence[str] = TRACK1_RESTRICTED_LANES) -> Dict[str, Any]:
+           track1_production: Optional[str] = None) -> Dict[str, Any]:
     """The lanes to run, per track and model, and why (pure).
 
     Every lane, ``ace_v2a`` and ``ace_v2b`` included, passes a GATE per track:
     its hindcast on that track must not be worse than ``ref_pool_v2`` (what Fred
     publishes) on all months nor on break months (:func:`combined_gate`). A
     lane that fails is excluded on that track on every model. With
-    ``track1_restricted`` (every Track 1 member weight below
-    :data:`TRACK1_WEIGHT_FLOOR`) only ``track1_lanes`` may run on Track 1, on
-    Opus only. A lane
+    ``track1_production = "ace_v2b"`` that lane does not run on Track 1 (the
+    members were sent it) and ``ace_legacy`` does, on Opus, first. A lane
     that passes runs on the model the hindcast was made on (Opus; Track 1 only,
     since only the Claude member carries lanes there), admitted best first by
     its paired difference from ``ace_v2b`` against ``cap_usd``. A lane with no
@@ -390,11 +391,19 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
     hc = _hindcast_by(hindcast_rows)
     gate = _gate_by(hindcast_rows)
     gate_all = _gate_by(hindcast_rows, GATE_ALL_COMPARISON)
-    t1_only = set(track1_lanes)
     nbt = _n_by_track(n_questions, n_by_track)
     all_variants = list(FIXED_LANES) + [v for v in candidates if v not in FIXED_LANES]
     order = {v: i for i, v in enumerate(all_variants)}
     decisions: Dict[str, Dict[str, Any]] = {}
+    new_prompt = track1_production == V2B
+    if new_prompt:
+        n1 = int(nbt.get(OPUS, {}).get("1", 0))
+        why1 = "the prompt Track 1 production sent before ace_v2b, so the change can be judged"
+        decisions[LEGACY_LANE] = {
+            "variant": LEGACY_LANE, "gate": {}, "evidence": {}, "rank_key": None,
+            "slots": [{"provider": OPUS, "track": "1", "n_questions": n1, "pool": "comparison",
+                       "cost_usd": round(n1 * float(call_usd.get(OPUS, DEFAULT_CALL_USD[OPUS])), 3),
+                       "reason": why1}] if n1 > 0 else []}
     main_slots: List[Tuple[float, int, str, str, str]] = []
     explore_slots: List[Tuple[float, int, float, int, str, str, str]] = []
     for v in all_variants:
@@ -427,11 +436,9 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
                     continue
                 cost = n * float(call_usd.get(prov, DEFAULT_CALL_USD.get(prov, 0.0)))
                 slot = {"provider": prov, "track": t, "n_questions": n, "cost_usd": round(cost, 3)}
-                if t == "1" and track1_restricted and (v not in t1_only or prov != OPUS):
-                    slot.update({"pool": "restricted", "admitted": False,
-                                 "reason": (f"Track 1 member weights are all below {TRACK1_WEIGHT_FLOOR}, so a "
-                                            "Track 1 lane cannot move what Fred publishes; only "
-                                            f"{' and '.join(track1_lanes)} run there, on Opus")})
+                if t == "1" and new_prompt and v == V2B:
+                    slot.update({"pool": "production", "admitted": False, "cost_usd": 0.0,
+                                 "reason": "Track 1 production sends this prompt, so its lane would pay twice"})
                 elif g["status"] == "fails":
                     slot.update({"pool": "excluded", "admitted": False, "reason": g["reason"]})
                 elif g["status"] == "passes" and g.get("provider") == prov:
@@ -463,6 +470,9 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
     # Main budget: gated lanes on their own model, best first.
     main_slots.sort()
     spend = 0.0
+    for s in (decisions.get(LEGACY_LANE) or {}).get("slots") or []:
+        s["admitted"] = s["cost_usd"] <= cap_usd
+        spend += s["cost_usd"] if s["admitted"] else 0.0
     rank = 0
     ranked_seen: List[str] = []
     for _k, _o, v, prov, t in main_slots:
@@ -492,7 +502,7 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
     live_on_track: Dict[str, Dict[str, List[str]]] = {}
     lanes: List[str] = []
     opus_lanes: List[str] = []
-    for v in all_variants:
+    for v in list(decisions):
         d = decisions[v]
         on: Dict[str, List[str]] = {t: [] for t in TRACKS}
         for s in d["slots"]:
@@ -506,13 +516,15 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
         if OPUS in on.get("1", []):
             opus_lanes.append(v)
         pools = {s["pool"] for s in d["slots"] if s.get("admitted")}
-        if "main" in pools:
+        if "comparison" in pools:
+            d["verdict"] = "comparison"
+        elif "main" in pools:
             d["verdict"] = "passes"
         elif "explore" in pools:
             d["verdict"] = "explore"
         elif d["slots"] and all(s["pool"] == "excluded" for s in d["slots"]):
             d["verdict"] = "excluded"
-        elif d["slots"] and all(s["pool"] in ("excluded", "restricted", "no_evidence") for s in d["slots"]):
+        elif d["slots"] and all(s["pool"] in ("excluded", "production", "no_evidence") for s in d["slots"]):
             d["verdict"] = "not_run"
         else:
             d["verdict"] = "dropped_by_cap"
@@ -521,7 +533,7 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
             f"{'runs' if s.get('admitted') else 'does not run'} ({s['pool']}): {s['reason']}"
             for s in d["slots"]) or "no question this lane could run on"
     return {"mode": "gated" if (gate or gate_all) else "no_gate_evidence", "lanes": lanes,
-            "opus_lanes": opus_lanes, "track1_restricted": bool(track1_restricted),
+            "opus_lanes": opus_lanes, "track1_production": track1_production,
             "live_on_track": live_on_track, "decisions": decisions,
             "projected_usd": round(spend + xspend, 2), "main_usd": round(spend, 2),
             "explore_usd": round(xspend, 2), "cap_usd": cap_usd, "explore_cap_usd": explore_cap}
@@ -556,47 +568,6 @@ def call_cost_estimates(con) -> Dict[str, float]:
     return out
 
 
-def track1_weights(con) -> Dict[str, Any]:
-    """The fitted Track 1 ACE/FATALITIES member weights of the published
-    anchored pool (``ref_pool_v2``, else v1/NULL), newest ``as_of_month``, and
-    whether the Track 1 restriction applies: every horizon group's weight below
-    :data:`TRACK1_WEIGHT_FLOOR`. No table or no rows: not restricted (the
-    forecaster then uses its 0.25 default, above the floor)."""
-    out: Dict[str, Any] = {"restricted": False, "weights": {}, "as_of_month": None, "pool_version": None,
-                           "floor": TRACK1_WEIGHT_FLOOR}
-    if not _table_exists(con, WEIGHTS_TABLE):
-        out["reason"] = "no anchored_pool_weights table"
-        return out
-    try:
-        cols = {r[0] for r in con.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = ?", [WEIGHTS_TABLE]
-        ).fetchall()}
-        pv = "pool_version" if "pool_version" in cols else "NULL"
-        rows = con.execute(
-            f"""SELECT horizon_group, w, as_of_month, {pv} AS pv
-                FROM {WEIGHTS_TABLE}
-                WHERE hazard_code = 'ACE' AND metric = 'FATALITIES' AND CAST(track AS VARCHAR) = '1'
-                  AND NOT COALESCE(is_test, FALSE)
-                  AND as_of_month = (SELECT MAX(as_of_month) FROM {WEIGHTS_TABLE}
-                                     WHERE CAST(track AS VARCHAR) = '1' AND NOT COALESCE(is_test, FALSE))"""
-        ).fetchall()
-    except Exception as exc:  # noqa: BLE001
-        out["reason"] = f"weights unreadable: {exc}"
-        return out
-    if not rows:
-        out["reason"] = "no fitted Track 1 weight"
-        return out
-    versions = {str(r[3]) if r[3] is not None else "v1" for r in rows}
-    pick = "v2" if "v2" in versions else sorted(versions)[0]
-    w = {str(r[0]): _f(r[1]) for r in rows if (str(r[3]) if r[3] is not None else "v1") == pick}
-    out.update({"weights": w, "as_of_month": str(rows[0][2]), "pool_version": pick})
-    vals = [x for x in w.values() if x is not None]
-    out["restricted"] = bool(vals) and all(x < TRACK1_WEIGHT_FLOOR for x in vals)
-    out["reason"] = (f"Track 1 member weights {w} ({pick}, {out['as_of_month']}) "
-                     + ("all below" if out["restricted"] else "not all below") + f" {TRACK1_WEIGHT_FLOOR}")
-    return out
-
-
 def load_selection(con, run_id: str) -> Optional[Dict[str, Any]]:
     if not _table_exists(con, SELECTION_TABLE):
         return None
@@ -624,7 +595,7 @@ def load_selection(con, run_id: str) -> Optional[Dict[str, Any]]:
         out["live_on_track"] = json.loads(got["live_on_track_json"])
     if got.get("track1_json"):
         out["track1"] = json.loads(got["track1_json"])
-        out["track1_restricted"] = bool(out["track1"].get("restricted"))
+        out["track1_production"] = out["track1"].get("production_prompt")
     return out
 
 
@@ -658,7 +629,8 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
                    candidates: Sequence[str], opus_fallback: Iterable[str] = (),
                    hindcast_path: Optional[str] = None, is_test: bool = False,
                    explore_cap_usd: Optional[float] = None,
-                   n_by_track: Optional[Mapping[str, Mapping[str, int]]] = None) -> Dict[str, Any]:
+                   n_by_track: Optional[Mapping[str, Mapping[str, int]]] = None,
+                   track1_production: Optional[str] = None) -> Dict[str, Any]:
     """The run's selection: the stored one when this run already chose (a
     collect stage), else decided now and stored."""
     ensure_tables(con)
@@ -674,7 +646,7 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
             LOG.warning("[prompt-lanes] hindcast summary not loaded: %s", exc)
     hc_id, hc_rows = latest_hindcast(con)
     live = live_evidence(con, candidates)
-    t1 = track1_weights(con)
+    t1 = {"production_prompt": track1_production or "legacy"}
     from forecaster.prompt_variants_p10 import hindcast_allowed
 
     sel = decide(candidates=candidates, hindcast_rows=hc_rows, live=live,
@@ -682,7 +654,7 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
                  opus_fallback=opus_fallback,
                  live_only=[v for v in candidates if not hindcast_allowed(v)],
                  explore_cap_usd=explore_cap_usd, n_by_track=n_by_track,
-                 track1_restricted=bool(t1.get("restricted")))
+                 track1_production=track1_production)
     sel["track1"] = t1
     sel["hindcast_run_id"] = hc_id
     sel["hindcast_source"] = _hindcast_source(hindcast_path)
@@ -708,16 +680,16 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
 
 def simulate(*, db: Optional[str], hindcast_path: str, n_t1: int, n_t2: int,
              cap_usd: float, explore_cap_usd: float,
-             track1_restricted: Optional[bool] = None) -> Dict[str, Any]:
+             track1_production: Optional[str] = V2B) -> Dict[str, Any]:
     """The selection a forecaster run would make with ``n_t1``/``n_t2``
     ACE/FATALITIES questions, read-only: hindcast rows from the summary CSV,
-    call prices, live evidence and Track 1 weights from ``db`` where given."""
+    call prices and live evidence from ``db`` where given."""
     from forecaster import prompt_lanes as _pl
     from forecaster.prompt_variants import VARIANTS
     from forecaster.prompt_variants_p10 import hindcast_allowed
 
     rows = summary_rows(list(csv.DictReader(Path(hindcast_path).open(encoding="utf-8"))))
-    call_usd, live, t1 = dict(DEFAULT_CALL_USD), {}, {"restricted": False, "reason": "no db"}
+    call_usd, live = dict(DEFAULT_CALL_USD), {}
     if db:
         import duckdb
 
@@ -725,19 +697,15 @@ def simulate(*, db: Optional[str], hindcast_path: str, n_t1: int, n_t2: int,
         try:
             call_usd = call_cost_estimates(con)
             live = live_evidence(con, list(_pl.BATCH3_LANES))
-            t1 = track1_weights(con)
         finally:
             con.close()
-    if track1_restricted is not None:
-        t1 = {**t1, "restricted": bool(track1_restricted), "reason": "forced by --track1-restricted"}
     cands = list(_pl.BATCH3_LANES)
     sel = decide(candidates=cands, hindcast_rows=rows, live=live, call_usd=call_usd,
                  n_questions={FLASH: n_t1 + n_t2, OPUS: n_t1}, cap_usd=cap_usd,
                  opus_fallback=[v for v, d in VARIANTS.items() if d.get("opus_fallback")],
                  live_only=[v for v in cands if not hindcast_allowed(v)], explore_cap_usd=explore_cap_usd,
                  n_by_track={FLASH: {"1": n_t1, "2": n_t2}, OPUS: {"1": n_t1}},
-                 track1_restricted=bool(t1.get("restricted")))
-    sel["track1"] = t1
+                 track1_production=track1_production)
     sel["call_usd"] = call_usd
     return sel
 
@@ -748,7 +716,7 @@ def render_simulation(sel: Mapping[str, Any]) -> str:
         for s in d.get("slots") or []:
             lines.append(f"| {v} | {s['track']} | {'Opus' if s['provider'] == OPUS else 'flash'} | {s['pool']} | "
                          f"{'yes' if s.get('admitted') else 'no'} | {s['cost_usd']:.2f} | {s['reason']} |")
-    head = [f"Track 1 restricted: {sel.get('track1_restricted')} ({(sel.get('track1') or {}).get('reason')})",
+    head = [f"Track 1 production prompt: {sel.get('track1_production')}",
             f"Call prices: {sel.get('call_usd')}",
             f"Projected: USD {sel['projected_usd']:.2f} (main {sel['main_usd']:.2f} of cap {sel['cap_usd']:.2f}; "
             f"explore {sel['explore_usd']:.2f} of {sel['explore_cap_usd']:.2f})",
@@ -769,7 +737,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--n-t2", type=int, required=True)
     ap.add_argument("--cap-usd", type=float, default=None)
     ap.add_argument("--explore-usd", type=float, default=None)
-    ap.add_argument("--track1-restricted", choices=["auto", "yes", "no"], default="auto")
+    ap.add_argument("--track1-prompt", choices=["v2b", "legacy"], default="v2b",
+                    help="what Track 1 production sends (PYTHIA_ACE_T1_PROMPT)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
     from forecaster import prompt_lanes as _pl
@@ -777,7 +746,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sel = simulate(db=a.db, hindcast_path=a.hindcast, n_t1=a.n_t1, n_t2=a.n_t2,
                    cap_usd=_pl.lanes_max_usd() if a.cap_usd is None else a.cap_usd,
                    explore_cap_usd=_pl.lanes_explore_usd() if a.explore_usd is None else a.explore_usd,
-                   track1_restricted=None if a.track1_restricted == "auto" else a.track1_restricted == "yes")
+                   track1_production=V2B if a.track1_prompt == "v2b" else "legacy")
     text = render_simulation(sel)
     print(text)
     if a.out:

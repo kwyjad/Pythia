@@ -55,7 +55,11 @@ BATCH3_LANES = (
     # prompt 10 Parts D to F (forecaster/prompt_variants_p10.py)
     "ace_count_history", "ace_track_record", "ace_v3", "ace_v3_plus",
 )
-LANE_IDS = BATCH1_LANES + BATCH3_LANES
+#: The prompt production sent before the 13 January 2027 run, asked of the
+#: Claude member on Track 1 while production sends ``ace_v2b`` (register entry
+#: ``ace_v2b_live_t1``). No transform: it is the pair the other lanes start from.
+LEGACY_LANE = "ace_legacy"
+LANE_IDS = BATCH1_LANES + BATCH3_LANES + (LEGACY_LANE,)
 #: ``PYTHIA_PROMPT_LANES=auto``: ace_v2a and ace_v2b plus the batch 3 variants
 #: ``forecaster/lane_selection.py`` chose for this run.
 AUTO_TOKEN = "auto"
@@ -64,7 +68,7 @@ LANE_HAZARD = "ACE"
 LANE_METRIC = "FATALITIES"
 #: The lane batch family (non-blocking, like ``hs_rc_shadow``).
 LANE_BATCH_FAMILY = "spd_lane"
-DEFAULT_MAX_USD = 3.0
+DEFAULT_MAX_USD = 8.0
 #: The Opus lane: ``ace_v2b`` on the ensemble's Claude member, Track 1 only.
 STRONG_MEMBER_PROVIDER = "anthropic"
 STRONG_MEMBER_LANE = "ace_v2b"
@@ -118,7 +122,7 @@ def strong_member_lanes(lanes: Sequence[str]) -> List[str]:
     if auto_configured() and _SELECTION is not None:
         allowed = set(_SELECTION.get("opus_lanes") or [STRONG_MEMBER_LANE])
     else:
-        allowed = {STRONG_MEMBER_LANE} | {v for v, d in VARIANTS.items() if d.get("opus_fallback")}
+        allowed = {STRONG_MEMBER_LANE, LEGACY_LANE} | {v for v, d in VARIANTS.items() if d.get("opus_fallback")}
     return [v for v in lanes if v in allowed]
 
 
@@ -137,11 +141,11 @@ def lane_allowed_on(variant: str, provider: str, track: Any) -> bool:
 
 def lanes_explore_usd() -> float:
     """``PYTHIA_PROMPT_LANES_EXPLORE_USD``: what lanes with no hindcast evidence
-    of their own may spend per run (default USD 0.5, prompt 13)."""
+    of their own may spend per run (default USD 1.5)."""
     try:
-        return max(0.0, float(os.getenv("PYTHIA_PROMPT_LANES_EXPLORE_USD", "0.5")))
+        return max(0.0, float(os.getenv("PYTHIA_PROMPT_LANES_EXPLORE_USD", "1.5")))
     except ValueError:
-        return 0.5
+        return 1.5
 
 
 def lanes_max_usd() -> float:
@@ -502,13 +506,32 @@ def build_variant_prompt(prefix: str, suffix: str, variant: str,
     return new_prefix, new_suffix, {"variant": variant, "applied": applied, "missing": missing}
 
 
+def production_problems(text: str, report: Dict[str, Any], data: Dict[str, Any]) -> List[str]:
+    """Why the ``ace_v2b`` transform of a Track 1 prompt may not be sent to
+    production (empty = it may). Stricter than a lane's report: every
+    replacement a Track 1 prompt carries must have been made, and no text the
+    rewrite replaces may be left."""
+    if not data.get("anchor_block"):
+        return ["no_anchor_block: " + str(data.get("anchor_reason") or "unknown")]
+    out = list(report.get("missing") or [])
+    applied = set(report.get("applied") or [])
+    out += [n for n in ("step5a", "step5d", "trace_updates_t1") if n not in applied]
+    if data.get("change_reason"):
+        out.append("trend_lines: " + str(data["change_reason"]))
+    elif TREND_LINE_RE.search(text) and "trend_lines" not in applied:
+        out.append("trend_lines")
+    out += [f"left:{n}" for n, old in PRODUCTION_ANCHORS.items() if old in text]
+    return list(dict.fromkeys(out))
+
+
 def lane_prompt_cache_key(base_key: Optional[str], variant: str) -> Optional[str]:
     """A distinct cache key per variant, so a lane never shares production's."""
     return f"{base_key}:lane_{variant}" if base_key else None
 
 
 def lane_specs(specs: Sequence[Any], track: int, lanes: Sequence[str],
-               skipped: Optional[List[Dict[str, Any]]] = None) -> List[Tuple[Any, str]]:
+               skipped: Optional[List[Dict[str, Any]]] = None,
+               production: Optional[str] = None) -> List[Tuple[Any, str]]:
     """``[(model_spec, variant)]`` to run for one question.
 
     The flash model (the member or Track 2 model in the ``gemini_flash``
@@ -517,7 +540,13 @@ def lane_specs(specs: Sequence[Any], track: int, lanes: Sequence[str],
     ``thinking: lower`` gets its model's level one below the usual; a model
     with no lower level known is skipped and the reason appended to
     ``skipped``.
+
+    ``production`` is the prompt this question's members were sent. A lane is
+    never asked what production already asked: with ``ace_v2b`` in production
+    its lane does not run, and ``ace_legacy`` runs only then.
     """
+    lanes = [v for v in lanes
+             if v != production and (v != LEGACY_LANE or production == STRONG_MEMBER_LANE)]
     from dataclasses import replace as _replace
 
     from forecaster.prompt_variants import VARIANTS, lower_thinking
@@ -551,6 +580,8 @@ def lane_specs(specs: Sequence[Any], track: int, lanes: Sequence[str],
 
     if flash is not None:
         for v in lanes:
+            if v == LEGACY_LANE:
+                continue  # the Claude member's comparison only
             if lane_allowed_on(v, "google", track):
                 _add(flash, v)
             elif skipped is not None:
@@ -567,14 +598,17 @@ def order_for_cap(pairs: Sequence[Tuple[Any, str]]) -> List[Tuple[Any, str]]:
     """Flash lanes first, then Opus; within each, ace_v2a and ace_v2b first and
     the batch 3 variants in the selection's rank (registry order otherwise).
     When the per-run cap binds, the Opus lanes and the lowest-ranked
-    variants are dropped first."""
+    variants are dropped first. ``ace_legacy`` is never dropped for another
+    lane: it is the only measure of the prompt production sends."""
     rank: Dict[str, int] = {v: i for i, v in enumerate(BATCH1_LANES)}
+    rank[LEGACY_LANE] = -1
     dec = (_SELECTION or {}).get("decisions") or {}
     for i, v in enumerate(BATCH3_LANES):
         rank[v] = 10 + int((dec.get(v) or {}).get("rank") or (50 + i))
     return sorted(
         pairs,
-        key=lambda p: (1 if str(getattr(p[0], "provider", "")).lower() == STRONG_MEMBER_PROVIDER else 0,
+        key=lambda p: (0 if p[1] == LEGACY_LANE else
+                       1 if str(getattr(p[0], "provider", "")).lower() == STRONG_MEMBER_PROVIDER else 0,
                        rank.get(p[1], 999)),
     )
 
