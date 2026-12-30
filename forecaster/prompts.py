@@ -306,13 +306,16 @@ def _structured_member_advice(hz: str, m: str, name: str, rc_guidance: Optional[
     try:
         from pythia.tools import family_recalibration as fr
 
-        if fr.recalibration_mode() == "apply":
+        # In shadow too: a per-bucket tendency is the same measurement as the
+        # factor, so a correction withheld from the forecast is not handed to
+        # the member as advice instead (docs/recalibration_results.md).
+        if fr.recalibration_mode() in ("apply", "shadow"):
             brbv = None
             if drop_prior:
                 brbv = prior_anchor_version()
             info = fr.lookup(name, hz, m, base_rate_block_version=brbv,
                              rc_guidance=rc_guidance)
-            drop_buckets = info.get("mode") == "apply"
+            drop_buckets = fr.usable_factors(info, m)
     except Exception:  # noqa: BLE001
         drop_buckets = False
     drop_buckets = drop_buckets or new_prompt

@@ -141,7 +141,7 @@ experiments:
     scope: {hazard: all, metric: SPD metrics, track: 1}
     unit: member forecast
     arms: {model_suffix: ["", "__raw"], note: "applied groups: <m> against <m>__raw; shadowed groups: <m>__recal against <m>; absent groups write neither"}
-    flag: {name: PYTHIA_FAMILY_RECALIBRATION_MODE, production: apply}
+    flag: {name: PYTHIA_FAMILY_RECALIBRATION_MODE, production: shadow}
     first_run: {date: "2026-10-13", run_id: fc_1791866322}
     metric: rps
     comparison: corrected minus uncorrected
@@ -150,7 +150,8 @@ experiments:
       early: {n: 25, rule: interval_one_side}
       review_by: "2027-03-15"
       proposed: true
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+      note: "Proposed for turning a group back on: it beats the uncorrected forecast on at least 40 questions over 3 target months it was not fitted on, and the owner names it."
+    decision: {owner: Kevin Wyjad, date: "2026-12-30", outcome: "shadow for every group from the 13 January 2027 run: out of sample no group held a gain, and flood people affected and Phase 3+ got worse (docs/recalibration_results.md). Factors are still fitted, stored and scored", commit: null}
     evidence: live
     measure: {kind: paired_suffix, suffix_a: "", suffix_b: "__raw", shadow_suffix: "__recal", score_family: spd}
 

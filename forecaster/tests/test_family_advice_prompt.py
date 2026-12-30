@@ -131,6 +131,23 @@ def test_per_bucket_numbers_are_dropped_where_recalibration_applies(advice_db, m
     assert "Bucket 100-<500" in _advice("gpt-6-sol")
 
 
+def test_a_shadowed_correction_is_not_handed_over_as_advice(advice_db, monkeypatch):
+    # Shadow mode sends the member exactly what apply mode sent it.
+    from pythia.tools import family_recalibration as fr
+
+    monkeypatch.setenv("PYTHIA_ADVICE_FAMILY_CARRYOVER", "1")
+    key = ("gpt", "ACE", "FATALITIES", "spd", None, None)
+    for factors, shown in (({1: 0.9, 2: 1.1, 3: 1.0}, False), ({1: 2.0, 2: 0.5, 3: 1.0}, True)):
+        monkeypatch.setattr(fr, "_load_factors", lambda db_url=None, f=factors: ("2026-12", {key: f}))
+        texts = []
+        for mode in ("apply", "shadow"):
+            monkeypatch.setenv("PYTHIA_FAMILY_RECALIBRATION_MODE", mode)
+            prompts._MEMBER_ADVICE_CACHE.clear()
+            texts.append(_advice("gpt-6-sol"))
+        assert texts[0] == texts[1]
+        assert ("Bucket 100-<500" in texts[0]) is shown
+
+
 def test_the_arm_is_a_function_of_the_question_and_the_share(monkeypatch):
     monkeypatch.delenv("PYTHIA_ADVICE_EXPERIMENT_SHARE", raising=False)
     assert prompts.advice_arm("SOM_ACE_FATALITIES_2026-10") is None

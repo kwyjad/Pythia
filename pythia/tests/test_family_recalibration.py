@@ -315,3 +315,16 @@ def test_a_factor_set_clipped_on_half_its_buckets_runs_in_shadow(monkeypatch):
         assert info["mode"] == expected
         if expected == "auto_shadow":
             assert "clip limit on 4 of 6" in info["reason"]
+
+
+def test_production_runs_recalibration_in_shadow():
+    # Owner decision, 30 December 2026 (docs/recalibration_results.md). Turning
+    # it back on is the owner's call, on months the factors were not fitted on.
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    for wf in ("pythia_pipeline_stage.yml", "run_horizon_scanner.yml", "run_sibyl.yml"):
+        lines = [ln.strip() for ln in (root / wf).read_text(encoding="utf-8").splitlines()]
+        modes = [ln.split(":", 1)[1].strip().strip('"') for ln in lines
+                 if ln.startswith("PYTHIA_FAMILY_RECALIBRATION_MODE:")]
+        assert modes == ["shadow"], wf
