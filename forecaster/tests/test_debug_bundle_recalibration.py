@@ -59,6 +59,24 @@ def test_the_health_table_carries_the_line():
     assert "ACE/FATALITIES: shadowed" in rows["Family Recalibration"]["detail"]
 
 
+def test_the_line_counts_corrected_and_shadowed_questions():
+    # December 2026: 8 flood questions corrected (a ``__raw`` copy each) and 7
+    # shadowed (a ``__recal`` copy each) printed only "applied".
+    rows = []
+    for i in range(15):
+        rows.append((f"q{i}", "FL", "PA", "gpt-6-sol", {"mode": "apply" if i < 8 else "auto_shadow"}))
+        rows.append((f"q{i}", "FL", "PA", "gpt-6-sol" + ("__raw" if i < 8 else "__recal"), None))
+    data = bundle.BundleData()
+    data.recalibration_health = bundle._load_recalibration_health(_db(rows, fitted=[("FL", "PA")]), "r1")
+    line = {c["subsystem"]: c for c in bundle._evaluate_pipeline_health(data)}["Family Recalibration"]["detail"]
+    assert "FL/PA: applied (8 questions corrected, 7 shadowed" in line
+
+    from scripts.ci.forecast_review_inputs import _parse_family_recal
+
+    got = _parse_family_recal(line)
+    assert got[0]["group"] == "FL/PA" and got[0]["reason"].startswith("8 questions corrected, 7 shadowed")
+
+
 def test_no_run_id_reports_nothing():
     assert bundle._load_recalibration_health(_db([]), None) == []
 

@@ -589,6 +589,16 @@ def lookup(
     return out
 
 
+def usable_factors(info: Dict[str, Any], metric: str) -> bool:
+    """Whether ``lookup`` found factors that ``apply`` would use: fitted under
+    the forecast's own prompt versions and not pinned at the clip limits. True
+    in ``shadow`` mode too, where the same factors are only stored."""
+    if info.get("mode") not in ("apply", "shadow") or not info.get("factors"):
+        return False
+    kind = "binary" if (metric or "").upper() == "EVENT_OCCURRENCE" else "spd"
+    return kind == "binary" or not at_clip_limit(info["factors"], kind)
+
+
 def recalibrate_spd(
     spd: Dict[str, List[float]], factors: Dict[int, float]
 ) -> Optional[Dict[str, List[float]]]:
