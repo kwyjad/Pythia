@@ -1919,6 +1919,15 @@ def _load_llm_call_counts(
     )
 
 
+def _recal_note(g: dict[str, Any]) -> str:
+    """`` (8 questions corrected, 7 shadowed; why)`` for one group."""
+    n_c, n_s = int(g.get("n_corrected") or 0), int(g.get("n_shadowed") or 0)
+    bits = [f"{n_c} questions corrected, {n_s} shadowed"] if n_c or n_s else []
+    if g.get("why"):
+        bits.append(str(g["why"]))
+    return f" ({'; '.join(bits)})" if bits else ""
+
+
 def _load_recalibration_health(
     con: duckdb.DuckDBPyConnection, forecaster_run_id: str | None
 ) -> list[dict[str, Any]]:
@@ -1947,7 +1956,8 @@ def _load_recalibration_health(
                         ELSE COALESCE(json_extract_string(fr.recalibration_json, '$.mode'), 'unrecorded')
                    END AS mode,
                    ANY_VALUE(json_extract_string(fr.recalibration_json, '$.reason')) AS reason,
-                   COUNT(DISTINCT fr.model_name) AS n_members
+                   COUNT(DISTINCT fr.model_name) AS n_members,
+                   COUNT(DISTINCT fr.question_id) AS n_questions
             FROM forecasts_raw fr JOIN questions q ON q.question_id = fr.question_id
             WHERE fr.run_id = ?
             GROUP BY 1, 2, 3
@@ -1968,8 +1978,16 @@ def _load_recalibration_health(
     except Exception as exc:  # noqa: BLE001
         return [{"error": str(exc)}]
     groups: dict[tuple[str, str], dict[str, Any]] = {}
-    for hz, metric, mode, reason, n in rows:
-        g = groups.setdefault((hz, metric), {"hazard_code": hz, "metric": metric, "modes": {}, "reasons": {}})
+    for hz, metric, mode, reason, n, nq in rows:
+        g = groups.setdefault((hz, metric), {"hazard_code": hz, "metric": metric, "modes": {}, "reasons": {},
+                                             "n_corrected": 0, "n_shadowed": 0})
+        # A ``__raw`` copy exists only where the correction VOTED, a ``__recal``
+        # copy only where it did not. The December 2026 review read them the
+        # other way round, so the line counts questions in words.
+        if mode == "copy_raw":
+            g["n_corrected"] = int(nq)
+        elif mode == "copy_recal":
+            g["n_shadowed"] = int(nq)
         g["modes"][mode] = int(n)
         if reason:
             g["reasons"][mode] = reason
@@ -4300,8 +4318,7 @@ def _evaluate_pipeline_health(data: BundleData) -> list[dict[str, Any]]:
             "subsystem": "Family Recalibration",
             "status": "OK",
             "detail": " · ".join(
-                f"{g['hazard_code']}/{g['metric']}: {g['state']}"
-                + (f" ({g['why']})" if g.get("why") else "")
+                f"{g['hazard_code']}/{g['metric']}: {g['state']}" + _recal_note(g)
                 for g in rh
             ),
         })

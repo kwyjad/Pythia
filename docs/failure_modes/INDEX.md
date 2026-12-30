@@ -148,6 +148,7 @@ A new entry goes at the top of its file, with a line here.
 
 ## [Resolution, scoring and calibration](scoring_and_calibration.md)
 
+- 2026-12-30: Recalibration went live before anyone had tested it, and its own rows were read backwards
 - 2026-11-27: ACE/PA lower bounds were scored as the answer
 - 2026-10-02: A test run's scores on a production question were stamped production
 - 2026-10-02: ACLED history began in August 2025, a partial month could still resolve a question, and the prior-anchor text contradicted its own numbers
