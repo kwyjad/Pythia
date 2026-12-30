@@ -62,6 +62,14 @@ jobs:
           set -e
           pytest -vv --noconftest scripts/ci/tests/test_repo_secret_scan.py
 
+      # CLAUDE.md loads into every session. It once reached 1.36 million
+      # characters; this holds its size, the size and `paths:` of each file in
+      # .claude/rules/, and that the files it names exist.
+      - name: CLAUDE.md stays short and points at real files
+        run: |
+          set -e
+          pytest -vv --noconftest scripts/ci/tests/test_claude_md_size.py
+
       # A table can be created anywhere in the repo, so the check that every
       # table is classified for the public release (PUBLISHED_TABLES or
       # EXCLUDED_TABLES in scripts/ci/build_release_db.py) runs on every PR.
