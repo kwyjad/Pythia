@@ -18,7 +18,7 @@ from datetime import date
 from typing import Any
 
 from forecaster.hs_utils import (
-    TRIAGE_PLACEHOLDER_TEXT, is_rc_promoted, triage_placeholder_label_enabled,
+    RULE_KEY, TRIAGE_PLACEHOLDER_TEXT, is_rc_promoted, triage_for_prompt, triage_placeholder_label_enabled,
 )
 
 LOG = logging.getLogger(__name__)
@@ -378,7 +378,9 @@ def _section_current_situation(
 
     # HS triage context
     if hs_triage_entry:
-        if triage_placeholder_label_enabled() and is_rc_promoted(hs_triage_entry):
+        if hs_triage_entry.get(RULE_KEY):
+            parts.append(f"\nHORIZON SCANNER TRIAGE: {triage_for_prompt(hs_triage_entry)['triage']}")
+        elif triage_placeholder_label_enabled() and is_rc_promoted(hs_triage_entry):
             parts.append(f"\nHORIZON SCANNER TRIAGE: {TRIAGE_PLACEHOLDER_TEXT}")
         else:
             triage_score = hs_triage_entry.get("triage_score", "?")

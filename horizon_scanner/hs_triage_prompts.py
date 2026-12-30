@@ -138,6 +138,94 @@ IMPORTANT CALIBRATION RULES:
   base rate rather than inflating based on absence of information).
 """
 
+# --- Flood and cyclone, second version (seasonal_anchors_* gates) ------------
+# The first anchors put a score at or above 0.50 only where a flood or a storm
+# was under way on the day of the scan, while the window it chooses questions
+# for opens the month after. No cyclone question was asked in the December 2026
+# scan, at the height of the southern season. The second version scores the
+# window, and ties the number to a chance that can be checked afterwards.
+
+SEASONAL_ANCHORS_VERSION = "window_v2"
+
+_TRIAGE_PREAMBLE_BODY_WINDOW = """
+Your score decides whether this hazard and country are forecast at all, so it \
+is a chance, not a grade of how bad things are.
+
+The regime change context below comes from an earlier reading that asked only \
+whether the usual pattern is breaking. It is evidence to weigh. A quiet \
+reading there does not make an ordinary bad season less likely.
+"""
+
+_TRIAGE_SCORING_RUBRIC_WINDOW = """
+SCORING RUBRIC:
+
+triage_score (0.0 to 1.0) is your estimate of the CHANCE of a serious event \
+from this hazard in this country during the FORECAST WINDOW given in the \
+country data.
+
+A serious event is either of these, in any month of the window:
+  - an Orange or Red GDACS alert for this hazard naming the country;
+  - 50,000 or more people affected in one month.
+
+  0.00-0.49  QUIET: less likely than not.
+  0.50-1.00  PRIORITY: at least as likely as not.
+
+Work in this order:
+1. Start from the PAST ALERTS line: the share of recent years with an alert in
+   these same six months is your starting chance.
+2. Move it for the season ahead: the rainfall or cyclone outlook, and how much
+   of the hazard's season falls inside the window.
+3. Move it for the present: water already high, ground already wet, people
+   already displaced, defences already broken. What is happening today counts
+   only as far as it will still matter once the window opens.
+4. Move it for the regime change context, if it names something new.
+
+Do not score how bad things are today, and do not score the country's general
+hardship. If evidence is thin, stay near the starting chance and say so in
+confidence_note.
+"""
+
+_FL_ANCHORS_WINDOW = """FL TRIAGE SCORING ANCHORS (for the forecast window):
+
+  The window falls outside the flood season, no past alerts:      0.00-0.05
+  Part of the season falls inside; alerts in 0 or 1 of 10 years:  0.05-0.20
+  Season inside the window; alerts in 2 or 3 of 10 years,
+    ordinary rainfall outlook:                                    0.20-0.40
+  The same, with a wetter outlook, high rivers or wet ground:     0.40-0.60
+  Alerts in half of past years or more, season inside the window: 0.50-0.75
+  Large flooding under way and set to last into the window, or
+    alerts in most past years with a wet outlook:                 0.75-0.95
+
+Read the rainfall outlook as chances: a wet month is 1 in 3 by default, so 45%
+is a clear lean to wet and 35% is nothing. A river flood forecast (GloFAS)
+that reaches the window counts for more than a seasonal lean.
+
+GDACS alerts and reported people affected decide whether you were right. Say
+in data_quality if the country's floods are poorly recorded.
+
+=== END FL-SPECIFIC GUIDANCE ==="""
+
+_TC_ANCHORS_WINDOW = """TC TRIAGE SCORING ANCHORS (for the forecast window):
+
+  No cyclone season inside the window, or a coast storms miss:    0.00-0.05
+  Season inside the window; alerts in 0 or 1 of 10 years:         0.05-0.20
+  Season inside the window; alerts in 2 or 3 of 10 years,
+    ordinary outlook for the basin:                               0.20-0.40
+  The same, with an active outlook for the basin:                 0.40-0.55
+  Alerts in half of past years or more, season inside the window: 0.50-0.75
+  Alerts in most past years with an active outlook, or a strong
+    storm now on course to strike as the window opens:            0.75-0.95
+
+A storm today matters only if it can still strike, or still be felt, once the
+window opens. The absence of a storm today says nothing about a window of six
+months. An El Nino or La Nina shifts where storms form, basin by basin: say
+which way it moves this country's coast and by how much.
+
+GDACS alerts and reported people affected decide whether you were right. Say
+in data_quality if the country's cyclones are poorly recorded.
+
+=== END TC-SPECIFIC GUIDANCE ==="""
+
 _TRIAGE_OUTPUT_INSTRUCTIONS = """
 OUTPUT: Return a single JSON object only. No prose. No markdown fences.
 Match this schema exactly:
@@ -175,6 +263,8 @@ def _assemble_triage_prompt(
     guidance_static: str,
     additional_section: str,
     schema_text: str,
+    rubric: str = _TRIAGE_SCORING_RUBRIC,
+    preamble_body: str = _TRIAGE_PREAMBLE_BODY,
 ) -> str:
     """Assemble a triage prompt in legacy or V3 (static-first) section order.
 
@@ -199,7 +289,7 @@ def _assemble_triage_prompt(
             + "\n"
             + additional_section
             + "\n"
-            + _TRIAGE_SCORING_RUBRIC
+            + rubric
             + "\n"
             + output_instructions
         )
@@ -208,11 +298,11 @@ def _assemble_triage_prompt(
         _TRIAGE_PREAMBLE_OPENING_GENERIC.format(
             hazard_name=hazard_name, hazard_code=hazard_code
         )
-        + _TRIAGE_PREAMBLE_BODY
+        + preamble_body
         + f"\n{guidance_open}\n\n"
         + guidance_static
         + "\n"
-        + _TRIAGE_SCORING_RUBRIC
+        + rubric
         + "\n"
         + output_instructions
         + "\nThe COUNTRY DATA follows below.\n\n"
@@ -628,12 +718,13 @@ def build_triage_prompt_fl(
     humanitarian_access: Optional[Any] = None,
     enso_context: Optional[str] = None,
     hdx_signals: Optional[str] = None,
+    window_context: Optional[str] = None,
     **kwargs: Any,
 ) -> str:
     """Build triage prompt for Flood (FL)."""
 
     evidence_text = _format_evidence(evidence_pack)
-    rc_text = _format_rc_context(rc_result)
+    rc_text = _format_rc_context(rc_result, interpret=not window_context)
     climate_text = _format_climate_data(climate_data)
     resolver_text = json.dumps(resolver_features, indent=2, default=str)
     schema_text = json.dumps(_TRIAGE_SCHEMA, indent=2)
@@ -715,6 +806,16 @@ data_quality if the country has limited hydrological monitoring.
 
 === END FL-SPECIFIC GUIDANCE ==="""
 
+    rubric = _TRIAGE_SCORING_RUBRIC
+    preamble_body = _TRIAGE_PREAMBLE_BODY
+    if window_context:
+        # The second version of the wording: see SEASONAL_ANCHORS_VERSION.
+        data_block = f"{window_context}\n\n{data_block}"
+        guidance_static = _FL_ANCHORS_WINDOW
+        rubric = _TRIAGE_SCORING_RUBRIC_WINDOW
+        preamble_body = _TRIAGE_PREAMBLE_BODY_WINDOW
+        preamble = preamble.replace(_TRIAGE_PREAMBLE_BODY, preamble_body)
+
     return _assemble_triage_prompt(
         country_name=country_name,
         iso3=iso3,
@@ -727,6 +828,8 @@ data_quality if the country has limited hydrological monitoring.
         guidance_static=guidance_static,
         additional_section=additional_section,
         schema_text=schema_text,
+        rubric=rubric,
+        preamble_body=preamble_body,
     )
 
 
@@ -867,12 +970,13 @@ def build_triage_prompt_tc(
     seasonal_tc_context: Optional[str] = None,
     enso_context: Optional[str] = None,
     hdx_signals: Optional[str] = None,
+    window_context: Optional[str] = None,
     **kwargs: Any,
 ) -> str:
     """Build triage prompt for Tropical Cyclone (TC)."""
 
     evidence_text = _format_evidence(evidence_pack)
-    rc_text = _format_rc_context(rc_result)
+    rc_text = _format_rc_context(rc_result, interpret=not window_context)
     climate_text = _format_climate_data(climate_data)
     resolver_text = json.dumps(resolver_features, indent=2, default=str)
     schema_text = json.dumps(_TRIAGE_SCHEMA, indent=2)
@@ -966,6 +1070,16 @@ records in EM-DAT (small island states may have sparse data).
 
 === END TC-SPECIFIC GUIDANCE ==="""
 
+    rubric = _TRIAGE_SCORING_RUBRIC
+    preamble_body = _TRIAGE_PREAMBLE_BODY
+    if window_context:
+        # The second version of the wording: see SEASONAL_ANCHORS_VERSION.
+        data_block = f"{window_context}\n\n{data_block}"
+        guidance_static = _TC_ANCHORS_WINDOW
+        rubric = _TRIAGE_SCORING_RUBRIC_WINDOW
+        preamble_body = _TRIAGE_PREAMBLE_BODY_WINDOW
+        preamble = preamble.replace(_TRIAGE_PREAMBLE_BODY, preamble_body)
+
     return _assemble_triage_prompt(
         country_name=country_name,
         iso3=iso3,
@@ -978,6 +1092,8 @@ records in EM-DAT (small island states may have sparse data).
         guidance_static=guidance_static,
         additional_section=additional_section,
         schema_text=schema_text,
+        rubric=rubric,
+        preamble_body=preamble_body,
     )
 
 
@@ -1041,8 +1157,11 @@ def _format_evidence(evidence_pack: Optional[Dict[str, Any]]) -> str:
     return md
 
 
-def _format_rc_context(rc_result: Optional[Dict[str, Any]]) -> str:
-    """Format the RC result as structured context for the triage prompt."""
+def _format_rc_context(rc_result: Optional[Dict[str, Any]], *, interpret: bool = True) -> str:
+    """Format the RC result as structured context for the triage prompt.
+
+    ``interpret=False`` leaves out the closing instruction on how to weigh it.
+    """
     if not rc_result:
         return (
             "RC assessment unavailable. Score triage based on evidence pack "
@@ -1069,6 +1188,9 @@ def _format_rc_context(rc_result: Optional[Dict[str, Any]]) -> str:
             lines.append(f"    - {b}")
     if confidence:
         lines.append(f"  RC confidence: {confidence}")
+
+    if not interpret:
+        return "\n".join(lines)
 
     # Interpretation guidance
     if lk <= 0.10:

@@ -1802,6 +1802,22 @@ jobs:
             --pipeline-id "${PIPELINE_ID}" --hs-run-id "${HS_RUN_ID}"
           exit 0
 
+      # The new flood and cyclone triage wording runs beside the old one for one
+      # scan (horizon_scanner/triage_shadow.py), in non-blocking batches: this
+      # last stage stores what has finished and cancels the rest. Does nothing
+      # outside the shadow scan. Never fatal.
+      - name: Collect the triage wording shadow (final)
+        if: always()
+        continue-on-error: true
+        env:
+          PIPELINE_ID: ${{ inputs.pipeline_id }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set +e
+          python -m horizon_scanner.triage_shadow --final \
+            --pipeline-id "${PIPELINE_ID}" --hs-run-id "${HS_RUN_ID}"
+          exit 0
+
       - name: Clear collected batch request bodies
         env:
           PIPELINE_ID: ${{ inputs.pipeline_id }}

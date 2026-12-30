@@ -137,6 +137,8 @@ def triage_view(row: Mapping[str, Any] | None) -> tuple[Any, Any]:
     status = dq.get("status") if isinstance(dq, dict) else None
     if tier == RC_PROMOTED_TIER or status == RC_PROMOTED_TIER:
         return RC_PROMOTED_TIER, None
+    if tier == "rule_only" or status == "rule_only":
+        return "rule_only", None
     return tier, row.get("triage_score")
 
 

@@ -1680,7 +1680,7 @@ def _write_digest(
         "`calibration_weights.csv`, `calibration_advice.md`, `eiv_scores.csv`.",
         "- Error attribution: `headline.json`, `trace_stages.csv` (+ summary), "
         "`update_value.csv` (+ summary), `rc_outcomes.csv` (+ summary), "
-        "`unasked_outcomes.csv`, `experiments.csv`, `skill_history.csv`, "
+        "`unasked_outcomes.csv`, `triage_scorecard.csv`, `experiments.csv`, `skill_history.csv`, "
         "`tail_outcomes.csv`, `binary_reliability.csv`, `inject_health.csv`.",
         "- `experiment_followup.csv` — where each experiment in `docs/experiments_register.yml` "
         "stands (also under `experiments_followup` in `monthly_report_inputs.json`); "
@@ -1765,6 +1765,7 @@ def _error_digest_lines(parts: Mapping[str, Any]) -> list[str]:
         ]
         for (month, hz, trig), n in sorted(by.items()):
             lines.append(f"| {month} | {hz} | {trig} | {n} |")
+    lines += parts.get("triage_scorecard") or []
     return lines
 
 
