@@ -21,7 +21,7 @@ import traceback
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Set, Tuple
 
 import duckdb
 import pandas as pd
@@ -927,8 +927,15 @@ def _load_salvaged_members(con, forecaster_run_id: str) -> dict:
     return {str(m): int(n) for m, n in rows if n}
 
 
-def _expected_spd_model_ids() -> list[str]:
-    entries, _src = _expected_ensemble_entries()
+def _expected_spd_model_ids(present: Iterable[str] | None = None) -> list[str]:
+    """The members a run is held to. ``present`` (the model ids the run called)
+    holds a run made under an earlier lineup to that lineup, so a five-member
+    run still reads as complete after the panel went to four."""
+    entries, source = _expected_ensemble_entries()
+    if present and source.startswith("config"):
+        from pythia.llm_profiles import lineup_for_run
+
+        return sorted(lineup_for_run(present))
     return sorted({e["model_id"] for e in entries if e.get("model_id")})
 
 
@@ -1078,7 +1085,7 @@ def _compute_question_run_metrics(
                     entry = cost_by_phase_by_qid.setdefault(qid, {})
                     entry[call_type] = float(row.get("cost_usd") or 0.0)
 
-    expected_model_ids = _expected_spd_model_ids()
+    expected_model_ids = _expected_spd_model_ids(_load_spd_llm_model_ids(con, run_id))
     track_by_qid: dict[str, int | None] = {
         str(q.get("question_id")): (
             int(q["track"]) if q.get("track") is not None else None
@@ -2185,14 +2192,16 @@ def _ensemble_participation_summary(
         lines.append("- No forecasts_raw rows found for this run.")
 
     expected_entries, expected_source = _expected_ensemble_entries()
-    expected_names = {e["name"] for e in expected_entries if e.get("name")}
-    expected_model_ids = {e["model_id"] for e in expected_entries if e.get("model_id")}
+    expected_model_ids = set(_expected_spd_model_ids(present_spd_models))
+    # A member's stored name is its model id unless its entry names it.
+    named = {e["model_id"]: e["name"] for e in expected_entries if e.get("model_id") and e.get("name")}
+    expected_names = {named.get(m, m) for m in expected_model_ids}
     missing_by_model_id = sorted(expected_model_ids - present_spd_models)
     missing_by_name = sorted(expected_names - set(present.keys()))
 
     if expected_entries:
         lines.append(
-            f"- Expected ensemble size: {len(expected_entries)} ({expected_source})."
+            f"- Expected ensemble size: {len(expected_model_ids)} ({expected_source})."
         )
         if missing_by_model_id:
             for model_id in missing_by_model_id:
@@ -4290,7 +4299,7 @@ def _evaluate_pipeline_health(data: BundleData) -> list[dict[str, Any]]:
 
     # Ensemble completeness (forecaster only)
     if data.forecaster_run_id:
-        expected_models = _expected_spd_model_ids()
+        expected_models = _expected_spd_model_ids(data.spd_model_ids)
         present_models = set(data.spd_model_ids)
         missing_models = sorted(set(expected_models) - present_models)
         if not expected_models:
@@ -6947,7 +6956,7 @@ def emit_operational_files(
             con,
             run_id=data.forecaster_run_id,
             questions=data.questions,
-            expected_models=_expected_spd_model_ids(),
+            expected_models=_expected_spd_model_ids(data.spd_model_ids),
             # forecasts_raw stores Track 2 under the stable aggregate name
             # "track2_flash" whatever model backs the track2_spd role, so
             # PYTHIA_TRACK2_MODEL_ID must NOT be read here — it names the

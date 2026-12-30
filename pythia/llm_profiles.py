@@ -25,7 +25,7 @@ code-level fallback table — call sites must not contain model-id literals.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from pythia.config import load as load_cfg
 
@@ -317,6 +317,24 @@ def voting_ensemble_model_ids() -> List[str]:
             continue
         out.append(entry["model_id"])
     return out
+
+
+def lineup_for_run(members_present: Iterable[str]) -> List[str]:
+    """The voting members a run is held to, given the members it stored.
+
+    Today's voting ids, unless the run was made under another lineup. A
+    member whose family is still in the panel stands for that family under
+    its own version, and one whose family has left it (GPT Luna, 29 December
+    2026) is expected in the runs it answered. A family in today's panel with
+    no answer at all is still expected, so a lost member still shows. Pure
+    config: an old run reads as complete and a short one does not.
+    """
+    present = sorted({str(m) for m in members_present if str(m or "").strip()})
+    current = voting_ensemble_model_ids()
+    if not [m for m in present if m not in current]:
+        return list(current)
+    covered = {model_family(m) for m in present} - {None}
+    return present + [m for m in current if m not in present and model_family(m) not in covered]
 
 
 #: The stable ``model_name`` under which the Track 2 single-model forecast is

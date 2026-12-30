@@ -42,6 +42,7 @@ from pythia.api.core import (
     _test_filter_for,
 )
 from pythia.api.db_sync import get_cached_latest_hs
+from pythia.forecast_names import AGGREGATE_NAMES
 from resolver.query.debug_ui import (
     _get_hs_triage_llm_calls_with_debug,
     _get_hs_triage_rows_with_debug,
@@ -61,21 +62,7 @@ router = APIRouter()
 # (the same names are excluded there for the same reason). Imported lazily and
 # defensively so the API process never hard-depends on the tools package —
 # mirrors the get_ensemble_resolved() import in diagnostics_run_summary.
-_AGGREGATE_MODEL_NAMES_FALLBACK = (
-    "ensemble_mean_v2",
-    "ensemble_bayesmc_v2",
-    "track2_flash",
-    "ensemble",
-    "sibyl",
-    "ensemble_anchored_v1",
-    "track2_anchored_v1",
-    "ensemble_anchored_v1_backfill",
-    "track2_anchored_v1_backfill",
-    "ensemble_anchored_v2",
-    "track2_anchored_v2",
-    "ensemble_anchored_v2_backfill",
-    "track2_anchored_v2_backfill",
-)
+_AGGREGATE_MODEL_NAMES_FALLBACK = tuple(sorted(AGGREGATE_NAMES))
 
 
 def _aggregate_model_names() -> List[str]:
@@ -1573,6 +1560,7 @@ def diagnostics_run_summary(
                 ) or 0
 
     # Ensemble model count from forecasts_raw (Track 1 questions only)
+    members_present: List[str] = []
     if run_id and _table_exists(con, "forecasts_raw"):
         model_col = "model_name" if "model_name" in _table_columns(con, "forecasts_raw") else None
         if model_col:
@@ -1591,8 +1579,8 @@ def diagnostics_run_summary(
                 f"AND fr.{model_col} NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\' "
             )
             if q_filter and _table_exists(con, "questions") and "track" in _table_columns(con, "questions"):
-                tracks["track1"]["models"] = _q1(
-                    f"SELECT COUNT(DISTINCT fr.{model_col}) FROM forecasts_raw fr "
+                member_rows = _q(
+                    f"SELECT DISTINCT fr.{model_col} FROM forecasts_raw fr "
                     f"JOIN questions q ON fr.question_id = q.question_id "
                     f"WHERE fr.run_id = ? AND COALESCE(fr.ok, TRUE) = TRUE "
                     f"AND q.track = 1 "
@@ -1602,30 +1590,34 @@ def diagnostics_run_summary(
                     + tf_fr
                     + tf_q,
                     [run_id, *aggregate_names],
-                ) or 0
+                ) or []
             else:
-                tracks["track1"]["models"] = _q1(
-                    f"SELECT COUNT(DISTINCT fr.{model_col}) FROM forecasts_raw fr "
+                member_rows = _q(
+                    f"SELECT DISTINCT fr.{model_col} FROM forecasts_raw fr "
                     f"WHERE fr.run_id = ? AND COALESCE(fr.ok, TRUE) = TRUE "
                     + exclude_sql
                     + tf_fr,
                     [run_id, *aggregate_names],
-                ) or 0
+                ) or []
+            members_present = sorted({str(r[0]) for r in member_rows if r and r[0]})
+            tracks["track1"]["models"] = len(members_present)
 
     # ---- Ensemble health --------------------------------------------------
-    # Expected member count comes from the configured SPD ensemble (falls
-    # back to the current 5-member lineup if config is unreadable). Also
+    # Expected member count comes from the configured SPD ensemble and the
+    # members the run stored (llm_profiles.lineup_for_run). Also
     # surface the specific Track 2 model id so the dashboard never has to
     # hardcode a generic label like "Gemini Flash".
     try:
-        from pythia.llm_profiles import get_role_model, split_model_ref, voting_ensemble_model_ids
+        from pythia.llm_profiles import get_role_model, lineup_for_run, split_model_ref
 
         # Shadow members are scored but never vote, so they are not expected
-        # in the ensemble count.
-        expected_members = len(voting_ensemble_model_ids()) or 5
+        # in the ensemble count. A run made under an earlier lineup is held to
+        # that lineup: five answers in a five-member run is complete although
+        # the panel has four members since 29 December 2026.
+        expected_members = len(lineup_for_run(members_present)) or max(tracks["track1"]["models"], 1)
         tracks["track2"]["model"] = split_model_ref(get_role_model("track2_spd"))[1]
     except Exception:
-        expected_members = 5
+        expected_members = max(tracks["track1"]["models"], 1)
     ensemble: Dict[str, int] = {"expected": expected_members, "ok": tracks["track1"]["models"]}
 
     # ---- Cost breakdown ---------------------------------------------------

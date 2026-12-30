@@ -229,6 +229,20 @@ BLEND_LOW_WEIGHT = 0.15
 #: What every report with a blended conflict-death figure says once, in its
 #: appendix.
 BLEND_METHOD_NOTE = (
+    "Each published forecast of conflict deaths starts from the historical pattern "
+    "of the country's own monthly deaths: how often each size of month occurred over "
+    "the last year, and how counts of that size have moved since. A forecast of people "
+    "in crisis-level hunger made by the full panel starts from the latest food security "
+    "projection. The forecasting models' own distribution is then blended in. Every blended forecast gives the models "
+    "at least a quarter of the figure, and more where past questions support it, "
+    "judged separately for the first month, the second month and months three to six. "
+    "The quarter is a minimum set by design. Each entry says how much of the figure "
+    "the models carried, and says so where the minimum was what set their share."
+)
+
+#: The note of reports made before the minimum share (29 Dec 2026). A pack with
+#: no ``blend_method_note`` predates it and renders as it did.
+BLEND_METHOD_NOTE_FITTED = (
     "Since December 2026 each published forecast of conflict deaths starts from "
     "the historical pattern of the country's own monthly deaths: how often each "
     "size of month occurred over the last year, and how counts of that size have "
@@ -260,6 +274,21 @@ def blend_weight(row: dict[str, Any]) -> float | None:
         return None
 
 
+def blend_minimum_binding(row: dict[str, Any]) -> bool:
+    """Whether the minimum share, not the fitted weight, set the models' share.
+    False for a row stored before the minimum existed."""
+    raw = row.get("anchored_min_binding")
+    return raw is True or str(raw).strip().lower() in ("true", "1")
+
+
+def _earned_nothing(row: dict[str, Any]) -> bool:
+    """The fitted weight was zero: past questions gave the models no share."""
+    try:
+        return float(row.get("anchored_fitted_weight")) <= 0.0
+    except (TypeError, ValueError):
+        return False
+
+
 #: What the reference is, in words, per (hazard, metric) of an anchored
 #: published figure (Dec 2026; prompt 11 Part F added Phase 3+).
 _BLEND_PATTERN = {
@@ -280,6 +309,16 @@ def blend_note(row: dict[str, Any]) -> str | None:
         return None
     key = (str(row.get("hazard_code") or "ACE").upper(), str(row.get("metric") or "FATALITIES").upper())
     pattern = _BLEND_PATTERN.get(key, _BLEND_PATTERN[("ACE", "FATALITIES")])
+    if blend_minimum_binding(row):
+        # The owner's minimum set the share, not the record: say so, and never
+        # that the models earned it (29 Dec 2026).
+        alone = "the historical pattern alone" if key == ("ACE", "FATALITIES") else "that pattern alone"
+        better = alone if _earned_nothing(row) else "a smaller share for the models"
+        return (
+            f"The published figure blends {pattern} with the forecasting models' view. The "
+            f"models carry {share_words(w).removeprefix('about ')} of it. That is a minimum share "
+            f"set by design; on past questions of this kind, {better} has scored better."
+        )
     if w <= 0.0:
         # Track 1 conflict deaths from the 13 December 2026 run, and any
         # anchored figure whose fit is shrunk toward 0 (prompt 11 Part B, F).
@@ -405,6 +444,10 @@ def report_extras(pack: Pack) -> dict[str, Any]:
             str(r.get("question_id")): note
             for r in rows for note in [blend_note(r)] if note
         },
+        # The note the appendix prints under the entries above. Absent from a
+        # pack made before the minimum share, which keeps its own wording.
+        "blend_method_note": BLEND_METHOD_NOTE if any(
+            r.get("anchored_min_weight") not in (None, "") for r in rows) else None,
         # The entries whose figure the models barely moved: the report labels
         # what the models argued as their argument, never as the reason.
         "blend_low": sorted(

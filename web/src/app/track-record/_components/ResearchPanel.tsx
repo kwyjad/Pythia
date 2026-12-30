@@ -220,6 +220,7 @@ export const isShadowModel = (name: string): boolean => {
     n.endsWith("__recal_rel") ||
     n.includes("__lane_") ||
     n.endsWith("_backfill") ||
+    n.endsWith("_earned") ||
     SIBYL_REARRANGED_MODELS.has(name)
   );
 };

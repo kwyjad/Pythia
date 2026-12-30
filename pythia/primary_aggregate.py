@@ -203,6 +203,7 @@ def sql_choice(model_expr: str, hazard_expr: str, metric_expr: str, track_expr: 
     from pythia.forecast_names import (
         ANCHORED_AGGREGATES,
         ANCHORED_BACKFILL,
+        EARNED_AGGREGATES,
         EVENT_ANCHORED_AGGREGATES,
         EVENT_ANCHORED_BACKFILL,
     )
@@ -220,7 +221,8 @@ def sql_choice(model_expr: str, hazard_expr: str, metric_expr: str, track_expr: 
     for name in (tuple(base) if base else default_chain()):
         parts.append(f"WHEN SUM(CASE WHEN {model_expr} = {_q(name)} THEN 1 ELSE 0 END) > 0 THEN {_q(name)}")
     never = sorted({"sibyl"} | set(ANCHORED_AGGREGATES) | set(ANCHORED_BACKFILL)
-                   | set(EVENT_ANCHORED_AGGREGATES) | set(EVENT_ANCHORED_BACKFILL))
+                   | set(EVENT_ANCHORED_AGGREGATES) | set(EVENT_ANCHORED_BACKFILL)
+                   | set(EARNED_AGGREGATES))
     parts.append(f"ELSE MIN(CASE WHEN {model_expr} NOT IN ({', '.join(_q(n) for n in never)}) "
                  f"AND {model_expr} NOT LIKE '%\\_\\_%' ESCAPE '\\' THEN {model_expr} END)")
     parts.append("END")

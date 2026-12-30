@@ -46,6 +46,12 @@ EVENT_ANCHORED_AGGREGATES = frozenset({
 })
 EVENT_ANCHORED_BACKFILL = frozenset(n + "_backfill" for n in EVENT_ANCHORED_AGGREGATES)
 
+#: The unpublished twins of a published blend, mixed with the FITTED member
+#: weight alone (29 Dec 2026, ``pythia/member_share.py``): used minus earned is
+#: the price of the minimum member share. Scored; never published or counted.
+EARNED_SUFFIX = "_earned"
+EARNED_AGGREGATES = frozenset(n + EARNED_SUFFIX for n in ANCHORED_AGGREGATES | EVENT_ANCHORED_AGGREGATES)
+
 #: Every stored aggregate name. Never weighted, advised, fitted or counted.
 AGGREGATE_NAMES = frozenset(
     {
@@ -55,7 +61,7 @@ AGGREGATE_NAMES = frozenset(
         "track2_flash",
         "sibyl",
     }
-) | ANCHORED_AGGREGATES | ANCHORED_BACKFILL | EVENT_ANCHORED_AGGREGATES | EVENT_ANCHORED_BACKFILL
+) | ANCHORED_AGGREGATES | ANCHORED_BACKFILL | EVENT_ANCHORED_AGGREGATES | EVENT_ANCHORED_BACKFILL | EARNED_AGGREGATES
 
 #: Family-recalibration copies.
 DERIVED_SUFFIXES = ("__raw", "__recal", "__recal_rel")

@@ -48,10 +48,11 @@ export const RANGE_LABELS: Record<RangeKey, string> = {
 // ---------------------------------------------------------------------------
 
 // "ensemble_anchored_v1__recal_rel" (Dec 2026) is a shadow copy, not an
-// aggregate anyone selects.
+// aggregate anyone selects. Nor is "<blend>_earned" (29 Dec 2026), the
+// unpublished twin that measures what the minimum model share costs.
 export const isEnsembleAggregate = (name: string | null | undefined): boolean => {
   const n = (name ?? "").toLowerCase();
-  return n.startsWith("ensemble") && !n.endsWith("__recal_rel");
+  return n.startsWith("ensemble") && !n.endsWith("__recal_rel") && !n.endsWith("_earned");
 };
 
 export const isExternalReference = (name: string | null | undefined): boolean => {

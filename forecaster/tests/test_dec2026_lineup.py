@@ -40,7 +40,6 @@ def test_the_ensemble_runs_the_december_lineup() -> None:
         "claude-opus-5-5": "high",
         "gemini-4-argon": "medium",
         "gemini-3.8-flash": "low",
-        "gpt-6-luna": "medium",
     }
 
 

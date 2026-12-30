@@ -216,7 +216,7 @@ All model choices are centralized in [`pythia/config.yaml`](pythia/config.yaml) 
 llm:
   models:                # THE single place to swap a model family
     gpt:          openai:gpt-6.1-sol
-    gpt_mini:     openai:gpt-6-luna
+    gpt_mini:     openai:gpt-6-luna        # grounding fallback; not in the ensemble
     claude:       anthropic:claude-opus-5-5
     gemini_pro:   google:gemini-4-argon
     gemini_flash: google:gemini-3.8-flash

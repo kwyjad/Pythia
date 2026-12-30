@@ -12,6 +12,7 @@ import { Term } from "../../../components/InfoTooltip";
 import type { Deck } from "../../../lib/decks";
 import type { RunSummaryResponse } from "../../../lib/types";
 import type { CycleItem, ForecastRow } from "../../../lib/overview_sections";
+import { PANEL_SIZE_WORD } from "../../../lib/public_names";
 import { experimentsFigure } from "../../../lib/overview_sections";
 import { renderSimpleMarkdown } from "../../../lib/simple_markdown";
 import DecksPanel from "./DecksPanel";
@@ -125,7 +126,7 @@ const STEPS: { title: string; text: ReactNode; href: string; linkText: string }[
     title: "Forecast",
     text: (
       <>
-        A <Term term="track1">full panel</Term> of five AI models forecasts the
+        A <Term term="track1">full panel</Term> of {PANEL_SIZE_WORD} AI models forecasts the
         flagged questions; a single model forecasts the others. Each gives the
         chance of each range of impact, month by month, for six months.
       </>

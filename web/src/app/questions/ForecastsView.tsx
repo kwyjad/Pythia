@@ -335,8 +335,8 @@ export default function ForecastsView({
               Track
               <InfoTooltip
                 label="Track"
-                plain="Questions where a break from the usual pattern looks possible go to a panel of five AI models (Track 1); the rest go to one model (Track 2)."
-                technical="Track 1: break-check level 1 or above, the full panel of five models. Track 2: questions rated serious by triage at break-check level 0, one model."
+                plain="Questions where a break from the usual pattern looks possible go to the full panel of AI models (Track 1); the rest go to one model (Track 2)."
+                technical="Track 1: break-check level 1 or above, the full panel of models. Track 2: questions rated serious by triage at break-check level 0, one model."
               />
             </span>
             <select className={selectClass} value={filters.track} onChange={(e) => update({ track: e.target.value as Filters["track"] })}>

@@ -704,6 +704,10 @@ ATTENTION_FIELDS = [
     # reference pool; how much weight the models carry, and in which pool.
     "primary_aggregate", "anchored_member_weight", "anchored_weight_group",
     "anchored_member_weights_json", "anchored_reference",
+    # 29 Dec 2026 (pythia/member_share.py): anchored_member_weight is the weight
+    # USED; these are the weight the models earned, the minimum share set by
+    # design, and whether that minimum decided the weight used.
+    "anchored_fitted_weight", "anchored_min_weight", "anchored_min_binding",
 ]
 
 
@@ -746,6 +750,10 @@ def _stamp_anchored_blend(con, run_id: str, rows: list[dict[str, Any]]) -> None:
         r["anchored_member_weight"] = weights.get(group)
         r["anchored_weight_group"] = group
         r["anchored_reference"] = block.get("reference")
+        if block.get("min_member_weight") is not None:
+            r["anchored_fitted_weight"] = (block.get("fitted_weights") or {}).get(group)
+            r["anchored_min_weight"] = block.get("min_member_weight")
+            r["anchored_min_binding"] = bool((block.get("min_binding") or {}).get(group))
 
 
 # ---------------------------------------------------------------------------
