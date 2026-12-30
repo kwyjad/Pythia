@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS interpretations (
     output_tokens INTEGER,
     created_at TIMESTAMP DEFAULT now(),
     is_test BOOLEAN DEFAULT FALSE,
-    outcome_hash TEXT
+    outcome_hash TEXT,
+    outcomes_json TEXT
 )
 """
 
@@ -62,6 +63,7 @@ def ensure_table(con) -> None:
         ("figures_json", "TEXT"),
         ("is_test", "BOOLEAN DEFAULT FALSE"),
         ("outcome_hash", "TEXT"),
+        ("outcomes_json", "TEXT"),
     ):
         if column not in existing:
             con.execute(f"ALTER TABLE interpretations ADD COLUMN {column} {decl}")
@@ -135,6 +137,7 @@ def save_interpretation(
     output_tokens: int | None,
     is_test: bool | None = None,
     outcome_hash: str | None = None,
+    outcomes: dict[str, Any] | None = None,
 ) -> tuple[str, int]:
     """Insert a new versioned row; returns (interpretation_id, version)."""
     ensure_table(con)
@@ -156,8 +159,8 @@ def save_interpretation(
              version, template_version, model_name, thinking_level,
              prompt_hash, pack_hash, content_json, content_md, figures_json,
              status, validation_json, cost_usd, input_tokens, output_tokens,
-             created_at, is_test, outcome_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_at, is_test, outcome_hash, outcomes_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             interpretation_id, kind, run_id, hs_run_id, scored_run_id,
@@ -170,6 +173,7 @@ def save_interpretation(
             json.dumps(validation, ensure_ascii=False, default=str) if validation is not None else None,
             cost_usd, input_tokens, output_tokens, now, bool(is_test),
             outcome_hash or None,
+            json.dumps(outcomes, separators=(",", ":")) if outcomes else None,
         ],
     )
     return interpretation_id, version

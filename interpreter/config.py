@@ -111,6 +111,17 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def rescore_min_share() -> float:
+    """The share of scored questions whose outcome must have changed, or become
+    known, before a cycle earns a second scored report.
+
+    10 per cent, from the seven scoring rounds of November and December 2026:
+    rounds that moved scores changed 17 per cent or more of the questions, and
+    those that changed 4 per cent or fewer moved no primary score at all.
+    """
+    return min(1.0, max(0.0, _env_float("PYTHIA_INTERPRETER_RESCORE_MIN_SHARE", 0.10)))
+
+
 # --------------------------------------------------------------------------
 # Selection thresholds (interpreter v3)
 #

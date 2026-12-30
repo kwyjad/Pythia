@@ -536,3 +536,101 @@ class TestScoredReportFollowsTheScores:
         revised = run_interpreter(db=str(db), kind="scored", pack_path=str(scored_bundle))
         assert revised["status"] == "ok" and revised["version"] == 2
         assert len(mock_model.calls) == 2
+
+
+class TestOneScoredReportACycle:
+    """A second scored report in a cycle needs enough outcomes to have moved
+    (interpreter/rescoring.py). On 11 December 2026 a second one was bought by
+    a write time alone."""
+
+    HEAD = ("question_id,horizon_m,model_name,score_type,value,resolved_value,source_snapshot_ym\n")
+
+    def _write(self, bundle: Path, outcomes: dict[str, str], stamp: str = "2026-12-11 16:00") -> None:
+        ids = [QID] + [f"KEN_FL_PA_2026-{i:02d}" for i in range(1, 20)]
+        rows = "".join(f"{q},1,ensemble_mean_v2,brier,0.4,{outcomes.get(q, '0')},{stamp}\n" for q in ids)
+        (bundle / "scores_flat.csv").write_text(self.HEAD + rows, encoding="utf-8")
+
+    def _run(self, db, bundle, **kw):
+        return run_interpreter(db=str(db), kind="scored", pack_path=str(bundle), **kw)
+
+    def _log(self, db):
+        con = duckdb.connect(str(db), read_only=True)
+        try:
+            return con.execute("SELECT decision, reason FROM cycle_budget_log ORDER BY created_at").fetchall()
+        finally:
+            con.close()
+
+    def test_a_write_time_buys_nothing(self, tmp_path, scored_bundle, mock_model):
+        db = tmp_path / "p.duckdb"
+        mock_model.response = json.dumps(_content("scored"))
+        self._write(scored_bundle, {})
+        assert self._run(db, scored_bundle)["version"] == 1
+        self._write(scored_bundle, {}, stamp="2026-12-11 18:45")
+        assert self._run(db, scored_bundle)["reason"] == "exists"
+        assert len(mock_model.calls) == 1
+        assert [d for d, _ in self._log(db)] == ["written", "skipped"]
+
+    def test_a_small_revision_is_recorded_and_told(self, tmp_path, scored_bundle, current_bundle, mock_model):
+        db = tmp_path / "p.duckdb"
+        mock_model.response = json.dumps(_content("scored"))
+        self._write(scored_bundle, {})
+        self._run(db, scored_bundle)
+        self._write(scored_bundle, {QID: "7"})  # 1 of 20, under 10 per cent
+        skipped = self._run(db, scored_bundle)
+        assert skipped["status"] == "skipped" and "1 of 20" in skipped["reason"]
+        assert len(mock_model.calls) == 1
+
+        mock_model.response = json.dumps(_content("combined"))
+        run_interpreter(db=str(db), kind="combined", pack_path=str(current_bundle))
+        combined_md = _rows(db)[-1][3]
+        assert "were revised for 1 of the 20 scored questions" in combined_md
+
+    def test_enough_changed_outcomes_earn_a_second(self, tmp_path, scored_bundle, mock_model, monkeypatch):
+        db = tmp_path / "p.duckdb"
+        mock_model.response = json.dumps(_content("scored"))
+        self._write(scored_bundle, {})
+        self._run(db, scored_bundle)
+        two = {QID: "7", "KEN_FL_PA_2026-01": "9"}  # 2 of 20
+        self._write(scored_bundle, two)
+        monkeypatch.setenv("PYTHIA_INTERPRETER_RESCORE_MIN_SHARE", "0.2")
+        assert self._run(db, scored_bundle)["status"] == "skipped"
+        monkeypatch.delenv("PYTHIA_INTERPRETER_RESCORE_MIN_SHARE")
+        assert self._run(db, scored_bundle)["version"] == 2
+
+    def test_a_new_cycle_writes_again(self, tmp_path, scored_bundle, mock_model):
+        db = tmp_path / "p.duckdb"
+        mock_model.response = json.dumps(_content("scored"))
+        self._write(scored_bundle, {})
+        self._run(db, scored_bundle)
+        con = duckdb.connect(str(db))
+        con.execute("UPDATE interpretations SET created_at = created_at - INTERVAL 40 DAY")
+        con.close()
+        self._write(scored_bundle, {QID: "7"})
+        assert self._run(db, scored_bundle)["version"] == 2
+
+    def test_asking_by_hand_always_writes(self, tmp_path, scored_bundle, mock_model):
+        db = tmp_path / "p.duckdb"
+        mock_model.response = json.dumps(_content("scored"))
+        self._write(scored_bundle, {})
+        self._run(db, scored_bundle)
+        assert self._run(db, scored_bundle, force=True)["version"] == 2
+        assert self._log(db)[-1][1] == "asked for by hand"
+
+
+def test_compare_counts_revised_and_newly_known_apart():
+    from interpreter.rescoring import compare
+
+    old = {"a": {"1": "5"}, "b": {"1": "0"}, "gone": {"1": "1"}}
+    new = {"a": {"1": "6"}, "b": {"1": "0", "2": "3"}, "c": {"1": "2"}, "d": {}}
+    got = compare(old, new)
+    assert (got["n_revised"], got["n_new_outcomes"]) == (2, 2)
+
+
+def test_a_dry_run_says_what_the_report_should_cost(tmp_path, scored_bundle):
+    from scripts.ci.report_estimate import sentence
+
+    got = run_interpreter(db=str(tmp_path / "p.duckdb"), kind="scored", pack_path=str(scored_bundle), dry_run=True)
+    assert got["estimated_usd"] > 0
+    assert "about USD" in sentence("x\n[interpreter] RESULT=" + json.dumps(got))
+    assert "USD 0" in sentence('RESULT={"status": "skipped", "reason": "exists"}')
+    assert "could not be estimated" in sentence("nothing here")

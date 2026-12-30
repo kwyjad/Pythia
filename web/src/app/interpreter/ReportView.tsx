@@ -192,6 +192,9 @@ export default function ReportView({
           {performance.plain_summary ? (
             <p className="text-sm text-fred-text">{performance.plain_summary}</p>
           ) : null}
+          {performance.revision_note ? (
+            <p className="text-sm italic text-fred-text">{performance.revision_note}</p>
+          ) : null}
           {performance.skill_statement ? (
             <p className="text-sm text-fred-text">{performance.skill_statement}</p>
           ) : null}

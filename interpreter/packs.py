@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from interpreter import gating, names, panels, render, selection
+from interpreter import gating, names, panels, render, rescoring, selection
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,8 +46,11 @@ class Pack:
     pack_hash: str = ""
     # Hash of the scored-outcome table alone (``scores_flat.csv``). The pack
     # hash covers every file, the manifest's build timestamp included, so it
-    # differs on every build and cannot say whether the SCORES changed.
+    # differs on every build and cannot say whether the SCORES changed. Write
+    # times are left out of it (interpreter/rescoring.py).
     outcome_hash: str = ""
+    # {question: {month ahead: outcome}} behind those scores.
+    outcomes: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _read_all(path: Path) -> dict[str, bytes]:
@@ -93,9 +96,7 @@ def load_pack(path: str | Path) -> Pack:
         (raw[n] for n in sorted(raw) if n.rsplit("/", 1)[-1] == "scores_flat.csv"),
         None,
     )
-    outcome_hash = (
-        hashlib.sha256(outcome_bytes).hexdigest()[:16] if outcome_bytes is not None else ""
-    )
+    score_rows = _csv_rows(outcome_bytes.decode("utf-8", errors="replace")) if outcome_bytes else []
 
     pack = Pack(
         kind=kind,
@@ -103,7 +104,8 @@ def load_pack(path: str | Path) -> Pack:
         manifest=manifest,
         files={},
         pack_hash=digest.hexdigest()[:16],
-        outcome_hash=outcome_hash,
+        outcome_hash=rescoring.scores_hash(score_rows),
+        outcomes=rescoring.question_outcomes(score_rows),
     )
 
     def _text(name: str) -> str | None:

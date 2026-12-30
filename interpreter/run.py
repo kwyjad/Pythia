@@ -37,7 +37,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from interpreter import config, packs, prompts, render, sentence_fix, store, validate
+from interpreter import config, packs, prompts, render, rescoring, sentence_fix, store, validate
 
 LOGGER = logging.getLogger(__name__)
 
@@ -305,6 +305,23 @@ def _repair_decision_points(
     return fixed
 
 
+def _estimate_usd(con, kind: str, model_ref: str, prompt_tokens: int) -> float | None:
+    """What this report should cost before it is asked for: the prompt at
+    today's price, and as many tokens written as the last report of its kind.
+    None when the model has no price."""
+    try:
+        from forecaster.providers import estimate_cost_usd
+
+        row = con.execute(
+            "SELECT output_tokens FROM interpretations WHERE kind = ? AND output_tokens > 0 "
+            "ORDER BY created_at DESC LIMIT 1", [kind]).fetchone()
+        usage = {"prompt_tokens": prompt_tokens, "completion_tokens": int(row[0]) if row else 15_000}
+        return round(float(estimate_cost_usd(model_ref.split(":", 1)[-1], usage)), 2) or None
+    except Exception as exc:  # noqa: BLE001 - an estimate never stops a report
+        LOGGER.warning("[interpreter] no cost estimate: %s", type(exc).__name__)
+        return None
+
+
 def _scored_run_probe(con) -> dict[str, Any]:
     """Is there anything to score yet, and which run carries it?
 
@@ -423,7 +440,26 @@ def run_interpreter(
                     kind, existing,
                 )
                 result.update({"reason": "exists", "version": existing})
+                if kind == "scored" and not dry_run:
+                    rescoring.record(con, {"write": False, "reason": "the scores are the ones already reported on"},
+                                     scored_run_id=scored_run_id)
                 return result
+            if kind == "scored":
+                # One scored report a cycle; a second only when enough
+                # outcomes moved to matter.
+                from pythia.test_mode import is_test_mode
+
+                choice = rescoring.decide(con, pack.outcomes, is_test=is_test_mode())
+                LOGGER.info("[interpreter] scored report %s: %s",
+                            "to be written" if choice["write"] else "skipped", choice["reason"])
+                if not dry_run:
+                    rescoring.record(con, choice, scored_run_id=scored_run_id)
+                if not choice["write"]:
+                    result.update({"reason": choice["reason"], "version": choice["version"]})
+                    return result
+
+        elif kind == "scored" and not dry_run:
+            rescoring.record(con, {"write": True, "reason": "asked for by hand"}, scored_run_id=scored_run_id)
 
         # --- Figures + Part B material ------------------------------------
         per_question = packs.question_figures(pack) if pack.kind == "current" else {}
@@ -437,6 +473,7 @@ def run_interpreter(
             # a hole where the scale of the run should be.
             global_figures.update(packs.run_summary_figures(pack))
         scored_section: str | None = None
+        revision_note: str | None = None
         scored_qids: set[str] = set()
         scored_probe = _scored_run_probe(con) if kind == "combined" else {}
         if kind == "combined":
@@ -456,6 +493,7 @@ def run_interpreter(
                 )
             if latest and latest.get("content"):
                 scored_section = json.dumps(latest["content"], indent=1, default=str)
+                revision_note = rescoring.revision_note(con, latest)
                 scored_qids = validate.scored_question_ids(latest["content"])
                 scored_run_id = scored_run_id or latest.get("scored_run_id")
                 # The stored map is {"global": {...}, "per_question": {...}} —
@@ -516,7 +554,9 @@ def run_interpreter(
                 out = Path(out_dir)
                 out.mkdir(parents=True, exist_ok=True)
                 (out / f"prompt_{kind}.txt").write_text(full_prompt, encoding="utf-8")
-            result.update({"reason": "dry_run", "prompt_tokens": _tokens(full_prompt)})
+            result.update({"reason": "dry_run", "prompt_tokens": _tokens(full_prompt),
+                           "estimated_usd": _estimate_usd(
+                               con, kind, _resolve_model_ref(model_override), _tokens(full_prompt))})
             return result
 
         # --- Model call ----------------------------------------------------
@@ -547,6 +587,7 @@ def run_interpreter(
             cost_usd=cost_usd, input_tokens=input_tokens,
             output_tokens=output_tokens,
             outcome_hash=(pack.outcome_hash or None) if kind == "scored" else None,
+            outcomes=pack.outcomes if kind == "scored" else None,
         )
 
         content = parse_model_json(response_text) if not error else None
@@ -750,6 +791,8 @@ def run_interpreter(
                 )
 
         status = "ok" if report.passed else "failed_validation"
+        if revision_note and isinstance(content.get("performance"), dict):
+            content["performance"]["revision_note"] = revision_note
 
         # --- Render (the report is still written on validation failure so it
         # can be inspected; the dashboard shows it behind a warning banner).

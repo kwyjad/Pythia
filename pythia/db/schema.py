@@ -2413,6 +2413,9 @@ def ensure_schema(con: Optional[duckdb.DuckDBPyConnection] = None) -> None:
                 # (interpreter/store.py): a changed score set earns a new
                 # version instead of being skipped as "already exists".
                 "outcome_hash": "TEXT",
+                # {question: {month: outcome}} the scored report was written
+                # from (interpreter/rescoring.py).
+                "outcomes_json": "TEXT",
             },
         )
 
