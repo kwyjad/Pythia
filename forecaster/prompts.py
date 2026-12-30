@@ -20,6 +20,7 @@ from pythia.buckets import labels_for, n_buckets_for
 
 from .config import CALIBRATION_PATH, ist_date
 from .hazard_prompts import get_hazard_reasoning_block
+from .hs_utils import triage_for_prompt
 
 LOG = logging.getLogger(__name__)
 
@@ -1577,7 +1578,7 @@ def build_research_prompt_v2(
     )
     parts.append(
         "HS triage (tier, triage_score, drivers, regime_shifts, data_quality):\n```json\n"
-        + _json_dumps_for_prompt(hs_triage_entry, indent=2)
+        + _json_dumps_for_prompt(triage_for_prompt(hs_triage_entry), indent=2)
         + "\n```"
     )
 
@@ -2987,7 +2988,7 @@ def build_spd_prompt_v2(
         f"{base_rate_note_in_data}"
         "HS triage output:\n"
         "```json\n"
-        f"{_json_dumps_for_prompt(hs_triage_entry, indent=2)}\n"
+        f"{_json_dumps_for_prompt(triage_for_prompt(hs_triage_entry), indent=2)}\n"
         "```\n\n"
         f"{research_section}"
         f"{rc_guidance}"
@@ -3223,7 +3224,7 @@ def build_scenario_prompt(
         "```\n\n"
         "HS triage summary:\n"
         "```json\n"
-        f"{_json_dumps_for_prompt(hs_triage_entry, indent=2)}\n"
+        f"{_json_dumps_for_prompt(triage_for_prompt(hs_triage_entry), indent=2)}\n"
         "```\n\n"
         "Optional HS scenario stub:\n"
         f"\"\"\"{scenario_text}\"\"\"\n\n"

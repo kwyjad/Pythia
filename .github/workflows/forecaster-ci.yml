@@ -457,6 +457,7 @@ jobs:
           # forecasts_raw.rc_guidance stamp; plus the read-only diagnostic.
           pytest -vv \
             forecaster/tests/test_rc_shift_guidance.py \
+            forecaster/tests/test_triage_placeholder_label.py \
             forecaster/tests/test_rc_shift_split.py \
             forecaster/tests/test_adversarial_arm.py \
             forecaster/tests/test_adversarial_ace_off.py \

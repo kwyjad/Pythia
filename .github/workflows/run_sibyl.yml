@@ -600,6 +600,7 @@ jobs:
         # by scripts/ci/tests/test_snapshot_prompt_artifact.py.
         env:
           PYTHIA_RC_SHIFT_GUIDANCE: "0"
+          PYTHIA_TRIAGE_PLACEHOLDER_LABEL: "1"
           PYTHIA_RC_SHIFT_SHARE: "0.5"
           PYTHIA_PRIOR_ANCHOR_SPD: "1"
           PYTHIA_PRIOR_ANCHOR_BLOCK_VERSION: "v2"
