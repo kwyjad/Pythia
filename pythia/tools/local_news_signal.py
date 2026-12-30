@@ -53,7 +53,7 @@ RECENCY_DAYS = 14
 MAX_RESULTS = 12
 BRAVE_COST_USD = 0.005
 DEFAULT_MAX_USD = 3.0
-PROMPT_VERSION = "local_news_v1"
+PROMPT_VERSION = "local_news_v2"
 
 #: The words searched in each language. English is not listed: the grounding
 #: search already reads English.
@@ -89,6 +89,44 @@ LANGS: Dict[str, Tuple[str, ...]] = {
     "TGO": ("fr",), "GIN": ("fr",), "SEN": ("fr",), "MRT": ("ar", "fr"), "TUN": ("ar", "fr"),
     "MAR": ("ar", "fr"), "JOR": ("ar",), "SAU": ("ar",), "AZE": ("ru",), "ARM": ("ru",), "GEO": ("ru",),
 }
+#: The country's name in each language it is searched in (Unicode CLDR, with the
+#: everyday form where CLDR's is not what a newspaper prints). The search service
+#: has no region for most of these countries, so the name is what keeps a search
+#: about Mali from answering with Sudan.
+_NAMES: Dict[str, Dict[str, str]] = {
+    "am": {"ETH": "ኢትዮጵያ"},
+    "ar": {"DZA": "الجزائر", "EGY": "مصر", "IRQ": "العراق", "ISR": "إسرائيل", "LBN": "لبنان", "LBY": "ليبيا",
+           "PSE": "فلسطين", "SDN": "السودان", "SOM": "الصومال", "SSD": "جنوب السودان", "SYR": "سوريا",
+           "TCD": "تشاد", "YEM": "اليمن", "MRT": "موريتانيا", "TUN": "تونس", "MAR": "المغرب",
+           "JOR": "الأردن", "SAU": "السعودية"},
+    "bn": {"BGD": "বাংলাদেশ"},
+    "es": {"COL": "Colombia", "MEX": "México", "VEN": "Venezuela", "ECU": "Ecuador", "PER": "Perú",
+           "HND": "Honduras", "GTM": "Guatemala", "SLV": "El Salvador", "NIC": "Nicaragua"},
+    "fa": {"AFG": "افغانستان", "IRN": "ایران"},
+    "fr": {"BFA": "Burkina Faso", "BDI": "Burundi", "CAF": "Centrafrique", "CMR": "Cameroun", "COD": "RDC Congo",
+           "COG": "Congo-Brazzaville", "CIV": "Côte d'Ivoire", "DZA": "Algérie", "HTI": "Haïti", "MLI": "Mali",
+           "NER": "Niger", "TCD": "Tchad", "BEN": "Bénin", "TGO": "Togo", "GIN": "Guinée", "SEN": "Sénégal",
+           "MRT": "Mauritanie", "TUN": "Tunisie", "MAR": "Maroc"},
+    "ha": {"NER": "Nijar", "NGA": "Najeriya"},
+    "he": {"ISR": "ישראל"},
+    "hi": {"IND": "भारत"},
+    "my": {"MMR": "မြန်မာ"},
+    "ps": {"AFG": "افغانستان"},
+    "pt": {"MOZ": "Moçambique", "BRA": "Brasil"},
+    "ru": {"UKR": "Украина", "RUS": "Россия", "AZE": "Азербайджан", "ARM": "Армения", "GEO": "Грузия"},
+    "so": {"SOM": "Soomaaliya"},
+    "sw": {"COD": "Congo DRC", "KEN": "Kenya", "TZA": "Tanzania"},
+    "tr": {"TUR": "Türkiye"},
+    "uk": {"UKR": "Україна"},
+    "ur": {"PAK": "پاکستان"},
+}
+
+
+def query_for(iso3: str, lang: str) -> str:
+    """The words searched: the country's name, then the words for fighting."""
+    return f"{_NAMES[lang][iso3]} {_WORDS[lang]}"
+
+
 #: ISO3 -> Brave's two-letter search region, for the countries above.
 def _iso2(iso3: str) -> Optional[str]:
     try:
@@ -300,11 +338,8 @@ def run(con, *, max_usd: float = DEFAULT_MAX_USD, search: Optional[SearchFn] = N
             if max_usd > 0 and spent >= max_usd:
                 out["stopped_by"] = f"spend cap USD {max_usd}"
                 break
-            words = _WORDS.get(lang)
-            if not words:
-                continue
             try:
-                results = search(words, lang, _iso2(iso))
+                results = search(query_for(iso, lang), lang, _iso2(iso))
             except Exception as exc:  # noqa: BLE001
                 why = str(exc) if isinstance(exc, SearchFailed) else type(exc).__name__
                 results, status = [], f"search_failed:{why}"
@@ -348,12 +383,14 @@ def probe(search: Optional[SearchFn] = None) -> int:
     from pythia.web_research import brave_circuit_breaker as breaker
 
     search, failed = search or default_search, 0
-    for lang, words in _WORDS.items():
+    for lang in _WORDS:
         iso = next(i for i, langs in LANGS.items() if lang in langs)
         breaker.reset()  # one refusal must not hide the next answer
         try:
-            got = search(words, lang, _iso2(iso))
-            print(f"{lang} {iso}: {len(got)} results; {(got[0]['title'] if got else '')[:80]}")
+            got = search(query_for(iso, lang), lang, _iso2(iso))
+            name = _norm(_NAMES[lang][iso]).split()[0]
+            named = sum(name in _norm(f"{r['title']} {r['snippet']}") for r in got)
+            print(f"{lang} {iso}: {len(got)} results, {named} naming the country; {(got[0]['title'] if got else '')[:80]}")
         except Exception as exc:  # noqa: BLE001
             failed += 1
             print(f"::error title=Local news probe::{lang} {iso}: {type(exc).__name__} {exc}")

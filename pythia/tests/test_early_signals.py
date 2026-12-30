@@ -380,3 +380,14 @@ def test_an_unreadable_key_status_does_not_stop_the_fetch(monkeypatch):
     pacer = es.FirmsPacer(key="K", get=lambda u, t: (503, "busy"))
     pacer.before_request()
     assert pacer.status_unreadable == 1 and pacer.waited_sec == 0
+
+
+def test_local_news_every_search_names_its_country():
+    """Most of these countries have no search region, so a query without the
+    name reads the whole world's news in that language."""
+    from pythia.tools import local_news_signal as ln
+
+    for iso, langs in ln.LANGS.items():
+        for lang in langs:
+            q = ln.query_for(iso, lang)
+            assert q.startswith(ln._NAMES[lang][iso]) and q.endswith(ln._WORDS[lang])
