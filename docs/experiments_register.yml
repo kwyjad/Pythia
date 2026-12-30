@@ -1533,8 +1533,8 @@ experiments:
       review_by: "2027-12-15"
       proposed: true
       note: >-
-        No history exists: the search runs only from the 13 December 2026 run,
-        and only for 15 countries a month, so 60 resolved country-months take
+        No history exists: the search runs only from the 13 January 2027 run
+        (on 13 December every search was refused and nothing was read), and only for 15 countries a month, so 60 resolved country-months take
         about five months and a verdict on rare rises far longer. Judged in
         its own report; nothing reads it until then. Capped at USD 3 a run.
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}

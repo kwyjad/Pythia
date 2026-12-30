@@ -717,7 +717,7 @@ places ACLED recorded fighting.
 | OCHA flash updates (`rw_ocha_flash`) | same span, 1,114 country-days, 44 countries | same | same |
 | IOM emergency tracking (`rw_iom_ett`) | same span, 1,809 country-days, 24 countries | same | same; people displaced inside the reports are not read |
 | FIRMS fire detections | no history (`firms_cell_month` empty) | about 3 hours (near real time) | NASA open data, needs `FIRMS_MAP_KEY` |
-| local-language news | none yet; first run 13 December 2026 | the run day | Brave results; only quotes found in a result count; left out of the release |
+| local-language news | none yet; the run of 13 December 2026 read nothing (every search was refused), so the record starts on 13 January 2027 | the run day | Brave results; only quotes found in a result count; a refused search is stored as unread; left out of the release |
 **A fault found on the way, and fixed.** The fetch log stores one span per
 calendar year, and the coverage test asked a single span to hold the whole window.
 A window that crosses 1 January needs two, so only forecasts whose level month

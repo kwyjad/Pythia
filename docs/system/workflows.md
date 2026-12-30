@@ -45,6 +45,7 @@ How this part of Fred works. Moved word for word from `CLAUDE.md` at commit `9f0
 | `archive_to_drive.yml` | Permanent copy of each chain in Google Drive: full cycle zip, loose summaries, `scored_bundle/`, `resolver_review/` and `forecast_review/` folders, verified zstd DB snapshot (forecast chain), snapshot thinning, Drive space check (see "Drive archive") | Dispatched by Publish + manual + weekly backfill Mon 05:23 UTC |
 | `purge_hs_run.yml` | Delete an HS run | Manual |
 | `purge_plaintext_canonical.yml` | Delete every `pythia-resolver-db`, `-staged` and `-reset` artifact created before a given SEALED run (refuses a run with no `pythia-resolver-db-sealed` marker); dry run unless `apply` | Manual, once, after two sealed generations exist |
+| `probe_local_news.yml` | One Brave search in each language the local news signal uses, red when the service refuses any (no model, no DB; about USD 0.09) | Pull requests that change the request code + manual |
 | `probe_montandon.yml` | Montandon STAC evaluation spike (read-only; NOT in the DB concurrency group) | Manual |
 | `probe_inform_warning.yml` | INFORM Warning data-route probe (read-only; no DB; NOT in the DB concurrency group) | Manual |
 | `probe_idmc_conflict.yml` | IDMC conflict displacement probe: roles, spans, the settle curve of recommended figures, the largest months, the series under the ingest rules, and (Oct 2026) the span distribution of held-out records per country (in one quarter, in a six-month window, people per span bucket) (read-only; no DB) | Manual + PR (its own paths) |
