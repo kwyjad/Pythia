@@ -18,7 +18,7 @@ from pythia.db.schema import connect
 from pythia.run_questions import link_overlay
 from pythia.test_mode import is_test_mode
 
-from .hs_utils import load_hs_triage_entry
+from .hs_utils import load_hs_triage_entry, mark_rule_selection
 from .llm_logging import log_forecaster_llm_call
 from .prompts import build_scenario_prompt
 from .self_search import (
@@ -198,7 +198,7 @@ async def _run_scenario_for_question(
             "forecaster_rationale": rationale_text,
         },
         ensemble_spd=spd_summary,
-        hs_triage_entry=triage or {},
+        hs_triage_entry=mark_rule_selection(triage, hs_run_id, qid) or {},
     )
 
     from forecaster.providers import call_chat_ms, ModelSpec, _provider_display_name  # local import to avoid cycles

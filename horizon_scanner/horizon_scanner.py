@@ -927,6 +927,8 @@ def tier_from_score(score: float) -> str:
 
 
 RC_PROMOTED_TIER = "rc_promoted"
+# Conflict once its triage call is left to the standing-crisis rule.
+RULE_ONLY_TIER = "rule_only"
 
 
 def _stored_tier(hdata: dict, data_quality: dict, score: float) -> str:
@@ -943,6 +945,8 @@ def _stored_tier(hdata: dict, data_quality: dict, score: float) -> str:
         status = str(data_quality.get("status") or "")
     if (hdata or {}).get("tier") == RC_PROMOTED_TIER or status == RC_PROMOTED_TIER:
         return RC_PROMOTED_TIER
+    if status == RULE_ONLY_TIER:
+        return RULE_ONLY_TIER
     return tier_from_score(score)
 
 
@@ -1521,6 +1525,21 @@ def _load_country_list(
     return resolved, skipped_entries, raw_countries
 
 
+def _triage_shadow_stage_end(stage: str, run_id: str) -> None:
+    """The flood and cyclone wording shadow (horizon_scanner/triage_shadow.py)."""
+
+    try:
+        from horizon_scanner import hs_batch, triage_shadow
+
+        if stage == "hs_rc_collect":
+            triage_shadow.submit(run_id, stage)
+        elif stage == "hs_finalize":
+            with hs_batch._DB_LOCK:
+                triage_shadow.collect(hs_batch.batch_con(), hs_batch.pipeline_id() or run_id, run_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Triage shadow stage work failed (%s): %s", stage, exc)
+
+
 def _rc_shadow_stage_end(stage: str, run_id: str) -> None:
     """The RC shadow arm's per-stage work (horizon_scanner/rc_shadow.py)."""
 
@@ -1878,6 +1897,7 @@ def main(
         # batches, collect what has finished, wait (bounded) for sync-path
         # shadow calls. Never raises; touches nothing production reads.
         _rc_shadow_stage_end(stage, run_id)
+        _triage_shadow_stage_end(stage, run_id)
         # Checkpoint the staged batch/stage-state writes before the workflow
         # uploads the DB (the artifact excludes the .wal file).
         if hs_batch.staged():

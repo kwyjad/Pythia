@@ -20,7 +20,7 @@ import duckdb
 from pythia.db.schema import ensure_schema
 from pythia.run_questions import backfill_run_questions, record_run_question
 from pythia.test_mode import is_test_mode
-from pythia.tools import ace_pa_eligibility, phase3_eligibility
+from pythia.tools import ace_pa_eligibility, phase3_eligibility, standing_crisis
 from pythia.tools.question_repairs import repair_questions_pointing_at_test_scans  # noqa: F401  re-exported
 
 
@@ -33,9 +33,12 @@ class TriagedHazard:
     iso3: str
     hazard_code: str
     tier: str
-    triage_score: float
+    triage_score: Optional[float]
     need_full_spd: bool
     track: Optional[int] = None
+    # Set when a standing-crisis rule asked for the question and triage did not.
+    rule: Optional[str] = None
+    why: Optional[str] = None
 
 
 SUPPORTED_HAZARD_METRICS: Dict[str, List[str]] = {
@@ -400,6 +403,57 @@ def _load_triage_rows(
     return triaged
 
 
+def _apply_standing_crisis_rules(
+    con: duckdb.DuckDBPyConnection, run_id: str, triaged: List[TriagedHazard], window_start: str,
+    *, is_test: bool,
+) -> List[TriagedHazard]:
+    """The hazards the standing-crisis rules add to this run (Track 2).
+
+    Only for countries the run scanned, and only where the scan did not
+    already ask. A rule's food question is the Phase 3+ one alone. Records the
+    decision in ``standing_crisis_rules``. Never raises: an empty list leaves
+    the run as triage left it, with a warning.
+    """
+    if not standing_crisis.active(window_start):
+        return []
+    try:
+        scanned = set(standing_crisis.scanned_countries(con, run_id))
+        rules = standing_crisis.select(con, window_start)
+        have = {(th.iso3, th.hazard_code) for th in triaged}
+        added: List[TriagedHazard] = []
+        already: List[str] = []
+        named: set = set()
+        for rule, res in rules.items():
+            hazard = "DR" if rule == standing_crisis.FOOD else rule
+            for iso3 in sorted(set(res["qualifying"]) & scanned):
+                named.add((iso3, hazard))
+                if (iso3, hazard) in have:
+                    already.append(f"{iso3}_{rule}")
+                    continue
+                added.append(TriagedHazard(
+                    iso3=iso3, hazard_code=hazard, tier=standing_crisis.TIER, triage_score=None,
+                    need_full_spd=True, track=2, rule=rule, why=res["qualifying"][iso3]["why"]))
+    except Exception as exc:  # noqa: BLE001 - question creation goes on without the rules
+        print(f"::warning title=Standing-crisis rules failed::{type(exc).__name__}: {exc}")
+        return []
+    try:
+        standing_crisis.record(
+            con, rules, hs_run_id=run_id, window_start=window_start,
+            added=[f"{t.iso3}_{t.rule}" for t in added], already_asked=already,
+            model_only=[f"{i}_{h}" for i, h in have - named], is_test=is_test)
+    except Exception as exc:  # noqa: BLE001 - the record must never stop question creation
+        print(f"::warning title=Standing-crisis rules not recorded::{exc}")
+    return added
+
+
+def _question_meta(th: TriagedHazard, run_id: str) -> Dict[str, Any]:
+    if th.rule:
+        return {"source": standing_crisis.TIER, "hs_run_id": run_id, "tier": th.tier,
+                "triage_score": None, "rule": th.rule, "selected_because": th.why}
+    return {"source": "hs_triage", "hs_run_id": run_id, "tier": th.tier,
+            "triage_score": th.triage_score}
+
+
 def _write_routing_diagnostic(report: Dict[str, Any], run_id: str) -> None:
     """Write the ACE routing diagnostic (target and actual Track 1 counts, the
     countries that kept their flag track) to ``diagnostics/ace_routing__<run>.json``
@@ -604,17 +658,18 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
             print("create_questions_from_triage: no hs_run_id found; nothing to do.")
             return 0
 
+        _is_test = is_test_mode()
+        today = date.today()
+        epoch_label, target_month, opening, closing = _compute_target_and_window(today)
+
         triaged = _load_triage_rows(con, run_id)
+        triaged += _apply_standing_crisis_rules(con, run_id, triaged, epoch_label, is_test=_is_test)
         if not triaged:
             print(f"create_questions_from_triage: no eligible hs_triage rows for run_id={run_id}.")
             return 0
 
-        _is_test = is_test_mode()
-
         inserted = 0
         updated = 0
-        today = date.today()
-        epoch_label, target_month, opening, closing = _compute_target_and_window(today)
 
         # ACE/PA only for a regular IDMC reporter (owner decision 2026-10-08;
         # pythia/tools/ace_pa_eligibility.py). Existing questions are left
@@ -656,13 +711,7 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
         for th in triaged:
             metrics = _metrics_for_hazard(th.hazard_code)
             if th.hazard_code == "ACE":
-                conflict_meta = {
-                    "source": "hs_triage",
-                    "hs_run_id": run_id,
-                    "tier": th.tier,
-                    "triage_score": th.triage_score,
-                    "hazard_family": "conflict",
-                }
+                conflict_meta = {**_question_meta(th, run_id), "hazard_family": "conflict"}
                 if _upsert_question(
                     con,
                     question_id=f"{th.iso3}_ACE_FATALITIES_{epoch_label}",
@@ -712,6 +761,8 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
                     updated += 1
                 continue
 
+            if th.rule == standing_crisis.FOOD:
+                metrics = ["PA"]  # the Phase 3+ question, without the drought-alert one
             for mt in metrics:
                 if th.hazard_code == "DR" and mt == "PA":
                     if not _is_food_security_country(th.iso3, con):
@@ -746,12 +797,7 @@ def create_questions_from_triage(db_url: str, hs_run_id: Optional[str] = None) -
                         th.iso3, th.hazard_code, mt, opening, closing
                     )
 
-                meta = {
-                    "source": "hs_triage",
-                    "hs_run_id": run_id,
-                    "tier": th.tier,
-                    "triage_score": th.triage_score,
-                }
+                meta = _question_meta(th, run_id)
 
                 if _upsert_question(
                     con,

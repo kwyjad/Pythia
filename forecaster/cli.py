@@ -64,7 +64,7 @@ from pythia.test_mode import is_test_mode
 from pythia.run_questions import stamp_forecaster_run
 from pythia.run_questions import table_exists as run_questions_table_exists
 from pythia.web_research import fetch_evidence_pack
-from forecaster.hs_utils import load_hs_triage_entry
+from forecaster.hs_utils import load_hs_triage_entry, mark_rule_selection, rule_selection
 from forecaster.self_search import (
     append_evidence_to_prompt,
     append_retriever_evidence_to_prompt,
@@ -3287,7 +3287,11 @@ def _question_needs_spd(run_id: str, question_row: duckdb.Row) -> bool:
     triage = load_hs_triage_entry(hs_run_id, iso3, hazard_code)
     if not triage:
         return True
-    return bool(triage.get("need_full_spd", False))
+    if triage.get("need_full_spd", False):
+        return True
+    # A question a rule asked for sits on a hazard triage turned down; without
+    # this the forecaster would skip it and leave no trace.
+    return rule_selection(hs_run_id, question_row.get("question_id") or "") is not None
 
 
 def _should_run_research(run_id: str, question_row: duckdb.Row) -> bool:
@@ -5783,6 +5787,7 @@ async def _run_binary_forecast_for_question(
         resolution_source = _infer_resolution_source(hz, metric)
         hs_run_id = rec.get("hs_run_id") or run_id
         hs_entry = load_hs_triage_entry(hs_run_id, iso3, hz)
+        hs_entry = mark_rule_selection(hs_entry, hs_run_id, qid)
         structured_data = _load_structured_data(iso3, hz, hs_run_id=hs_run_id)
         rc_level = _binary_rc_level(hs_entry)
 
@@ -6140,6 +6145,7 @@ async def _run_track2_spd_for_question(run_id: str, question_row: Any) -> None:
         resolution_source = _infer_resolution_source(hz, metric)
         hs_run_id = rec.get("hs_run_id") or run_id
         hs_entry = load_hs_triage_entry(hs_run_id, iso3, hz)
+        hs_entry = mark_rule_selection(hs_entry, hs_run_id, qid)
         history_summary = _build_history_summary(iso3, hz, metric)
         research_json = _load_research_json(run_id, qid)
         if not isinstance(research_json, dict):
@@ -6331,6 +6337,7 @@ async def _run_spd_for_question(run_id: str, question_row: Any) -> None:
 
         hs_run_id = rec.get("hs_run_id") or run_id
         hs_entry = load_hs_triage_entry(hs_run_id, iso3, hz)
+        hs_entry = mark_rule_selection(hs_entry, hs_run_id, qid)
         history_summary = _build_history_summary(iso3, hz, metric)
         research_json = _load_research_json(run_id, qid)
         if not isinstance(research_json, dict):

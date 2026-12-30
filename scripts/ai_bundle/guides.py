@@ -579,6 +579,19 @@ month before the epoch; a GDACS Orange or Red FL/DR/TC event occurred; or IPC
 Phase 3+ rose a bucket. With the value, the source, and the HS tier, triage
 score and RC level recorded for the cell, or `not assessed`.
 
+**`triage_scorecard.csv`** — one row per production scan, measure and country
+where a large outcome fell in a settled month of the window: 100+ conflict
+deaths in a month, 50,000+ displaced by conflict, 50,000+ affected by floods
+or by cyclones, an orange or red flood or cyclone alert, a drought alert that
+was not already running, 1,000,000+ in Phase 3+. `asked` and `asked_by` (flag,
+triage or rule) say what the scan did; `rule_names_it` says whether the
+standing-crisis rules alone would have asked, `recomputed today` meaning from
+today's figures, revisions included. A lasting crisis has a row in every scan.
+**`triage_scorecard_summary.csv`** counts them; `verdict` says "too few to
+judge" below ten different countries, and names a source that could not be
+read, which is not the same as no outcome. The rules' limits were set after
+the 2026 scans, so those scans do not test them.
+
 **`experiments.csv`** — for each flag holding more than one value
 (`lineup_id`, `base_rate_block_version`, `rc_guidance`, `advice_arm`,
 `rc_shift_arm`, `adversarial_arm`, `recalibration_mode`,

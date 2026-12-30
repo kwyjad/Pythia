@@ -341,6 +341,25 @@ forecaster:
       # written and scored; do not add the override back on the monthly rule's
       # say-so (pythia/tools/anchored_events.OWNER_CANCELLED).
 
+# Date gates of the triage changes (owner decision 30 December 2026;
+# pythia/triage_settings.py). A run whose window opens in the month named, or
+# later, is on the new side: the February 2027 scan opens the 2027-03 window.
+# PYTHIA_TRIAGE_<NAME> overrides; "off" disables.
+triage:
+  # Figures in the database put large standing crises on the question list,
+  # whatever the triage score, the season or the search budget
+  # (pythia/tools/standing_crisis.py).
+  standing_crisis_from: "2027-03"
+  # The conflict triage call stops, after one scan beside the rule. The
+  # regime-change flag still runs on conflict. The call stays on in any run
+  # where the rule cannot read its source.
+  conflict_call_off_from: "2027-04"
+  # New flood and cyclone wording that scores the window: beside the old for
+  # one scan, then in its place if the shadow answered well enough
+  # (horizon_scanner/triage_shadow.py).
+  seasonal_anchors_shadow_from: "2027-03"
+  seasonal_anchors_live_from: "2027-04"
+
 api:
   host: "0.0.0.0"
   port: 8080

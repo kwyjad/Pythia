@@ -170,6 +170,7 @@ OLD_MONTHS = 6
 
 _FAMILY_PART = {
     "hs_rc": "scan", "hs_triage": "scan", "hs_rc_shadow": "second_reader",
+    "hs_triage_shadow": "scan",
     "spd_v2": "ensemble", "track2_spd": "ensemble", "binary_v2": "ensemble", "spd_lane": "lanes",
 }
 
@@ -213,6 +214,8 @@ def classify(call: Mapping[str, Any], lane_pools: Mapping[str, str] = {}) -> str
         if call.get("is_control"):
             return "sibyl_controls"
         return "sibyl_shadow" if model.startswith("gpt") else "sibyl_picks"
+    if ctype == "triage_shadow":  # one scan's comparison (February 2027), about USD 1.40
+        return "scan"
     if call.get("is_shadow") or ctype == "rc_shadow":
         return "second_reader"
     if phase.startswith("hs") or "triage" in phase:
