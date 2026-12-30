@@ -121,6 +121,14 @@ def test_track1_flags_on_writes_lanes_and_anchored_and_leaves_aggregates(tmp_pat
         # The ref_pool_v2 shadow is written beside it, and only with the flag on.
         assert len(_vec(con, "fc_on", qid, "ensemble_anchored_v2")) == 42
         assert not _vec(con, "fc_off", qid, "ensemble_anchored_v2")
+        # The published pool, and only it, carries the twin on the fitted
+        # weight alone (pythia/member_share.py).
+        assert len(_vec(con, "fc_on", qid, "ensemble_anchored_v2_earned")) == 42
+        assert not _vec(con, "fc_on", qid, "ensemble_anchored_v1_earned")
+        stored = json.loads(con.execute(
+            "SELECT ANY_VALUE(spd_json) FROM forecasts_raw WHERE run_id = 'fc_on' "
+            "AND model_name = 'ensemble_anchored_v2'").fetchone()[0])
+        assert stored["anchored"]["min_member_weight"] == 0.25 and "earned" not in stored
         # Lane llm_calls are their own call type, never counted as spd_v2 members.
         assert con.execute(
             "SELECT COUNT(*) FROM llm_calls WHERE run_id = 'fc_on' AND call_type LIKE 'spd_lane_%'"

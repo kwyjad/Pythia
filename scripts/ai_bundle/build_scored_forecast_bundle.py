@@ -34,6 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Mapping
 
+from pythia.forecast_names import AGGREGATE_NAMES
 from scripts.ai_bundle import error_attribution as _err
 from scripts.ai_bundle import monthly_report_inputs as _mri
 from scripts.ai_bundle import provenance as _prov
@@ -58,14 +59,9 @@ from pythia.tools.scoring_class import has_scoring_class, scored_only_sql
 
 LOGGER = logging.getLogger(__name__)
 
-AGGREGATE_MODEL_NAMES = {
-    "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl",
-    # Dec 2026: the anchored aggregates (pythia.forecast_names).
-    "ensemble_anchored_v1", "track2_anchored_v1",
-    "ensemble_anchored_v1_backfill", "track2_anchored_v1_backfill",
-    "ensemble_anchored_v2", "track2_anchored_v2",
-    "ensemble_anchored_v2_backfill", "track2_anchored_v2_backfill",
-}
+#: One list (pythia/forecast_names.py). The literal copy here missed the event
+#: and Phase 3+ aggregates of prompt 11, which then read as members.
+AGGREGATE_MODEL_NAMES = set(AGGREGATE_NAMES) - {"ensemble"}
 # Ranking preference for case-study selection (mirrors the dashboard's
 # STANDARD_MODEL_PREFERENCE, mean-first because binary scores only exist
 # under the mean ensemble).
@@ -1376,6 +1372,9 @@ _SHARPNESS_REFERENCES = (
     "track2_anchored_v2",
     "ensemble_anchored_v2_backfill",
     "track2_anchored_v2_backfill",
+    # Published blends on the fitted member weight alone (pythia/member_share.py).
+    "ensemble_anchored_v2_earned",
+    "track2_anchored_v2_earned",
 )
 
 

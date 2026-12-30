@@ -31,4 +31,8 @@ def load() -> Dict[str, Any]:
         data = yaml.safe_load(fh) or {}
     if not isinstance(data, dict):
         return {}
+    # A share outside 0 to 1 must stop the process, not reach a forecast.
+    from pythia.member_share import validate_config
+
+    validate_config(data)
     return data

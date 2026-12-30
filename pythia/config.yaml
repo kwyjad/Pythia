@@ -76,7 +76,7 @@ llm:
   # ==========================================================================
   models:
     gpt:          openai:gpt-6.1-sol              # OpenAI frontier (Dec 2026; was gpt-6-sol)
-    gpt_mini:     openai:gpt-6-luna               # OpenAI small
+    gpt_mini:     openai:gpt-6-luna               # OpenAI small (grounding fallback, preflight; left the ensemble 29 Dec 2026)
     claude:       anthropic:claude-opus-5-5       # Anthropic frontier (ensemble + interpreter; Sibyl pins its own default)
     gemini_pro:   google:gemini-4-argon           # Google frontier (Dec 2026; was gemini-3.1-pro-preview)
     gemini_flash: google:gemini-3.8-flash         # Google fast (thinking) — HS triage/RC, Track 2, scenarios (Dec 2026; was gemini-3.6-flash)
@@ -165,11 +165,12 @@ llm:
           temperature: 0.2
           thinking: low
 
-        # GPT-6 Luna: smaller reasoning model — medium effort, stated
-        # explicitly although it is GPT-6's default, so a later default change
-        # cannot move it silently.
-        - model: gpt_mini
-          thinking: medium           # maps to reasoning_effort=medium
+        # GPT-6 Luna left the ensemble on 29 December 2026 (owner decision).
+        # Dropping the Luna family improved the plain member mean by 0.0028
+        # RPS (90% interval 0.0018 to 0.0037) on 426 question-months where all
+        # five members answered. The gpt_mini alias stays: the grounding
+        # fallback and the provider preflight use it, and its history must
+        # still read.
 
       # Role -> model assignments. Values are registry aliases (preferred) or
       # explicit "provider:model_id" refs. Env vars still win where noted.
@@ -277,6 +278,17 @@ forecaster:
     shrink_target:
       track1: 0.0
       track2: 0.25
+  # The smallest share the models carry in a PUBLISHED blended figure
+  # (pythia/member_share.py; owner decision 29 December 2026: the purpose of
+  # Fred is to use the models). The share used is max(fitted weight, minimum)
+  # per horizon group, for whichever anchored aggregate primary_aggregate below
+  # publishes for the question's window. It costs about 7% of RPS on past
+  # Track 1 conflict questions, which the owner accepted; the unpublished
+  # *_earned aggregates measure it each month. Optional entries keyed
+  # "HAZARD/METRIC/TRACK" override the default; PYTHIA_MIN_MEMBER_WEIGHT wins
+  # over both; 0 restores the fitted weights. Outside 0 to 1 fails at load.
+  min_member_weight:
+    default: 0.25
   # The escalation layer (prompt 9, pythia/escalation_flags.py). Each flag is
   # read env first (PYTHIA_ESCALATION_<NAME>), then here, then off. Here as
   # well as in the two production workflows because the Interpreter, the
@@ -312,16 +324,17 @@ forecaster:
       # opens in 2027-02, i.e. the 13 January 2027 run. Phase 3+ Track 2,
       # drought events and cyclone events did not pass and are unchanged.
       "DR/PHASE3PLUS_IN_NEED/1": {model: "ensemble_anchored_p3_v1", from: "2027-02"}
-      # Prompt 12 (Dec 2026): Part E re-read the Phase 3+ switch with each
-      # projection available only from when it was published or stored; every
-      # resolved pair is at horizons 1-3, where the result is unchanged
-      # (-0.0071 [-0.0131, -0.0004], 41 pairs), so it stays. Part D changed the
-      # rule's first half to "the reference is NOT WORSE than climatology on
-      # its test period"; cyclone events on Track 1 then switch: the anchored
-      # aggregate (weights 0, i.e. the reference) beat BayesMC by Brier
-      # -0.0457 [-0.0760, -0.0173] on 94 pairs read as of each forecast date,
-      # and the reference's interval against climatology includes zero.
-      "TC/EVENT_OCCURRENCE/1": {model: "ensemble_anchored_bin_v1", from: "2027-02"}
+      # Prompt 12 Part E re-read this switch with each projection available
+      # only from when it was published or stored: unchanged, so it stays.
+      #
+      # TC/EVENT_OCCURRENCE/1 -> ensemble_anchored_bin_v1 from 2027-02 was
+      # added on 8 December 2026 and CANCELLED by the owner on 29 December 2026,
+      # before its first run: its fitted member weights were 0, so it would have
+      # published a reference with no model in it, and the purpose of Fred is to
+      # use the models. Published Track 1 cyclone events stay on the default
+      # chain (ensemble_mean_v2). The aggregate and __ext_tc_event_ref are still
+      # written and scored; do not add the override back on the monthly rule's
+      # say-so (pythia/tools/anchored_events.OWNER_CANCELLED).
 
 api:
   host: "0.0.0.0"

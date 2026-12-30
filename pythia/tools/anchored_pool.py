@@ -32,7 +32,15 @@ Track 1 member mean is recomputed from the member rows, each member's
 ``<model>__raw`` row where one exists (so a recalibration factor is never
 fitted on its own output), with equal weights: no calibration weight has been
 in force for this group (it is below the 20-question floor), and none is
-stored per forecast. Track 2 has one model, ``track2_flash``.
+stored per forecast. Since 29 December 2026 the mean is taken over the
+families in the present ensemble, for past runs too (``panel_families``).
+Track 2 has one model, ``track2_flash``.
+
+Since the same date a PUBLISHED anchored aggregate uses ``max(w_h, minimum)``
+(``pythia/member_share.py``, ``forecaster.min_member_weight``, 0.25), applied
+only where the live forecast reads its weights, and is written with an
+unpublished twin, ``<name>_earned``, that uses the fitted weight alone. The fit,
+the stored weights and the backfill never see the minimum.
 
 ``backfill`` writes ``ensemble_anchored_v1_backfill`` / ``track2_anchored_v1_backfill``
 for every past production run with stored member rows, each from the run's
@@ -54,6 +62,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from pythia import member_share
 from pythia.forecast_names import (
     ANCHORED_T1,
     ANCHORED_T2,
@@ -356,8 +365,12 @@ def anchored_for_question(
                 label_for_h[h] = label
         ref = reference_pool_by_horizon(con, iso3, window, known, pool=pool)
         details = load_weight_details(con, track, pool=pool)
-        weights = {g: d["w"] for g, d in details.items()}
-        mixed, missing = anchored_vectors(by_h, ref, weights)
+        # The floor on the models' share applies to the published aggregate
+        # only, and only here, where the live forecast reads its weights.
+        share = member_share.apply(
+            aggregate_name(track, pool), {g: d["w"] for g, d in details.items()},
+            hazard=HAZARD, metric=METRIC, track=track, window=window)
+        mixed, missing = anchored_vectors(by_h, ref, share.used)
         if missing or not mixed:
             # Whole question or nothing (Dec 2026): since the 13 December 2026
             # run the anchored aggregate is the published conflict forecast,
@@ -368,17 +381,24 @@ def anchored_for_question(
                      "question falls back to the default chain", question.get("question_id"),
                      missing or sorted(by_h))
             return None
-        return {
-            "spds": {label_for_h[h]: {"probs": v} for h, v in mixed.items()},
-            "anchored": {
-                "weights": weights,
-                "weight_sources": {g: d["source"] for g, d in details.items()},
-                "missing_horizons": missing,
-                "known_at": str(known),
-                "reference": REFERENCE_LABEL.get(str(pool), REFERENCE_LABEL["v1"]),
-                "pool_version": str(pool),
-            },
+        common = {
+            "weight_sources": {g: d["source"] for g, d in details.items()},
+            "missing_horizons": missing,
+            "known_at": str(known),
+            "reference": REFERENCE_LABEL.get(str(pool), REFERENCE_LABEL["v1"]),
+            "pool_version": str(pool),
         }
+        out: Dict[str, Any] = {
+            "spds": {label_for_h[h]: {"probs": v} for h, v in mixed.items()},
+            "anchored": {**share.payload(), **common},
+        }
+        if share.writes_twin:
+            twin, _ = anchored_vectors(by_h, ref, share.fitted)
+            out["earned"] = {
+                "spds": {label_for_h[h]: {"probs": v} for h, v in twin.items()},
+                "anchored": {"weights": share.fitted, **common},
+            }
+        return out
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[anchored] skipped %s: %s", question.get("question_id"), exc)
         return None
@@ -540,7 +560,8 @@ def target_comparison(con, *, new_targets: Optional[Mapping[int, float]] = None,
             if samples_by_track is not None:
                 samples = list(samples_by_track.get(track) or [])
             else:
-                samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL)
+                samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL,
+                                       panel=panel_families())
                 samples, _pop = routing_population(samples)
             old = loo_per_sample(samples, old_target)
             new = loo_per_sample(samples, new_t)
@@ -611,8 +632,34 @@ def _partial_input(forecast_date: date) -> Optional[bool]:
         return False if forecast_date >= date(2026, 9, 30) else None
 
 
-def _member_vectors_t1(rows: Iterable[Tuple[str, int, int, float]], k: int) -> Dict[int, List[float]]:
-    """Equal-weight mean of member vectors per horizon, ``<model>__raw`` preferred."""
+def panel_families() -> Optional[frozenset]:
+    """The model families (and unregistered ids) voting in the present
+    ensemble; None when the config cannot be read, which keeps every member."""
+    try:
+        from pythia.llm_profiles import model_family, voting_ensemble_model_ids
+
+        keys = {model_family(m) or m for m in voting_ensemble_model_ids()}
+    except Exception:  # noqa: BLE001
+        return None
+    return frozenset(keys) or None
+
+
+def in_panel(member: str, panel: Optional[frozenset]) -> bool:
+    """Whether a member row's model belongs to a family in ``panel``. A name
+    no family lists (an ad-hoc override run) counts only as itself."""
+    if panel is None:
+        return True
+    from pythia.llm_profiles import model_family
+
+    return (model_family(member) or member) in panel
+
+
+def _member_vectors_t1(rows: Iterable[Tuple[str, int, int, float]], k: int,
+                       panel: Optional[frozenset] = None,
+                       prefer_raw: bool = True) -> Dict[int, List[float]]:
+    """Equal-weight mean of member vectors per horizon, ``<model>__raw``
+    preferred (``prefer_raw``; else the row that was pooled), over the
+    families in ``panel`` (every member with None)."""
     by: Dict[str, Dict[int, List[float]]] = defaultdict(lambda: defaultdict(lambda: [0.0] * k))
     for model, h, b, p in rows:
         if 1 <= int(b) <= k:
@@ -622,9 +669,9 @@ def _member_vectors_t1(rows: Iterable[Tuple[str, int, int, float]], k: int) -> D
     for name in names:
         if name.endswith("__raw"):
             base = name[: -len("__raw")]
-            if not is_non_member(base):
+            if prefer_raw and not is_non_member(base) and in_panel(base, panel):
                 use[base] = name
-        elif not is_non_member(name):
+        elif not is_non_member(name) and in_panel(name, panel):
             use.setdefault(name, name)
     out: Dict[int, List[float]] = {}
     hs = {h for name in use.values() for h in by[name]}
@@ -669,12 +716,17 @@ def load_samples(
     all_production_runs: bool = False,
     pool: str = "v1",
     include_partial: bool = False,
+    panel: Optional[frozenset] = None,
 ) -> List[Sample]:
     """Resolved samples for the fit (or, with ``all_production_runs``, every
     production run's samples, used by the backfill's per-run fits).
 
     ``member_source`` ``members`` recomputes the Track 1 member mean from
     member rows (raw preferred); a model name uses that stored row.
+    ``panel`` keeps the member mean to those model families, for past runs
+    too: the live fit passes the present ensemble's (``panel_families``), so
+    the weight describes the panel that will use it. The backfill passes None
+    and keeps the weights it was written with.
     """
     from pythia.buckets import n_buckets_for
     from pythia.tools.base_rate_spd import _bucket_index_for_value
@@ -736,7 +788,7 @@ def load_samples(
             continue
         if member_source == "members":
             if track == 1:
-                members = _member_vectors_t1(g["rows"], k)
+                members = _member_vectors_t1(g["rows"], k, panel)
             else:
                 members = _single_model_vectors(g["rows"], "track2_flash", k)
         else:
@@ -821,7 +873,8 @@ def fit(con, as_of_month: Optional[str] = None, pools: Sequence[str] = POOL_VERS
                 # ones alone left 16 questions a track, under the floor, so every
                 # pair took the default. A partial month handicapped the members,
                 # so admitting them can only UNDERSTATE the member weight.
-                samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL)
+                samples = load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL,
+                                       panel=panel_families())
                 samples, population = routing_population(samples)
                 fits = fit_groups(samples, shrink_target(track))
                 write_fits(con, track, fits, as_of, pool=pool)
@@ -1234,11 +1287,13 @@ def backfill_report(con, pairs: Sequence[BackfillPair]) -> Dict[str, Any]:
             try:
                 # The live fit's own rule (FIT_INCLUDES_PARTIAL).
                 fits_now[pool] = [f.__dict__ for f in fit_groups(
-                    load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL),
+                    load_samples(con, track, pool=pool, include_partial=FIT_INCLUDES_PARTIAL,
+                                 panel=panel_families()),
                     shrink_target(track))]
                 # Sensitivity only: the fit on complete-input forecasts alone.
                 fits_partial[pool] = [f.__dict__ for f in fit_groups(
-                    load_samples(con, track, pool=pool, include_partial=False), shrink_target(track))]
+                    load_samples(con, track, pool=pool, include_partial=False, panel=panel_families()),
+                    shrink_target(track))]
             except Exception as exc:  # noqa: BLE001
                 fits_now[pool] = {"error": str(exc)}
         report["tracks"][str(track)] = {

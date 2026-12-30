@@ -84,8 +84,8 @@ NUM_MONTHS = 6
 # exclusion list (single-sourced), minus the legacy 'ensemble' name.
 try:
     from pythia.tools.compute_calibration_pythia import AGGREGATE_MODEL_NAMES as _AGG
-    from pythia.forecast_names import ANCHORED_AGGREGATES, ANCHORED_BACKFILL
-    _ANCHORED = ANCHORED_AGGREGATES | ANCHORED_BACKFILL
+    from pythia.forecast_names import ANCHORED_AGGREGATES, ANCHORED_BACKFILL, EARNED_AGGREGATES
+    _ANCHORED = ANCHORED_AGGREGATES | ANCHORED_BACKFILL | EARNED_AGGREGATES
     # The anchored aggregates (Dec 2026) are scored beside the others and
     # read by nothing downstream yet: no deviation row, so the Interpreter
     # never sees them.

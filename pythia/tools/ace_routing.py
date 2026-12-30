@@ -4,12 +4,12 @@
 # See the LICENSE file in the project root for details.
 
 """Uncertainty routing for conflict-death questions (Dec 2026, Part H;
-rechecked in prompt 7 Part D). It sends the five-model ensemble where the
+rechecked in prompt 7 Part D). It sends the full ensemble where the
 baseline is least sure. It is not escalation detection: scored against onset
 and major escalation (``pythia.tools.escalation_signals``) it catches no more
 than the reference pool's own probability does.
 
-Today a question goes to the five-model ensemble (Track 1) when the horizon
+Today a question goes to the full ensemble (Track 1) when the horizon
 scan flags a regime change, and that flag carries no measured information on
 conflict (``rc_transition``, Dec 2026). This module asks instead where the
 reference pool is least sure, from signals known on the forecast date:

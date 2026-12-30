@@ -468,7 +468,8 @@ CLIMATOLOGY_MODEL = "__ext_climatology"
 #: The ensemble aggregates a headline or a time series is drawn for.
 _ENSEMBLE_AGG_SQL = (
     "a.model_name LIKE 'ensemble%' "
-    "AND a.model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\'"
+    "AND a.model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\' "
+    "AND a.model_name NOT LIKE '%\\_earned' ESCAPE '\\'"
 )
 
 #: External references, Sibyl's own scored variants excluded (they are

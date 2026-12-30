@@ -1118,9 +1118,12 @@ def render_markdown(
     lines.append("")
     lines.append(lexicon.markdown_table())
     if extras.get("blend_notes"):
-        from interpreter.packs import BLEND_METHOD_NOTE
+        from interpreter.packs import BLEND_METHOD_NOTE_FITTED
 
-        lines += ["", "### How the conflict-death figures are made", "", BLEND_METHOD_NOTE]
+        method = extras.get("blend_method_note")
+        lines += ["", "### How the blended figures are made" if method
+                  else "### How the conflict-death figures are made", "",
+                  method or BLEND_METHOD_NOTE_FITTED]
     lines += _score_explanation_lines(extras)
     lines += _question_table_lines(extras.get("question_table"))
     lines += _bucket_table_lines(list(attention), resolver)

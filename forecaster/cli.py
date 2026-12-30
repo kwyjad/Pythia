@@ -4960,6 +4960,7 @@ def _maybe_write_anchored(
     yet; it is scored and compared in the scored bundle. Never raises.
     """
     try:
+        from pythia.forecast_names import EARNED_SUFFIX
         from pythia.tools.anchored_pool import (
             POOL_VERSIONS,
             aggregate_name,
@@ -4985,6 +4986,7 @@ def _maybe_write_anchored(
                 con.close()
             if not obj:
                 continue
+            earned = obj.pop("earned", None)
             _write_spd_outputs(
                 run_id,
                 question_row,
@@ -4993,6 +4995,17 @@ def _maybe_write_anchored(
                 usage={},
                 model_name=aggregate_name(track, pool),
             )
+            # The published pool's unpublished twin on the fitted weight alone:
+            # what the minimum member share costs (pythia/member_share.py).
+            if earned:
+                _write_spd_outputs(
+                    run_id,
+                    question_row,
+                    earned,
+                    resolution_source=resolution_source,
+                    usage={},
+                    model_name=aggregate_name(track, pool) + EARNED_SUFFIX,
+                )
         except Exception:  # noqa: BLE001
             LOG.warning("anchored pool %s write failed for %s", pool, rec.get("question_id"), exc_info=True)
 
@@ -7402,6 +7415,13 @@ def main() -> None:
     _IS_TEST = is_test_mode()
 
     args = _parse_args()
+    # A minimum member share outside 0 to 1 stops the run here: the writers
+    # below swallow their own errors and would publish the fallback instead.
+    from pythia import config as _pythia_config
+    from pythia import member_share as _member_share
+
+    _member_share.validate_config(_pythia_config.load())
+    _member_share.env_share()
     _FORECAST_PHASE = getattr(args, "phase", "full") or "full"
     _BATCH_PIPELINE_ID = (getattr(args, "pipeline_id", "") or "").strip() or None
     if _FORECAST_PHASE == "submit" and not _BATCH_PIPELINE_ID:

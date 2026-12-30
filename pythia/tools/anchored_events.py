@@ -60,6 +60,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from pythia import member_share
+from pythia.forecast_names import EARNED_SUFFIX
 from pythia.tools import anchored_pool as ap
 
 LOG = logging.getLogger(__name__)
@@ -77,6 +79,12 @@ REFERENCE_NAMES = {("DR", "EVENT_OCCURRENCE"): "__ext_dr_event_ref",
                    ("TC", "EVENT_OCCURRENCE"): "__ext_tc_event_ref",
                    ("DR", "PHASE3PLUS_IN_NEED"): "__ext_phase3_proj"}
 MIN_PAIRS = 10
+#: Switches the owner has turned down. The monthly rule still reports whether
+#: the group passes; it says this beside the answer and proposes nothing.
+OWNER_CANCELLED = {
+    "TC/EVENT_OCCURRENCE/1": "the owner cancelled this switch on 29 December 2026, before its first run "
+                             "(the purpose of Fred is to use the models)",
+}
 FLAG_ENV = "PYTHIA_EVENT_ANCHORED"
 
 
@@ -220,11 +228,37 @@ def _outcomes(con, metric: str) -> Dict[Tuple[str, int], int]:
     return out
 
 
+def _panel_member_vectors(con, metric: str, keys: Iterable[Tuple[str, str]], panel: Optional[frozenset]
+                          ) -> Dict[Tuple[str, str], Dict[int, List[float]]]:
+    """Track 1 member mean per (run, question) over the families in ``panel``,
+    rebuilt from the member rows as they were pooled (equal weights)."""
+    want = set(keys)
+    k = 2 if is_binary(metric) else _k(metric)
+    by: Dict[Tuple[str, str], List[Tuple[str, int, int, float]]] = defaultdict(list)
+    for run, qid, model, h, b, p in con.execute(
+        """SELECT fr.run_id, fr.question_id, fr.model_name, fr.month_index, fr.bucket_index, fr.probability
+           FROM forecasts_raw fr JOIN questions q ON q.question_id = fr.question_id
+           WHERE upper(q.metric) = ? AND q.track = 1 AND NOT COALESCE(fr.is_test, FALSE)
+             AND fr.month_index BETWEEN 1 AND 6 AND fr.bucket_index IS NOT NULL
+             AND fr.probability IS NOT NULL""", [metric.upper()]).fetchall():
+        if (str(run), str(qid)) in want:
+            by[(str(run), str(qid))].append((str(model), int(h), int(b), float(p)))
+    return {key: ap._member_vectors_t1(rows, k, panel, prefer_raw=False) for key, rows in by.items()}
+
+
 def load_samples(con, hazard: str, metric: str, track: int, *,
-                 record_only: bool = True) -> List[ap.Sample]:
+                 record_only: bool = True, panel: Optional[frozenset] = None) -> List[ap.Sample]:
     """Resolved samples: the primary's vector, the reference at the run's own
     timing, the outcome. ``record_only`` keeps each question's forecast of
-    record (the fit); False keeps every production run (the backfill)."""
+    record (the fit); False keeps every production run (the backfill).
+
+    ``panel`` (the fit passes the present ensemble's families) rebuilds the
+    Track 1 member mean from the member rows over those families, for past
+    runs too. Where the member rows do not cover every horizon the stored
+    POOLED row is read as it is, whatever panel made it: that is every event
+    forecast before 29 September 2026, when binary members began to be stored.
+    Track 2 is one model. With no ``panel`` (the backfill) every row is the
+    stored pooled one, so backfills keep the weights they had."""
     prim = _primary_rows(con, hazard, metric, track)
     if record_only:
         from pythia.tools.forecast_of_record import record_runs
@@ -234,6 +268,13 @@ def load_samples(con, hazard: str, metric: str, track: int, *,
         except Exception:  # noqa: BLE001
             rec = {}
         prim = {k: v for k, v in prim.items() if rec.get(k[1], k[0]) == k[0]}
+    if panel is not None and int(track) < 2 and ap._has_column(con, "questions", "track"):
+        rebuilt = _panel_member_vectors(con, metric, prim.keys(), panel)
+        for key, g in prim.items():
+            vecs = rebuilt.get(key) or {}
+            if set(vecs) >= set(g["member"]):
+                g["member"] = {h: vecs[h] for h in g["member"]}
+                g["source"] = "members"
     outcomes = _outcomes(con, metric)
     dates = ap._forecast_dates(con, prim.keys())
     ref_cache: Dict[Tuple[str, str], Dict[int, List[float]]] = {}
@@ -404,7 +445,7 @@ def fit(con, as_of_month: Optional[str] = None) -> Dict[str, Any]:
         for track in (1, 2):
             key = f"{hz}/{met}/{track}"
             try:
-                res = fit_group(load_samples(con, hz, met, track), hz, met, track)
+                res = fit_group(load_samples(con, hz, met, track, panel=ap.panel_families()), hz, met, track)
                 write_fit(con, res, as_of)
                 report["groups"][key] = {"n_samples": res.n_samples, "form": res.form, "loo": res.loo,
                                          "beta": res.beta, "fits": [f.__dict__ for f in res.fits]}
@@ -441,13 +482,23 @@ def anchored_for_question(con, *, question: Mapping[str, Any], member_by_h: Mapp
         window = str(question.get("window_start_date") or "")[:7]
         ref = reference_vectors(con, hz, met, str(question.get("iso3") or ""), window)
         f = load_fit(con, hz, met, track)
-        mixed, missing = anchored_vectors(member_by_h, ref, f, met)
+        name = aggregate_name(met, track)
+        # A floor on the models' share for a published aggregate only
+        # (pythia/member_share.py), applied where the live forecast reads its
+        # weights; the stored fit and the backfill never see it.
+        share = member_share.apply(name, f["weights"], hazard=hz, metric=met, track=track, window=window)
+        mixed, missing = anchored_vectors(member_by_h, ref, {**f, "weights": share.used}, met)
         if missing or not mixed:
             return None
-        return {"vectors": mixed, "name": aggregate_name(met, track),
-                "payload": {"anchored_event": {"weights": f["weights"], "form": f["form"],
-                                               "beta": list(f["beta"]), "as_of_month": f["as_of_month"],
-                                               "reference": REFERENCE_NAMES[(hz, met)]}}}
+        common = {"form": f["form"], "beta": list(f["beta"]), "as_of_month": f["as_of_month"],
+                  "reference": REFERENCE_NAMES[(hz, met)]}
+        out: Dict[str, Any] = {"vectors": mixed, "name": name,
+                               "payload": {"anchored_event": {**share.payload(), **common}}}
+        if share.writes_twin:
+            twin, _ = anchored_vectors(member_by_h, ref, f, met)
+            out["earned"] = {"vectors": twin, "name": name + EARNED_SUFFIX,
+                             "payload": {"anchored_event": {"weights": share.fitted, **common}}}
+        return out
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[anchored_events] %s: %s", question.get("question_id"), exc)
         return None
@@ -491,9 +542,12 @@ def write_live(con, run_id: str, question: Mapping[str, Any], track: int, is_tes
         obj = anchored_for_question(con, question=question, member_by_h=member, track=track)
         if not obj:
             return None
-        payload = dict(obj["payload"])
-        payload["anchored_event"]["member_source"] = model
-        write_rows(con, run_id, question, obj["name"], obj["vectors"], payload, is_test)
+        for part in (obj, obj.get("earned")):
+            if not part:
+                continue
+            payload = dict(part["payload"])
+            payload["anchored_event"]["member_source"] = model
+            write_rows(con, run_id, question, part["name"], part["vectors"], payload, is_test)
         return obj["name"]
     except Exception as exc:  # noqa: BLE001
         LOG.warning("[anchored_events] live write failed for %s: %s", question.get("question_id"), exc)
@@ -680,14 +734,24 @@ def rule(con, pairs: Sequence[Pair], reference_passes: Mapping[str, bool]) -> Di
                 why.append(f"only {n} paired forecasts")
             elif hi is None or hi >= 0:
                 why.append("the anchored aggregate does not beat the current primary with the interval clear of zero")
+            cancelled = OWNER_CANCELLED.get(key)
             out[key] = {
+                "passes_rule": switch, "owner_cancelled": cancelled,
                 "score": "brier" if is_binary(met) else "rps", "n_pairs": n, "n_questions": len(diffs),
                 "mean": {k: (sum(v) / len(v) if v else None) for k, v in sums.items()},
                 "anchored_minus_primary": {"mean": m, "lo90": lo, "hi90": hi},
                 "anchored_minus_reference": {"mean": mr, "lo90": lor, "hi90": hir},
-                "reference_passes": ref_ok, "switch": switch, "why_not": why,
+                "reference_passes": ref_ok, "switch": switch and not cancelled,
+                "why_not": why + ([cancelled] if cancelled else []),
             }
     return out
+
+
+def _switch_words(r: Mapping[str, Any]) -> str:
+    if r["switch"]:
+        return "yes"
+    lead = "passes the rule, but " if r.get("passes_rule") else "no: "
+    return lead + "; ".join(r["why_not"])
 
 
 def render(rule_report: Mapping[str, Any], backfill_report: Mapping[str, Any]) -> str:
@@ -705,7 +769,7 @@ def render(rule_report: Mapping[str, Any], backfill_report: Mapping[str, Any]) -
                          and x.get("lo90") is not None else "n/a")
         lines.append(f"| {key} | {r['n_pairs']} ({r['n_questions']}) | {f4(r['mean']['anchored'])} | "
                      f"{f4(r['mean']['primary'])} | {f4(r['mean']['reference'])} | {fmt(d)} | {fmt(dr)} | "
-                     f"{'yes' if r['switch'] else 'no: ' + '; '.join(r['why_not'])} |")
+                     f"{_switch_words(r)} |")
     lines += ["", "Forms chosen (linear blend or beta-transformed) by forecast month, from leave-one-month-out Brier:", ""]
     for key, b in backfill_report.items():
         if isinstance(b, dict) and b.get("forms_by_month"):

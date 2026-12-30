@@ -36,6 +36,9 @@
 #     paired_models: a run-less reference (__ext_*) pairs with the other model's forecast
 #                    of record; b_any_run pairs it with every run
 #     paired_suffix: shadow_suffix adds the shadowed groups (<m>__recal minus <m>)
+#     stopping_rule extras: min_alert_months (a yes/no comparison is not judged until its
+#                    pairs hold this many resolved alert months); on_decide (what the
+#                    follow-up says once the threshold is met)
 #     window_from (any kind) - only questions whose window starts on or after
 #                              this month: live pairs for a reference that is
 #                              scored retroactively on every resolved question
@@ -2241,8 +2244,8 @@ experiments:
       early: {n: 40, rule: interval_below_zero}
       review_by: "2027-04-15"
       proposed: false
-      note: "Backfill: -0.0457 [-0.0760, -0.0173] on 94 pairs. Prompt 11's rule also needed the reference to beat climatology, which it did not (skill +0.009 [-0.054, +0.065]). Prompt 12 Part D changed that half to not worse than climatology (interval includes zero or lies below it); confirmed on the canonical DB of 8 Dec 2026, so the published Track 1 cyclone event forecast switches from windows opening 2027-02 (tc_anchored_primary_live_t1 watches it)."
-    decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "switch from the 13 January 2027 run under the prompt 12 rule", commit: null}
+      note: "Backfill: -0.0457 [-0.0760, -0.0173] on 94 pairs. Prompt 11's rule also needed the reference to beat climatology, which it did not (skill +0.009 [-0.054, +0.065]). Prompt 12 Part D changed that half to not worse than climatology (interval includes zero or lies below it); confirmed on the canonical DB of 8 Dec 2026, so the rule passed. The owner cancelled the switch on 29 December 2026, before its first run; the comparison goes on in shadow."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: paired_models, a: ensemble_anchored_bin_v1, b: ensemble_bayesmc_v2, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE, track: 1}
 
@@ -2324,7 +2327,7 @@ experiments:
 
   - id: tc_anchored_primary_live_t1
     title: The published cyclone event figure against BayesMC, live, Track 1 (watch)
-    status: running
+    status: abandoned
     hypothesis: The anchored cyclone event aggregate (ensemble_anchored_bin_v1), published from the 13 January 2027 run, is not worse than ensemble_bayesmc_v2 on live TC/EVENT_OCCURRENCE questions.
     origin: "Prompt 12 Part D rule (Dec 2026): backfill as of each forecast date -0.0457 [-0.0760, -0.0173] on 94 pairs; the reference is not worse than climatology on its test period (+0.009 [-0.054, +0.065] skill)"
     scope: {hazard: TC, metric: EVENT_OCCURRENCE, track: 1}
@@ -2347,9 +2350,114 @@ experiments:
         is 0 in every horizon group, so the published figure is the
         reference. After 40 live pairs, an interval entirely above zero reads
         decide_now with the revert proposal.
-    decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "switch by dated override, prompt 12 rule", commit: null}
+    decision: {owner: Kevin Wyjad, date: "2026-12-29", outcome: "switch cancelled by the owner before its first run: published Track 1 cyclone events stay on ensemble_mean_v2; ensemble_anchored_bin_v1 and __ext_tc_event_ref are still written and scored (event_anchored_tc_t1, tc_event_mean_vs_reference_t1)", commit: null}
     evidence: live
     measure: {kind: paired_models, a: ensemble_anchored_bin_v1, b: ensemble_bayesmc_v2, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE, track: 1, window_from: "2027-02"}
+
+  - id: tc_event_mean_vs_reference_t1
+    title: The published cyclone event figure against the event reference, live, Track 1 (watch)
+    status: running
+    hypothesis: The published Track 1 cyclone event forecast (ensemble_mean_v2) scores no worse than __ext_tc_event_ref on live questions.
+    origin: "Owner decision 2026-12-29 cancelling the switch to ensemble_anchored_bin_v1 (prompt 14 Part 1)"
+    scope: {hazard: TC, metric: EVENT_OCCURRENCE, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_mean_v2, __ext_tc_event_ref]}
+    flag: {name: null, production: null}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: brier
+    comparison: ensemble_mean_v2 minus __ext_tc_event_ref
+    stopping_rule:
+      min_n_per_arm: 40
+      min_alert_months: 5
+      early: null
+      on_decide: "report it to the owner; this entry does not trigger a switch"
+      review_by: "2027-09-15"
+      proposed: false
+      note: >-
+        Judged at 40 paired questions that include at least 5 resolved alert
+        months: a Brier comparison on quiet months alone rewards whoever says
+        zero. Windows from 2027-02 only.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_mean_v2, b: __ext_tc_event_ref, score_type: brier, hazard: TC, metric: EVENT_OCCURRENCE, track: 1, window_from: "2027-02"}
+
+  - id: min_member_share_25_ace_t1
+    title: What the 25% minimum model share costs, conflict deaths Track 1 (watch)
+    status: running
+    hypothesis: The published blend with the models' share held at 25% or more costs no more RPS than the owner accepted, against the same blend on the fitted weight alone.
+    origin: "Owner decision 2026-12-29: the purpose of Fred is to use the models (prompt 14 Part 2)"
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_v2, ensemble_anchored_v2_earned]}
+    flag: {name: PYTHIA_MIN_MEMBER_WEIGHT, production: null}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_v2 minus ensemble_anchored_v2_earned (all months; break and quiet months in the diff_breaks and diff_stays columns for conflict)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      on_decide: "report the price to the owner; no revert is proposed, the share was chosen knowing its past cost"
+      review_by: "2027-12-15"
+      proposed: false
+      note: >-
+        Known when chosen (docs/member_share_results.md): on 80 past questions the share cost +0.0021 RPS [+0.0008, +0.0033], 4.8%, the fitted weight being 0; the owner was shown about 7% on every past run.
+        The minimum lives in pythia/config.yaml (forecaster.min_member_weight);
+        PYTHIA_MIN_MEMBER_WEIGHT overrides it and is set in no workflow.
+    decision: {owner: Kevin Wyjad, date: "2026-12-29", outcome: "a minimum share of 25% in every published blend, taken knowing it cost RPS on past Track 1 conflict questions", commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_v2, b: ensemble_anchored_v2_earned, score_type: crps, hazard: ACE, metric: FATALITIES, track: 1, window_from: "2027-02"}
+
+  - id: min_member_share_25_ace_t2
+    title: What the 25% minimum model share costs, conflict deaths Track 2 (watch)
+    status: running
+    hypothesis: The published blend with the models' share held at 25% or more costs no more RPS than the owner accepted, against the same blend on the fitted weight alone.
+    origin: "Owner decision 2026-12-29: the purpose of Fred is to use the models (prompt 14 Part 2)"
+    scope: {hazard: ACE, metric: FATALITIES, track: 2}
+    unit: paired question
+    arms: {model_name: [track2_anchored_v2, track2_anchored_v2_earned]}
+    flag: {name: PYTHIA_MIN_MEMBER_WEIGHT, production: null}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: rps
+    comparison: track2_anchored_v2 minus track2_anchored_v2_earned (all months; break and quiet months in the diff_breaks and diff_stays columns for conflict)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      on_decide: "report the price to the owner; no revert is proposed, the share was chosen knowing its past cost"
+      review_by: "2027-12-15"
+      proposed: false
+      note: >-
+        Known when chosen (docs/member_share_results.md): +0.0002 RPS [-0.0003, +0.0006] on 71 past questions, 0.6%.
+        The minimum lives in pythia/config.yaml (forecaster.min_member_weight);
+        PYTHIA_MIN_MEMBER_WEIGHT overrides it and is set in no workflow.
+    decision: {owner: Kevin Wyjad, date: "2026-12-29", outcome: "a minimum share of 25% in every published blend, taken knowing it cost RPS on past Track 1 conflict questions", commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: track2_anchored_v2, b: track2_anchored_v2_earned, score_type: crps, hazard: ACE, metric: FATALITIES, track: 2, window_from: "2027-02"}
+
+  - id: min_member_share_25_p3_t1
+    title: What the 25% minimum model share costs, drought Phase 3+ Track 1 (watch)
+    status: running
+    hypothesis: The published blend with the models' share held at 25% or more costs no more RPS than the owner accepted, against the same blend on the fitted weight alone.
+    origin: "Owner decision 2026-12-29: the purpose of Fred is to use the models (prompt 14 Part 2)"
+    scope: {hazard: DR, metric: PHASE3PLUS_IN_NEED, track: 1}
+    unit: paired question
+    arms: {model_name: [ensemble_anchored_p3_v1, ensemble_anchored_p3_v1_earned]}
+    flag: {name: PYTHIA_MIN_MEMBER_WEIGHT, production: null}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: rps
+    comparison: ensemble_anchored_p3_v1 minus ensemble_anchored_p3_v1_earned (all months; break and quiet months in the diff_breaks and diff_stays columns for conflict)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      on_decide: "report the price to the owner; no revert is proposed, the share was chosen knowing its past cost"
+      review_by: "2027-12-15"
+      proposed: false
+      note: >-
+        Known when chosen (docs/member_share_results.md): nothing on 28 past questions, because the fitted weight there was already 0.35 without GPT Luna.
+        The minimum lives in pythia/config.yaml (forecaster.min_member_weight);
+        PYTHIA_MIN_MEMBER_WEIGHT overrides it and is set in no workflow.
+    decision: {owner: Kevin Wyjad, date: "2026-12-29", outcome: "a minimum share of 25% in every published blend, taken knowing it cost RPS on past Track 1 conflict questions", commit: null}
+    evidence: live
+    measure: {kind: paired_models, a: ensemble_anchored_p3_v1, b: ensemble_anchored_p3_v1_earned, score_type: crps, hazard: DR, metric: PHASE3PLUS_IN_NEED, track: 1, window_from: "2027-02"}
 
   - id: dr_event_ref_v3
     title: The drought event reference on features known on the 13th (version 3)

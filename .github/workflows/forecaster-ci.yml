@@ -53,6 +53,8 @@ on:
       # register, the anchored pool, the prompt lanes and the hindcast.
       - "docs/experiments_register.yml"
       - "pythia/forecast_names.py"
+      - "pythia/member_share.py"
+      - "pythia/config/**"
       - "pythia/primary_aggregate.py"
       - "pythia/escalation_flags.py"
       - "pythia/data/hindcast_pinned/**"
@@ -490,6 +492,7 @@ jobs:
           pytest -vv \
             pythia/tests/test_anchored_pool.py \
             pythia/tests/test_anchored_shrink_target.py \
+            pythia/tests/test_member_share.py \
             pythia/tests/test_event_references.py \
             pythia/tests/test_prompt12_late_data.py \
             pythia/tests/test_hindcast.py \

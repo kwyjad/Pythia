@@ -16,6 +16,11 @@ export type PublicName = {
   technical: string;
 };
 
+/** How many AI models the full panel has today. A test holds it to the
+ *  ensemble in pythia/config.yaml. Pages about a past run count that run's own
+ *  models instead. */
+export const PANEL_SIZE_WORD = "four";
+
 export const GLOSSARY = {
   fred_forecast: {
     label: "Fred's forecast",
@@ -26,9 +31,9 @@ export const GLOSSARY = {
   track1: {
     label: "Full panel (Track 1)",
     plain:
-      "Questions where a break from the usual pattern looks possible go to a panel of five AI models.",
+      `Questions where a break from the usual pattern looks possible go to a panel of ${PANEL_SIZE_WORD} AI models.`,
     technical:
-      "Track 1: questions the break check rates level 1 or above go to the full panel of five models; their forecasts are pooled into one.",
+      `Track 1: questions the break check rates level 1 or above go to the full panel of ${PANEL_SIZE_WORD} models; their forecasts are pooled into one.`,
   },
   track2: {
     label: "Single model (Track 2)",
@@ -214,7 +219,7 @@ export const BENCHMARK_MEANINGS: Record<string, string> = {
   __ext_phase3_proj: "FEWS NET's or IPC's own projection of people in crisis-level hunger.",
 };
 
-const ANCHORED_RE = /^(ensemble|track2)_anchored_(v\d+|bin_v\d+|p3_v\d+)(_backfill)?$/;
+const ANCHORED_RE = /^(ensemble|track2)_anchored_(v\d+|bin_v\d+|p3_v\d+)(_backfill|_earned)?$/;
 
 /** The public name and tooltip text for a stored model name. */
 export function forecasterName(model: string): PublicName & { isPublic: boolean } {
@@ -224,7 +229,17 @@ export function forecasterName(model: string): PublicName & { isPublic: boolean 
   if (known) return { ...known, isPublic: true };
   const anchored = ANCHORED_RE.exec(lower);
   if (anchored) {
-    const backfill = Boolean(anchored[3]);
+    const backfill = anchored[3] === "_backfill";
+    if (anchored[3] === "_earned") {
+      return {
+        label: "Blended with history (earned weight only)",
+        plain:
+          "The same blend with the models given only the weight they earned on past questions. Not published; it shows what the minimum model share costs.",
+        technical:
+          "The published blend gives the models at least a quarter. This copy uses the fitted weight alone, on the same questions, so the difference between the two is the price of that minimum.",
+        isPublic: true,
+      };
+    }
     return {
       label: backfill ? "Blended with history (tested on past questions)" : "Blended with history",
       plain: backfill

@@ -23,6 +23,11 @@ const AGGREGATE_LABELS: Record<string, string> = {
   track2_anchored_p3_v1: "Track 2 (anchored to Phase 3+ projection)",
   ensemble_anchored_p3_v1_backfill: "Ensemble (anchored to Phase 3+ projection, backfill)",
   track2_anchored_p3_v1_backfill: "Track 2 (anchored to Phase 3+ projection, backfill)",
+  // The published blends on the fitted model weight alone (29 Dec 2026).
+  ensemble_anchored_v2_earned: "Ensemble (anchored v2, earned weight only)",
+  track2_anchored_v2_earned: "Track 2 (anchored v2, earned weight only)",
+  ensemble_anchored_p3_v1_earned: "Ensemble (anchored to Phase 3+ projection, earned weight only)",
+  track2_anchored_p3_v1_earned: "Track 2 (anchored to Phase 3+ projection, earned weight only)",
 };
 
 // Not models: sentinels written by the HS grounding log sites when no backend produced

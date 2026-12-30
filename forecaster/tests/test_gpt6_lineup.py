@@ -34,9 +34,10 @@ def _openai_members():
     return [ms for ms in _load_ensemble_from_config() if ms.provider == "openai"]
 
 
-def test_the_openai_members_are_gpt6_with_pinned_effort() -> None:
+def test_the_openai_member_is_gpt6_with_pinned_effort() -> None:
+    # GPT-6 Luna left the ensemble on 29 December 2026.
     got = {ms.model_id: ms.thinking for ms in _openai_members()}
-    assert got == {"gpt-6.1-sol": "high", "gpt-6-luna": "medium"}
+    assert got == {"gpt-6.1-sol": "high"}
 
 
 def test_no_openai_role_is_below_gpt6() -> None:

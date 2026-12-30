@@ -56,6 +56,7 @@ from scripts.ai_bundle.common import (
     write_csv,
     write_json,
 )
+from pythia.forecast_names import AGGREGATE_NAMES
 from pythia.tools.scoring_class import INDICATIVE
 
 LOGGER = logging.getLogger(__name__)
@@ -72,13 +73,7 @@ MIN_N = 10
 #: The default chain; the primary per question is read through
 #: pythia/primary_aggregate.py (its stamp, else the map in force).
 PRIMARY_AGGREGATES = ("ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash")
-AGGREGATES = frozenset({
-    "ensemble_mean_v2", "ensemble_bayesmc_v2", "track2_flash", "sibyl",
-    "ensemble_anchored_v1", "track2_anchored_v1",
-    "ensemble_anchored_v1_backfill", "track2_anchored_v1_backfill",
-    "ensemble_anchored_v2", "track2_anchored_v2",
-    "ensemble_anchored_v2_backfill", "track2_anchored_v2_backfill",
-})
+AGGREGATES = frozenset(AGGREGATE_NAMES) - {"ensemble"}
 REFERENCES = (
     "__ext_climatology",
     "__ext_persistence",

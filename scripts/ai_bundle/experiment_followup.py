@@ -932,6 +932,15 @@ def lane_not_running_reason(con, entry: Mapping[str, Any]) -> Optional[str]:
     return f"not running in run {sel.get('run_id')}: " + " | ".join(reasons)
 
 
+def _alert_months(con, rows) -> int:
+    """Distinct (question, horizon) pairs whose outcome was an alert."""
+    keys = {(str(r[0]), int(r[4])) for r in rows if len(r) > 4 and r[4] is not None}
+    if not keys:
+        return 0
+    hits = con.execute("SELECT question_id, horizon_m FROM resolutions WHERE value >= 1").fetchall()
+    return len(keys & {(str(q), int(h)) for q, h in hits})
+
+
 def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
                    classify: Optional[Any] = None,
                    cache: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -1056,6 +1065,14 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
         decide = early_met
     else:
         decide = (min_n and n_min >= min_n) or early_met
+    # A yes/no comparison made of quiet months alone rewards whoever says
+    # zero: hold the judgement until the pairs include enough alerts.
+    need_alerts = int(rule.get("min_alert_months") or 0)
+    if need_alerts:
+        n_alerts = _alert_months(con, res.get("rows") or [])
+        if n_alerts < need_alerts:
+            decide = False
+            notes.append(f"{n_alerts} of the {need_alerts} alert months it needs")
     if status == "planned" or not started:
         row["next_action"] = "wait"
         notes.append(f"not started; first run {first}" if first else "not started")
@@ -1078,6 +1095,8 @@ def evaluate_entry(con, entry: Mapping[str, Any], *, today: date,
             row["rule_says"] = f"interval entirely above zero: {b} scores better"
         else:
             row["rule_says"] = "interval straddles zero: no evidence either way"
+        if rule.get("on_decide"):
+            row["rule_says"] += "; " + str(rule["on_decide"])
         if early_met and rule.get("on_trigger"):
             row["rule_says"] += "; " + str(rule["on_trigger"])
         if (row.get("rounds_in_decide") or 0) >= 2:
