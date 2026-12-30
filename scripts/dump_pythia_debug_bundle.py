@@ -3942,6 +3942,10 @@ def _evaluate_pipeline_health(data: BundleData) -> list[dict[str, Any]]:
                     f"; correction pass ran after {corr.get('n_first_attempt_complaints')} "
                     f"complaint(s) in {', '.join(corr.get('failed_checks') or []) or 'proper_nouns'} "
                     f"(first: {str(first)[:160]}); kept the {corr.get('kept')} answer"
+                    + (
+                        f"; path {corr['path']}, USD {float(corr.get('cost_usd') or 0):.2f}"
+                        if corr.get("path") else ""
+                    )
                 )
             checks.append({
                 "subsystem": "Interpreter",

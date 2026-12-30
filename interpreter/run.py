@@ -37,7 +37,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from interpreter import config, packs, prompts, render, store, validate
+from interpreter import config, packs, prompts, render, sentence_fix, store, validate
 
 LOGGER = logging.getLogger(__name__)
 
@@ -470,12 +470,22 @@ def run_interpreter(
                             per_question.setdefault(qid, fmap)
 
         # --- Prompts -------------------------------------------------------
+        system_prompt = prompts.build_system_prompt(template_version)
+
+        def _tokens(text: str) -> int:
+            return config.estimate_tokens(text, kind)
+
+        # The limit is on the whole prompt, so what the template and the
+        # folded-in scored section take is not the pack's to spend.
+        overhead = _tokens(system_prompt) + _tokens(prompts.build_user_prompt(
+            kind=kind, pack_text="", version=template_version,
+            scored_section=scored_section,
+        ))
         pack_text, pack_stats = packs.assemble_input_text(
             pack,
-            budget_tokens=config.max_pack_tokens(),
-            estimate_tokens=config.estimate_tokens,
+            budget_tokens=max(1, config.max_pack_tokens() - overhead),
+            estimate_tokens=_tokens,
         )
-        system_prompt = prompts.build_system_prompt(template_version)
         user_prompt = prompts.build_user_prompt(
             kind=kind, pack_text=pack_text,
             version=template_version, scored_section=scored_section,
@@ -497,7 +507,7 @@ def run_interpreter(
             LOGGER.info(
                 "[interpreter] dry run: prompt ~%d tokens (pack %d, records "
                 "kept %d, truncated %d)",
-                config.estimate_tokens(full_prompt),
+                _tokens(full_prompt),
                 pack_stats["input_tokens_estimate"],
                 len(pack_stats["records_kept"]),
                 len(pack_stats["records_truncated"]),
@@ -506,7 +516,7 @@ def run_interpreter(
                 out = Path(out_dir)
                 out.mkdir(parents=True, exist_ok=True)
                 (out / f"prompt_{kind}.txt").write_text(full_prompt, encoding="utf-8")
-            result.update({"reason": "dry_run", "prompt_tokens": config.estimate_tokens(full_prompt)})
+            result.update({"reason": "dry_run", "prompt_tokens": _tokens(full_prompt)})
             return result
 
         # --- Model call ----------------------------------------------------
@@ -572,6 +582,10 @@ def run_interpreter(
         strip_overdue_from_content(content)
 
         evidence = packs.evidence_text(pack) if pack.kind == "current" else ""
+        # The combined report's performance section speaks of earlier rounds'
+        # countries, which only the folded-in scored report carries.
+        if evidence and scored_section:
+            evidence += "\n" + scored_section.lower()
         # A combined report with no outcomes behind it is not asked for a
         # performance block: the renderer prints the generated dormant state
         # instead, and prose we discard is prose the model learned to invent.
@@ -624,11 +638,14 @@ def run_interpreter(
             (report.checks.get("proper_nouns").detail.get("violations") or [])
             if report.checks.get("proper_nouns") else []
         )
-        retries = 0
-        # Why the correction pass ran, kept on the stored row: the interpreter
-        # logs a "{kind}_retry" call and stored only the FINAL validation, so
-        # the first answer's faults were nowhere a bundle could show (Oct 2026).
-        correction: dict[str, Any] = {"attempted": False}
+        # Why the correction pass ran, which path it took and what it cost,
+        # kept on the stored row: the interpreter stored only the FINAL
+        # validation, so the first answer's faults were nowhere a bundle could
+        # show (Oct 2026).
+        correction: dict[str, Any] = {
+            "attempted": False, "path": "none", "cost_usd": 0.0,
+            "first_call_cost_usd": cost_usd,
+        }
         if (not report.passed or noun_violations) and config.validation_retries() > 0:
             complaints = [
                 f"- {name}: {err}"
@@ -636,67 +653,99 @@ def run_interpreter(
                 if not check.passed
                 for err in (check.errors or [])
             ] + [f"- proper_nouns: {v}" for v in noun_violations]
+            # Only names to mend: send those sentences, not the whole pack.
+            by_sentence = report.passed
             LOGGER.warning(
-                "[interpreter] validation failed on %d point(s); asking the "
-                "model to correct them", len(complaints),
+                "[interpreter] validation found %d point(s); asking the model "
+                "to correct %s", len(complaints),
+                "those sentences" if by_sentence else "the report",
             )
-            fix_prompt = (
-                full_prompt
-                + "\n\n## Your previous answer failed these checks\n\n"
-                + "\n".join(complaints[:60])
-                + "\n\nReturn the WHOLE report again as JSON, identical "
-                "except for the points above. Change nothing else: not the "
-                "entries covered, not their categories, not their order. "
-                "Fix only what is listed."
-            )
+            sentences = list(
+                (report.checks["proper_nouns"].detail.get("sentences") or [])
+                if by_sentence else []
+            )[:sentence_fix.MAX_SENTENCES]
+            if by_sentence:
+                fix_prompt = sentence_fix.build_prompt(sentences, pack.records, scored_section)
+                fix_kind = f"{kind}_sentence_fix"
+            else:
+                fix_prompt = (
+                    full_prompt
+                    + "\n\n## Your previous answer failed these checks\n\n"
+                    + "\n".join(complaints[:60])
+                    + "\n\nReturn the WHOLE report again as JSON, identical "
+                    "except for the points above. Change nothing else: not the "
+                    "entries covered, not their categories, not their order. "
+                    "Fix only what is listed."
+                )
+                fix_kind = f"{kind}_retry"
             retry_text, retry_usage, retry_error = _call_model(fix_prompt, model_ref)
             _log_llm_call(
                 model_ref=model_ref, prompt=fix_prompt, response=retry_text,
                 usage=retry_usage, error=retry_error, run_id=run_id,
-                hs_run_id=hs_run_id, kind=f"{kind}_retry",
+                hs_run_id=hs_run_id, kind=fix_kind,
             )
-            retries = 1
-            correction = {
+            correction.update({
                 "attempted": True,
+                "path": "sentences" if by_sentence else "full_report",
                 "n_first_attempt_complaints": len(complaints),
                 "first_attempt_complaints": complaints[:60],
                 "failed_checks": sorted(
                     name for name, check in report.checks.items() if not check.passed
                 ),
+                "prompt_chars": len(fix_prompt),
+                "first_prompt_chars": len(full_prompt),
                 "kept": "first",
-            }
+            })
             if retry_error:
                 correction["retry_error"] = str(retry_error)[:300]
+            # What the correction was billed is part of this report's cost,
+            # whether or not its answer could be read.
+            try:
+                from forecaster.providers import estimate_cost_usd
+
+                extra = estimate_cost_usd(model_id, retry_usage or {}) or 0.0
+            except Exception:  # noqa: BLE001
+                extra = 0.0
+            correction["cost_usd"] = extra
+            if extra:
+                cost_usd = (cost_usd or 0.0) + extra
+            input_tokens = (input_tokens or 0) + int(
+                (retry_usage or {}).get("prompt_tokens") or 0
+            ) or None
+            output_tokens = (output_tokens or 0) + int(
+                (retry_usage or {}).get("completion_tokens") or 0
+            ) or None
+            common_kwargs.update(
+                cost_usd=cost_usd, input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
             retry_content = parse_model_json(retry_text) if not retry_error else None
+            if retry_content is not None and by_sentence:
+                retry_content, n_replaced = sentence_fix.apply_corrections(
+                    content, sentences, retry_content,
+                )
+                correction["n_sentences"] = len(sentences)
+                correction["n_replaced"] = n_replaced
+                if not n_replaced:
+                    retry_content = None
             if retry_content is not None:
                 _repair_entry_identity(retry_content, packs.pack_identity(pack))
+                # The derived dates are the pack's here too: a full second
+                # answer writes its own.
+                _repair_decision_points(retry_content, derived_decisions)
+                strip_overdue_from_content(retry_content)
                 retry_report = _validate(retry_content)
-                if retry_report.passed or len(_error_count(retry_report)) < len(complaints):
-                    # Keep the better answer, never the worse one.
+                better = len(_error_count(retry_report)) < len(complaints)
+                # Keep the better answer, never the worse one. A corrected
+                # sentence may not fail a report that passed.
+                if better and by_sentence:
+                    better = retry_report.passed
+                if better or (retry_report.passed and not by_sentence):
                     content, report = retry_content, retry_report
                     correction["kept"] = "retry"
-                # The retry's tokens are part of this interpretation's cost.
-                try:
-                    from forecaster.providers import estimate_cost_usd
-
-                    extra = estimate_cost_usd(model_id, retry_usage or {})
-                    if extra:
-                        cost_usd = (cost_usd or 0.0) + extra
-                except Exception:  # noqa: BLE001
-                    pass
-                input_tokens = (input_tokens or 0) + int(
-                    (retry_usage or {}).get("prompt_tokens") or 0
-                ) or None
-                output_tokens = (output_tokens or 0) + int(
-                    (retry_usage or {}).get("completion_tokens") or 0
-                ) or None
-                common_kwargs.update(
-                    cost_usd=cost_usd, input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                )
             else:
                 LOGGER.warning(
-                    "[interpreter] correction pass produced no usable JSON (%s); "
+                    "[interpreter] correction pass produced nothing usable (%s); "
                     "keeping the first answer", retry_error or "unparseable",
                 )
 

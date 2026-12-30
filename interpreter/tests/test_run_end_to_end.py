@@ -425,6 +425,49 @@ class TestValidationRetry:
         assert corr["n_first_attempt_complaints"] >= 1
         assert any("bare numeral" in c for c in corr["first_attempt_complaints"])
 
+    def test_a_name_alone_sends_the_sentence_and_not_the_pack(
+        self, tmp_path, current_bundle, monkeypatch
+    ):
+        monkeypatch.delenv("PYTHIA_TEST_MODE", raising=False)
+        (current_bundle / "ANALYST_GUIDE.md").write_text("guide " * 9000, encoding="utf-8")
+        bad = _content("combined")
+        bad["attention"][0]["why_it_stands_out"] = (
+            "The record is quiet at {{fig:js_vs_baserate}}. It recalls Typhoon Maysak and its toll."
+        )
+        fix = {"corrections": [{"id": 1, "sentence": "It recalls an earlier storm and its toll."}]}
+        calls = self._responses(monkeypatch, [json.dumps(bad), json.dumps(fix)])
+        db = tmp_path / "s.duckdb"
+        result = run_interpreter(db=str(db), kind="combined", pack_path=str(current_bundle))
+        assert result["status"] == "ok"
+        assert len(calls) == 2 and "Maysak" in calls[1]
+        assert len(calls[1]) < len(calls[0]) / 10, "the correction must cost a fraction of the report"
+
+        con = duckdb.connect(str(db))
+        content, validation, cost = con.execute(
+            "SELECT content_json, validation_json, cost_usd FROM interpretations").fetchone()
+        con.close()
+        assert json.loads(content)["attention"][0]["why_it_stands_out"] == (
+            "The record is quiet at {{fig:js_vs_baserate}}. It recalls an earlier storm and its toll."
+        )
+        corr = json.loads(validation)["correction"]
+        assert (corr["path"], corr["kept"], corr["n_replaced"]) == ("sentences", "retry", 1)
+        assert corr["cost_usd"] > 0 and cost > corr["cost_usd"]
+
+    def test_a_correction_that_breaks_the_sentence_is_refused(
+        self, tmp_path, current_bundle, monkeypatch
+    ):
+        monkeypatch.delenv("PYTHIA_TEST_MODE", raising=False)
+        bad = _content("combined")
+        bad["attention"][0]["why_it_stands_out"] = "It recalls Typhoon Maysak and its toll."
+        for answer in ("It killed 40,000.", "It moved {{fig:js_vs_baserate}}."):
+            calls = self._responses(monkeypatch, [
+                json.dumps(bad), json.dumps({"corrections": [{"id": 1, "sentence": answer}]})])
+            result = run_interpreter(
+                db=str(tmp_path / "r.duckdb"), kind="combined",
+                pack_path=str(current_bundle), force=True)
+            assert result["status"] == "ok" and len(calls) == 2
+            assert "'n_violations': 1" in str(result["validation"])
+
     def test_a_worse_correction_is_discarded(
         self, tmp_path, current_bundle, monkeypatch
     ):

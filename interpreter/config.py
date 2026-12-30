@@ -10,7 +10,7 @@ Env vars (see CLAUDE.md's table):
 - PYTHIA_INTERPRETER_MODEL_ID — purpose-specific override, wins over the
   config ``interpreter`` role (same precedence rule as every other role).
 - PYTHIA_INTERPRETER_TEMPLATE_VERSION (default v7).
-- PYTHIA_INTERPRETER_MAX_PACK_TOKENS (default 250000) — hard model-input cap.
+- PYTHIA_INTERPRETER_MAX_PACK_TOKENS (default 250000) — cap on the whole prompt.
 - PYTHIA_INTERPRETER_TOP_N (default 8) — attention list length.
 - PYTHIA_INTERPRETER_PER_CAPITA_FLOOR (default 10000).
 - PYTHIA_INTERPRETER_THINKING (default high) — Anthropic output_config.effort
@@ -64,8 +64,12 @@ SCHEMA_VERSION = "1"
 # what put a cyclone question with 87% of its weight on "nobody affected" at
 # the top of a report whose second half was famine in Sudan.
 
-# chars-per-token estimate shared with the pack builder.
-CHARS_PER_TOKEN = 4.0
+# Characters per token, measured from the interpreter's own llm_calls rows
+# (Claude Opus 5.5, Oct-Dec 2026): 1.83 to 1.97 for a scored pack, which is
+# mostly CSV digits, and 2.34 to 2.45 for a current-run pack before its records
+# were sent as compact JSON. The old figure of 4 let a 743,732-token prompt
+# pass a 250,000-token limit. Erring low keeps the limit a limit.
+CHARS_PER_TOKEN = {"scored": 1.8, "current": 2.1, "combined": 2.1}
 
 
 def _env_int(name: str, default: int) -> int:
@@ -449,7 +453,7 @@ def call_timeout_sec() -> float:
         return 900.0
 
 
-def estimate_tokens(text: str) -> int:
+def estimate_tokens(text: str, kind: str = "combined") -> int:
     import math
 
-    return int(math.ceil(len(text) / CHARS_PER_TOKEN))
+    return int(math.ceil(len(text) / CHARS_PER_TOKEN.get(kind, 2.1)))
