@@ -137,6 +137,26 @@ def test_lane_batch_keys_differ_from_the_member():
     assert len(keys) == 3
 
 
+@pytest.mark.parametrize("base", ["claude-opus-5-5", "gemini-3.8-flash"])
+def test_every_lane_has_its_own_batch_request(base):
+    """Cut to 8 characters, ace_short and ace_short_low were one request: the
+    December 2026 test run submitted 12 Claude lanes of 14."""
+    from forecaster.cli import _batch_model_key
+    from forecaster.prompt_variants import VARIANTS
+    from forecaster.providers import ModelSpec
+    from pythia import llm_batch
+    from pythia.forecast_names import lane_name
+
+    names = [base] + [lane_name(base, v) for v in VARIANTS]
+    ids = {
+        llm_batch.make_custom_id(
+            "spd_lane", question_id="q", pipeline_id="p",
+            model_key=_batch_model_key(ModelSpec(name=n, provider="x", model_id=base)))
+        for n in names
+    }
+    assert len(ids) == len(names)
+
+
 def test_lane_family_is_non_blocking():
     from pythia import llm_batch
 

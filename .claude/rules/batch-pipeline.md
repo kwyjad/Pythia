@@ -17,6 +17,7 @@ paths:
 Governs batch submission, collection, replay and the poller chain. The stories behind these rules are in `docs/failure_modes/`.
 
 - Per-event-loop state is keyed by the LOOP OBJECT (weakly) or by `providers.loop_token`, never by `id(loop)`: `asyncio.run` closes its loop and the next one may take its address, so an id-keyed registry handed a new loop the dead loop's semaphore, HTTP client and prompt-cache warm-gate lock. Whether it did depended on the heap, which is why `test_event_loop_safety` passed or failed with test order. A token in the KEY prevents aliasing but not the leak: the warm gate kept every closed loop's locks in a plain module dict until 2026-10-08, so the state itself is held per loop object, weakly.
+- A batch request id is never made by cutting a name short: two names that share their first letters become one request, and one answer is stored as both. A name too long for the id is hashed (`forecaster.cli._batch_model_key`), and a test gives every prompt lane its own id.
 - Any provider batch must contain exactly one model — group by `(provider, model_id)`, never by provider alone.
 - Any key used to replay stored LLM output across process boundaries must be scoped to the execution that created it.
 - A batch-pipeline stage must never depend on batch-submission SUCCESS to find its own identity — the sync fallback is only a fallback if the stage can still start.

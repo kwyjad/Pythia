@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import weakref
 import csv
 import functools
@@ -176,7 +177,13 @@ def _batch_model_key(ms: "ModelSpec") -> str:
     # (and the member itself) never share a replay row.
     parts = lane_parts(getattr(ms, "name", ""))
     if parts:
-        variant = _sanitize_token(parts[1], 8)
+        # The id has room for 8 characters. A longer name is hashed, never cut:
+        # ace_short and ace_short_low both cut to "ace_shor", so the second
+        # overwrote the first and one answer would have been stored as both.
+        variant = parts[1]
+        if len(variant) > 8:
+            variant = hashlib.sha1(variant.encode("utf-8")).hexdigest()[:8]
+        variant = _sanitize_token(variant, 8)
         return _sanitize_token(getattr(ms, "model_id", "") or "primary", 15) + "L" + variant
     return _sanitize_token(getattr(ms, "model_id", "") or "primary", 24)
 
