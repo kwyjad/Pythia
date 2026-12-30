@@ -177,7 +177,7 @@ experiments:
       early: null
       review_by: "2027-04-15"
       proposed: true
-      note: "Written gates: immediate measures from 5 paired questions, Brier from 10 (SIBYL_PACK_PAIRED_MIN_QUESTIONS_*). The decision count is proposed."
+      note: "Written gates: immediate measures from 5 paired questions, Brier from 10 (SIBYL_PACK_PAIRED_MIN_QUESTIONS_*). Owner decision, 30 Dec 2026: from 11 February 2027 the first Sibyl run with 20 scored pairs keeps the trial with the lower mean Brier and ends the other (sibyl/trial_choice.py); below 20 both run on. The kept trial is chosen on the mean even when the interval covers zero, so the choice saves money and is not proof that the pack helps or hurts."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure:
@@ -279,7 +279,7 @@ experiments:
       early: null
       review_by: "2027-02-15"
       proposed: false
-      note: "Written rule: promotion is the owner's decision after two live months. The count here is live months with a recall-check row."
+      note: "Written rule: promotion is the owner's decision after two live months. The count here is live months with a recall-check row. Owner decision, 30 Dec 2026: the arm ends once its two live months are in (December and January), so the 13 February scan makes no shadow call (rc_shadow.ended)."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure:
@@ -307,7 +307,7 @@ experiments:
       early: null
       review_by: "2027-04-30"
       proposed: false
-      note: "Written: 'not yet' below 20 questions (SIBYL_SHADOW_MIN_QUESTIONS); the arm runs until SIBYL_SHADOW_UNTIL (2027-04)."
+      note: "Written: 'not yet' below 20 questions (SIBYL_SHADOW_MIN_QUESTIONS); the arm runs until SIBYL_SHADOW_UNTIL (2027-04). Once the weaker Claude trial ends (sibyl_pack_paired) the pair becomes one Claude trial with GPT against one without; read the questions before and after apart."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure:
@@ -871,9 +871,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Runs on Opus when the hindcast cannot rank, or when its Opus evidence passes. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
+      note: "Runs on Opus when the hindcast cannot rank, or when its Opus evidence passes. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14). Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_movecall, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -915,9 +915,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Registered 14 Dec 2026: live since the 13 Dec 2026 run (fc_1797159083: 588 member rows on 14 questions), one of the two lanes Track 1 was then held to, but no entry claimed it. Judged like the other lanes: on all months and on break months against ref_pool_v2 (lane_selection.combined_gate; prompt_lanes.csv gate columns). Hindcast evidence alone cannot promote it."
+      note: "Registered 14 Dec 2026: live since the 13 Dec 2026 run (fc_1797159083: 588 member rows on 14 questions), one of the two lanes Track 1 was then held to, but no entry claimed it. Judged like the other lanes: on all months and on break months against ref_pool_v2 (lane_selection.combined_gate; prompt_lanes.csv gate columns). Hindcast evidence alone cannot promote it. Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "registered; judged on all months and break months against ref_pool_v2", commit: 4a9a0a2}
     evidence: both
     measure: {kind: lane, variant: ace_dated, vs_model: __ext_ref_pool_v2, provider: anthropic, track: 1, score_type: crps}
@@ -959,9 +959,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Runs live only while forecaster/lane_selection.py admits it (the gate against ref_pool_v2, then the main budget). Hindcast evidence alone cannot promote it."
+      note: "Runs live only while forecaster/lane_selection.py admits it (the gate against ref_pool_v2, then the main budget). Hindcast evidence alone cannot promote it. Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_hitrates, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1047,9 +1047,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Cost and latency per call are reported beside the scores. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it."
+      note: "Cost and latency per call are reported beside the scores. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_short, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1091,9 +1091,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14). Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_count_history, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1135,9 +1135,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it."
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it. Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: lane, variant: ace_track_record, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1179,9 +1179,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14); on all months it is also worse than ref_pool_v2 on Track 1 (+0.0029 [+0.0001, +0.0063], n=82)."
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14); on all months it is also worse than ref_pool_v2 on Track 1 (+0.0029 [+0.0001, +0.0063], n=82). Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v3, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1223,9 +1223,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it."
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (live only: admitted on the flash model while it gathers live pairs). Hindcast evidence alone cannot promote it. Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: lane, variant: ace_v3_plus, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1267,9 +1267,9 @@ experiments:
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
-      review_by: "2027-05-15"
+      review_by: "2027-07-15"
       proposed: false
-      note: "A sub-arm of ace_short, compared with it on the same model. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
+      note: "A sub-arm of ace_short, compared with it on the same model. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14). Review moved from 15 May to 15 July 2027 by the owner (30 Dec 2026): 60 pairs cannot arrive before June."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_short_low, vs_variant: ace_short, provider: anthropic, score_type: crps}
@@ -1597,7 +1597,7 @@ experiments:
       early: null
       review_by: "2027-06-15"
       proposed: true
-      note: "Replay rows (is_replay) are left out. Read with the rc_transition table's separation intervals for both sources."
+      note: "Replay rows (is_replay) are left out. Read with the rc_transition table's separation intervals for both sources. The shadow scanner stops after its two live months (owner, 30 Dec 2026): only questions of December 2026 and January 2027 will ever count."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: paired_models, a: __ext_rc_conditional_shadow, b: __ext_rc_conditional, score_type: crps, hazard: ACE, metric: FATALITIES}

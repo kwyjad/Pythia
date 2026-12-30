@@ -197,17 +197,21 @@ def build_pack(
     resolver_reading_shown: bool = False,
     loader: Optional[Callable[[str, str], Dict[str, Any]]] = None,
     max_chars: Optional[int] = None,
+    lanes: Optional[Sequence[str]] = None,
 ) -> Pack:
     """The pack for one question. Never raises.
 
     The text is shown to the pack trial only (sibyl/run.py). A control and a
     run with ``SIBYL_PACK_ENABLED=0`` load nothing (arm ``no_pack``); a pack
     whose sections all came back empty is ``pack_empty``. Backtest renders
-    nothing and records no arm.
+    nothing and records no arm. *lanes* are the production lanes once the
+    weaker trial has ended (sibyl/trial_choice.py): the pack lane alone is arm
+    ``pack``, the other alone loads nothing (``no_pack``).
     """
     if _cfg.BACKTEST_MODE or is_backtest(as_of):
         return Pack()
-    if not _cfg.PACK_ENABLED or getattr(question, "is_control", False):
+    if not _cfg.PACK_ENABLED or getattr(question, "is_control", False) or (
+            lanes and _cfg.PACK_LANE not in lanes):
         return Pack(arm=ARM_NO_PACK)
     hazard = str(getattr(question, "hazard_code", "") or "").upper()
     metric = str(getattr(question, "metric", "") or "").upper()
@@ -258,7 +262,8 @@ def build_pack(
         # One section alone over the cap: nothing fits, and nothing is cut short.
         dropped.insert(0, kept[0][1])
         return Pack(arm=ARM_PACK_EMPTY, dropped=dropped)
-    return Pack(arm=ARM_PAIRED, text=text, sections=[k for k, _l, _t in kept],
+    arm = ARM_PACK if lanes and _cfg.NO_PACK_LANE not in lanes else ARM_PAIRED
+    return Pack(arm=arm, text=text, sections=[k for k, _l, _t in kept],
                 dropped=dropped, chars=len(text))
 
 

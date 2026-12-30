@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from pythia.db.schema import connect, ensure_schema
 
@@ -74,6 +74,7 @@ from sibyl.leakage import LeakageStats
 from sibyl.measure import process_measures, reference_weight, write_evidence
 from sibyl.postmortem import lessons_block_for
 from sibyl.pack import Pack, build_pack
+from sibyl.trial_choice import choose as choose_trials
 from sibyl.resolver_reading import LIVE_OK, LIVE_UNAVAILABLE, ResolverReading, build_resolver_reading
 from sibyl.shadow import ShadowContext, run_shadow_phase, shadow_setup
 from sibyl.critic import CriticContext, critic_setup, run_critic_phase
@@ -286,12 +287,15 @@ def process_question(
     tracker: CostTracker,
     model_call: Any = None,
     reference_weight: Optional[float] = None,
+    lanes: Optional[Sequence[str]] = None,
 ) -> QuestionOutcome:
     """Forecast one question end-to-end. Returns the outcome (never raises).
 
     *reference_weight* is the reference's share of the published pool
     (``sibyl.measure.reference_weight``, read once per run); None means
-    ``SIBYL_REFERENCE_WEIGHT``.
+    ``SIBYL_REFERENCE_WEIGHT``. *lanes* are a picked question's production
+    trials when the run has ended one of the two (sibyl/trial_choice.py);
+    None runs SIBYL_K of them on lanes A, B, ...
     """
     outcome = QuestionOutcome(question=question, status="failed")
     as_of = resolve_as_of(question)
@@ -337,7 +341,7 @@ def process_question(
     # The structured-data starting pack (sibyl/pack.py): a hashed half of
     # questions, controls included, built here before any trial starts.
     pack = build_pack(question, as_of, forecast_keys=forecast_keys,
-                      resolver_reading_shown=bool(reading.text))
+                      resolver_reading_shown=bool(reading.text), lanes=lanes)
     outcome.pack = pack
     con = _ensure_live(con)
 
@@ -384,9 +388,12 @@ def process_question(
 
     # Production trials: K on lanes A, B, ... (a control: one, on the
     # no-pack lane, so controls show Sibyl without the structured data).
-    n_production = 1 if is_control else _cfg.K
-    _batch([(i, _cfg.NO_PACK_LANE if is_control else lane_for_trial(i))
-            for i in range(n_production)], "production")
+    if is_control:
+        production_lanes = [_cfg.NO_PACK_LANE]
+    else:
+        production_lanes = list(lanes or [lane_for_trial(i) for i in range(_cfg.K)])
+    n_production = len(production_lanes)
+    _batch(list(enumerate(production_lanes)), "production")
 
     def _valid() -> List[TrialResult]:
         return [t for t in outcome.trials if t.ok and t.evidence_ok]
@@ -845,6 +852,13 @@ def run_sibyl(
                     f" ({critic.provider}:{critic.model_id})" if critic.on else "")
         weight, weight_source = reference_weight(con, date.today().strftime("%Y-%m"))
         logger.info("sibyl.run: reference weight %.2f (%s)", weight, weight_source)
+        # Both trials, or the better one once the pair could be judged.
+        choice = choose_trials(con)
+        logger.info("sibyl.run: trials per question %d (%s, %s)", choice.k, choice.keep, choice.status)
+        if choice.status == "decided":
+            print(f"::notice title=Sibyl trials::kept the {choice.keep} trial from {choice.n_scored} scored "
+                  f"questions (Brier pack minus no pack {choice.brier_pack_minus_no_pack:+.4f}, "
+                  f"90% interval {choice.lo:+.4f} to {choice.hi:+.4f}); the other has ended")
         outcomes: List[QuestionOutcome] = []
         n_evidence_rows = 0
 
@@ -928,6 +942,7 @@ def run_sibyl(
                     con, question,
                     sibyl_run_id=sibyl_run_id, tracker=tracker,
                     model_call=model_call, reference_weight=weight,
+                    lanes=choice.lanes,
                 )
             except Exception as exc:  # noqa: BLE001 - one question must not sink the run
                 logger.exception(
@@ -946,7 +961,7 @@ def run_sibyl(
             # The cost gate (2026-10-14): from the third question on, the
             # realised cost per question against the stated figure.
             n_processed += 1
-            question_equivalents += (1.0 / max(_cfg.K, 1)) if question.is_control else 1.0
+            question_equivalents += (1 if question.is_control else choice.k) / max(_cfg.K, 1)
             if n_processed >= _cfg.COST_GATE_AFTER_QUESTIONS:
                 status, ratio = cost_gate_verdict(tracker.run_cost_usd, question_equivalents)
                 if status is not None:
@@ -1072,7 +1087,7 @@ def run_sibyl(
             "hs_run_id": resolved_hs_run_id,
             "as_of": date.today().isoformat(),
             "model": MODEL,
-            "k": _cfg.K,
+            "k": choice.k,
             "max_steps": MAX_STEPS,
             "aggregation": AGGREGATION,
             "run_hard_cap_usd": tracker.run_hard_cap_usd,
@@ -1111,7 +1126,8 @@ def run_sibyl(
                 "FLOOR_PER_HAZARD": _cfg.FLOOR_PER_HAZARD,
                 "CAP_PER_HAZARD": _cfg.CAP_PER_HAZARD,
                 "HAZARD_MIN_RC_LEVEL": _cfg.HAZARD_MIN_RC_LEVEL,
-                "K": _cfg.K,
+                "K": choice.k,
+                "TRIAL_CHOICE": choice.to_record(),
                 "K_MAX": _cfg.K_MAX,
                 "PACK_ENABLED": _cfg.PACK_ENABLED,
                 "EXTRA_TRIALS_JSD": _cfg.EXTRA_TRIALS_JSD,

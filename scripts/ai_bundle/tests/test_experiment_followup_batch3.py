@@ -101,7 +101,9 @@ def test_every_batch3_variant_is_registered_against_v2b():
         for e in entries:
             rule = e["stopping_rule"]
             assert rule["min_n_per_arm"] == 60 and rule["early"]["n"] == 40
-            assert rule["review_by"] == "2027-05-15"
+            # Opus gathers 14 to 18 pairs a month: its review moved to July (owner, 30 Dec 2026).
+            opus = e["measure"].get("provider") == "anthropic"
+            assert rule["review_by"] == ("2027-07-15" if opus else "2027-05-15")
         assert any(e["measure"].get("vs_variant") in ("ace_v2b", "ace_short") for e in entries), v
 
 

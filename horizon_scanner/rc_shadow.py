@@ -35,6 +35,12 @@ shadow has spent, or at submit is estimated to spend, that much, no further
 shadow call is issued and each one skipped is counted (``skipped_cap``).
 Batch replays already paid for are always recorded.
 
+**It ends by itself.** Owner decision, 30 December 2026: the arm stops once its
+two live months are in. A run that finds ``PYTHIA_RC_SHADOW_LIVE_MONTHS`` (2)
+earlier months with live answers in ``hs_rc_shadow`` makes no call and stores no
+row; 0 removes the limit. When the table cannot be read the arm runs, inside
+its cap.
+
 **Failures are logged, counted, and carried on.** Every public function here
 catches its own errors.
 
@@ -62,6 +68,7 @@ SHADOW_FAMILY = "hs_rc_shadow"
 SHADOW_PASS_IDX = 1
 CALL_TYPE = "rc_shadow"
 DEFAULT_MAX_USD = 15.0
+DEFAULT_LIVE_MONTHS = 2
 # A submit-time cost estimate: the RC answer is a short JSON, and medium
 # effort thinks for a few thousand tokens.
 _EST_OUTPUT_TOKENS = 3000
@@ -147,11 +154,49 @@ def reset() -> None:
 
     with _LOCK:
         _GUARD.clear()
+        _ENDED.clear()
         _STATE.update({"spent": 0.0, "estimated": 0.0, "calls": 0, "failures": 0, "skipped_cap": 0})
 
 
 #: The cycle guard's answer for this process, asked once per HS run.
 _GUARD: Dict[str, bool] = {}
+#: Whether the arm had its live months before this run, asked once per HS run.
+_ENDED: Dict[str, bool] = {}
+
+
+def live_months_wanted() -> int:
+    try:
+        return int(os.getenv("PYTHIA_RC_SHADOW_LIVE_MONTHS") or DEFAULT_LIVE_MONTHS)
+    except ValueError:
+        return DEFAULT_LIVE_MONTHS
+
+
+def ended(hs_run_id: str, con=None) -> bool:
+    """Has the arm its live months, this run's own not counted?"""
+
+    wanted = live_months_wanted()
+    if wanted <= 0:
+        return False
+    with _LOCK:
+        if hs_run_id in _ENDED:
+            return _ENDED[hs_run_id]
+        try:
+            if con is None:
+                from pythia.db.schema import connect
+
+                con = connect(read_only=False)
+            ensure_table(con)
+            n = con.execute(
+                "SELECT COUNT(DISTINCT date_trunc('month', created_at)) FROM hs_rc_shadow "
+                "WHERE status = 'ok' AND NOT COALESCE(is_replay, FALSE) AND NOT COALESCE(is_test, FALSE) "
+                "AND hs_run_id <> ?", [hs_run_id]).fetchone()[0]
+            _ENDED[hs_run_id] = n >= wanted
+            if _ENDED[hs_run_id]:
+                logger.info("rc_shadow: ended, %d live months are in; no call is made", n)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("rc_shadow: live months unread (%s); the arm runs", exc)
+            _ENDED[hs_run_id] = False
+        return _ENDED[hs_run_id]
 
 
 def _cycle_allows(hs_run_id: str) -> bool:
@@ -449,6 +494,8 @@ def run_for_hazard(prompt: str, *, hs_run_id: str, iso3: str, hazard_code: str, 
 
     try:
         if not enabled() or mode not in ("submit", "full"):
+            return
+        if ended(hs_run_id):
             return
         if not _cycle_allows(hs_run_id):
             record_skipped(hs_run_id, iso3, hazard_code, "skipped_budget",

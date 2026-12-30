@@ -289,6 +289,11 @@ PACK_MIN_QUESTIONS_SCORED = _env_int("SIBYL_PACK_MIN_QUESTIONS_SCORED", 20)
 # from 5 paired questions, the outcome from 10.
 PACK_PAIRED_MIN_QUESTIONS_IMMEDIATE = _env_int("SIBYL_PACK_PAIRED_MIN_QUESTIONS_IMMEDIATE", 5)
 PACK_PAIRED_MIN_QUESTIONS_SCORED = _env_int("SIBYL_PACK_PAIRED_MIN_QUESTIONS_SCORED", 10)
+# Owner decision, 30 December 2026: end the weaker of the two trials once it
+# can be judged. From this day a run with this many scored pairs keeps the
+# better one (sibyl/trial_choice.py). "off" keeps both.
+PAIR_DECIDE_FROM = _env_str("SIBYL_PAIR_DECIDE_FROM", "2027-02-11").strip()
+PAIR_DECIDE_MIN_QUESTIONS = _env_int("SIBYL_PAIR_DECIDE_MIN_QUESTIONS", 20)
 
 # --- Search ------------------------------------------------------------------
 BRAVE_MAX_RESULTS = _env_int("SIBYL_BRAVE_MAX_RESULTS", 8)

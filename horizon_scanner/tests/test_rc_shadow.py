@@ -251,3 +251,29 @@ def test_comparison_matrix_and_lists(db) -> None:
     assert [d["iso3"] for d in rep["production_only"]] == ["BBB"]
     assert rep["share_low_likelihood"]["production"] == pytest.approx(0.667, abs=1e-3)
     assert "Would have forecast" in markdown(rep)
+
+
+def test_the_arm_ends_after_its_two_live_months(monkeypatch, db) -> None:
+    con = duckdb.connect(db.replace("duckdb:///", ""))
+    rc_shadow.ensure_table(con)
+    add = ("INSERT INTO hs_rc_shadow (hs_run_id, status, is_replay, is_test, created_at) "
+           "VALUES (?, ?, ?, ?, CAST(? AS TIMESTAMP))")
+    con.execute(add, ["hs_dec", "ok", False, False, "2026-12-13"])
+    con.execute(add, ["hs_replay", "ok", True, False, "2026-11-13"])
+    con.execute(add, ["hs_test", "ok", False, True, "2026-10-13"])
+    con.execute(add, ["hs_jan", "ok", False, False, "2027-01-13"])
+    assert not rc_shadow.ended("hs_jan", con)  # its own answers do not stop it half way
+    con.execute(add, ["hs_feb_lost", "error", False, False, "2027-02-01"])
+    assert rc_shadow.ended("hs_feb", con)
+    monkeypatch.setenv("PYTHIA_RC_SHADOW_LIVE_MONTHS", "0")
+    assert not rc_shadow.ended("hs_mar", con)
+    con.close()
+
+
+def test_an_ended_arm_sends_nothing_and_stores_nothing(monkeypatch) -> None:
+    rc_shadow.reset()
+    monkeypatch.setattr(rc_shadow, "enabled", lambda: True)
+    monkeypatch.setattr(rc_shadow, "ended", lambda run: True)
+    for name in ("_enqueue", "record_skipped", "_cycle_allows"):
+        monkeypatch.setattr(rc_shadow, name, lambda *a, **k: pytest.fail("the arm has ended"))
+    rc_shadow.run_for_hazard("p", hs_run_id="hs", iso3="KEN", hazard_code="FL", mode="submit")

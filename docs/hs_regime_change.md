@@ -122,6 +122,7 @@ shadow call is issued and each skipped one is stored `skipped_cap`.
 | `PYTHIA_RC_SHADOW_MODEL` | role `rc_shadow` (`openai:gpt-6.1-sol`) | `provider:model_id` override |
 | `PYTHIA_RC_SHADOW_THINKING` | `medium` (config `role_params`) | Effort override |
 | `PYTHIA_RC_SHADOW_MAX_USD` | 15 | Per-run spend cap |
+| `PYTHIA_RC_SHADOW_LIVE_MONTHS` | 2 | The arm ends once this many earlier months hold live answers (owner, 30 Dec 2026); 0 removes the limit |
 | `PYTHIA_RC_SHADOW_WAIT_SEC` | 600 | How long a stage waits for sync shadow calls |
 
 **Diagnostics.** The debug bundle's `rc_shadow_comparison__<run>.json/.md`

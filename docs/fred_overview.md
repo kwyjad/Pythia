@@ -669,6 +669,7 @@ This section summarises the changes from July to December 2026, the period in wh
 
 ### December 2026
 
+- **Two trials end by a written rule.** From 11 February 2027, once twenty questions have scores, Sibyl keeps whichever of its two trials has done better, with Fred's stored data in view or without, and publishes that one alone. The second reader of the scan stops after its two months, December and January.
 - **Large standing crises are always asked about.** From the February 2027 run, fixed rules on recorded figures add the food, conflict, flood and cyclone questions the scan leaves out: 17 of the 32 scanned countries with a million or more people in food crisis had no food question in December. A monthly scorecard shows which large crises were missed.
 - **A budget for each month.** From the 11 January 2027 refresh one full cycle is held under 100 dollars, with extras dropped in a fixed order and the ensemble never touched. The Costs page shows the month against its budget.
 - **Cheaper reports.** The account of how Fred did is written once a cycle, from a summary a quarter the size, and a wrong country name now costs a corrected sentence rather than a second report.
