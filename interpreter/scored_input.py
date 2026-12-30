@@ -43,6 +43,10 @@ ROLLUP_COLUMNS = [
 INDEX_COLUMNS = [
     "question_id", "track", "tier", "rc_level", "rc_score",
     "n_horizons_resolved", "ranking_model", "mean_brier", "mean_crps", "has_sibyl",
+    # What was wrong with the inputs. The first short version left these out,
+    # and the December report then said the drought misses had no known cause,
+    # where the longer one had seen that the alert history shown was empty.
+    "gdacs_history_months", "crisiswatch_edition_age_months", "input_partial_month",
 ]
 
 
