@@ -440,6 +440,16 @@ predicts notably higher event counts), this supports a higher RC likelihood.
 If forecasts are consistent with base rates, this supports stability.
 """
 
+        if conflict_forecasts and conflict_forecasts.get("inputs_version"):
+            forecast_section = f"""
+{conflict_forecast_text}
+
+Compare any forecast above with the ACLED record. One that points to a sharp
+departure from the last 12 months supports a higher RC likelihood. One that
+points to no change is weak evidence of stability: these models are slow to
+see a sudden onset.
+"""
+
     # --- PROMPT_EXCERPT: rc_ace_start ---
     intro_block = """You are looking for signals that conflict patterns are CHANGING — not simply
 that conflict exists. The question is: "Will the next 6 months look
@@ -1096,6 +1106,11 @@ def _format_acled_summary(acled_summary: Optional[Dict[str, Any]]) -> str:
             "resolver features only. Note: absence of ACLED data may indicate "
             "either no conflict or poor data coverage — do not assume either."
         )
+
+    if acled_summary.get("inputs_version"):
+        from horizon_scanner import rc_inputs
+
+        return rc_inputs.format_acled_summary(acled_summary)
 
     lines = []
     f12 = acled_summary.get("fatalities_trailing_12m")

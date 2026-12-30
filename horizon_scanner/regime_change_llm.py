@@ -42,6 +42,7 @@ from forecaster.providers import (
     call_chat_ms,
     estimate_cost_usd,
 )
+from horizon_scanner import rc_inputs
 from horizon_scanner._utils import (
     merge_unique,
     merge_unique_signals,
@@ -163,7 +164,7 @@ async def _call_rc_model(
             prompt_text,
             temperature=HS_TEMPERATURE,
             prompt_key="hs.regime_change.v2",
-            prompt_version="2.0.0",
+            prompt_version=rc_inputs.prompt_version("2.0.0"),
             component="HorizonScanner",
             run_id=run_id,
             log_call=False,  # rich-logged via log_hs_llm_call in the pass loop
@@ -189,7 +190,7 @@ async def _call_rc_model(
                 prompt_text,
                 temperature=HS_TEMPERATURE,
                 prompt_key="hs.regime_change.v2",
-                prompt_version="2.0.0",
+                prompt_version=rc_inputs.prompt_version("2.0.0"),
                 component="HorizonScanner",
                 run_id=run_id,
                 log_call=False,  # rich-logged via log_hs_llm_call in the pass loop
@@ -617,6 +618,8 @@ def _run_rc_for_single_hazard(
         try:
             from horizon_scanner.conflict_forecasts import load_conflict_forecasts
             forecasts = load_conflict_forecasts(iso3)
+            if forecasts and rc_inputs.enabled():
+                forecasts = rc_inputs.drop_stale_forecasts(forecasts)
             if forecasts:
                 conflict_kwargs["conflict_forecasts"] = forecasts
         except Exception as exc:

@@ -496,6 +496,19 @@ def format_conflict_forecasts_for_prompt(
         parts.append("\n### ACLED CAST (Conflict Alert System Tool) — NO DATA")
         parts.append(cast_absent_reason)
 
+    if forecasts.get("inputs_version"):
+        # Repaired inputs (rc_inputs): the closing names only the sources
+        # above it, and says which were left out for age.
+        from horizon_scanner import rc_inputs
+
+        closing_v2 = rc_inputs.forecast_closing(
+            forecasts, has_views=bool(views_fat or views_p25), has_cf=has_cf,
+            has_cast=has_cast,
+        )
+        if closing_v2:
+            parts.append(closing_v2)
+        return "\n".join(parts) if len(parts) > 1 else ""
+
     if len(parts) <= 1:
         return ""
 

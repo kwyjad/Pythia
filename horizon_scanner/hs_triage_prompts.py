@@ -1090,6 +1090,11 @@ def _format_acled_summary(acled_summary: Optional[Dict[str, Any]]) -> str:
             "resolver features only."
         )
 
+    if acled_summary.get("inputs_version"):
+        from horizon_scanner import rc_inputs
+
+        return rc_inputs.format_acled_summary(acled_summary)
+
     lines = []
     f12 = acled_summary.get("fatalities_trailing_12m")
     f3 = acled_summary.get("fatalities_trailing_3m")

@@ -408,6 +408,9 @@ def _ace_conflict_kwargs(iso3: str) -> Dict[str, Any]:
     try:
         from horizon_scanner.conflict_forecasts import load_conflict_forecasts
         forecasts = load_conflict_forecasts(iso3)
+        from horizon_scanner import rc_inputs
+        if forecasts and rc_inputs.enabled():
+            forecasts = rc_inputs.drop_stale_forecasts(forecasts)
         if forecasts:
             kwargs["conflict_forecasts"] = forecasts
     except Exception as exc:
