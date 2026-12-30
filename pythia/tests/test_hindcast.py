@@ -80,6 +80,28 @@ def test_sources_take_the_latest_run_and_drop_the_member_note(tmp_path):
     assert "CALIBRATION NOTE" not in srcs["q2"].prompt
 
 
+def test_the_control_is_the_old_prompt_for_a_question_sent_the_new_one(tmp_path):
+    # From January 2027 Track 1 members are sent ace_v2b: the control must stay
+    # the old prompt, read from what the run stored, never rebuilt.
+    from pythia import conflict_prompt as cp
+
+    con = _db(tmp_path)
+    _add(con, "old", "2026-08-01")
+    for qid in ("new", "lost"):
+        _add(con, qid, "2027-02-01", run="fc_9")
+        con.execute("UPDATE llm_calls SET prompt_text = ? WHERE question_id = ?",
+                    ["n" * 1200 + cp.V2B_MARKER, qid])
+    cp.store(con, run_id="fc_9", question_id="new", version=cp.V2B, prompt=("N", "n"), legacy=("OLD ", "TEXT"))
+    dropped = {}
+    srcs = {s.question_id: s for s in hc.load_sources(con, hazard="ACE", metric="FATALITIES", dropped=dropped)}
+    assert set(srcs) == {"old", "new"}
+    assert srcs["old"].sent_version == "legacy" and srcs["old"].prompt.startswith("x")
+    assert srcs["new"].sent_version == "ace_v2b" and srcs["new"].prompt == "OLD TEXT"
+    assert sum(dropped.values()) == 1
+    assert hc.source_prompt_version(json.dumps({"source_prompt_version": "ace_v2b"})) == "ace_v2b"
+    assert hc.source_prompt_version(None) == hc.source_prompt_version("{}") == "legacy"
+
+
 def test_plan_counts_eligible_horizons_and_skips_undocumented_models(tmp_path, monkeypatch):
     con = _db(tmp_path)
     _add(con, "q1", "2026-07-01")  # horizons 2026-07 (no) and 2026-08 (yes)

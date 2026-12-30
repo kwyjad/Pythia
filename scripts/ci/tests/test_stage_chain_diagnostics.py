@@ -180,6 +180,16 @@ def test_experiment_arms_count_what_was_stamped():
     assert adv["by_track_hazard_metric"]["t1|ACE/FATALITIES"] == {"withheld": 1}
 
 
+def test_a_question_sent_the_rewritten_prompt_is_in_neither_rc_shift_arm():
+    con = _arms_db()
+    con.execute("ALTER TABLE forecasts_raw ADD COLUMN IF NOT EXISTS rc_guidance TEXT")
+    con.execute("UPDATE forecasts_raw SET rc_guidance = 'v2b_facts' WHERE question_id = 'E'")
+    out = ea.collect(con, FC, env={})["rc_shift"]
+    # E carried no stamp on purpose, so it is not reported as unstamped.
+    assert out["unstamped"] == 0 and out["sent_rewritten_prompt"] == 1
+    assert out["counts"] == {"shift": 1, "control": 1}
+
+
 def test_a_zero_share_turns_an_arm_off():
     out = ea.collect(_arms_db(), FC, env={"PYTHIA_ADVERSARIAL_WITHHELD_SHARE": "0"})
     assert out["adversarial"]["off"] is True

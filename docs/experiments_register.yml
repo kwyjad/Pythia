@@ -26,7 +26,11 @@
 #     kind paired_models  - paired: model a minus model b on the same (question, horizon)
 #     kind paired_suffix  - paired: every member <m><suffix_a> minus <m><suffix_b>
 #     kind lane           - paired: <model>__lane_<variant> minus <model> (vs_variant: minus another
-#                           lane of the model; vs_model: minus that model, e.g. __ext_ref_pool_v2)
+#                           lane of the model; vs_model: minus that model, e.g. __ext_ref_pool_v2).
+#                           vs_variant ace_v2b reads the production answer where production was
+#                           sent that prompt (Track 1 from January 2027). production_prompt:
+#                           pair only with production forecasts sent that prompt (default
+#                           legacy); production_minus_lane turns the difference round
 #     kind count_sql      - arm counts only; the difference is judged in the named file
 #     kind paired_sql     - paired: SQL returning (unit, a_score, b_score); stamped_sql counts
 #                           the treatment's own rows while outcomes are still unresolved
@@ -53,8 +57,8 @@ schema_version: 1
 not_experiments:
   lineup_id: "Which models answered. Changes with a model swap, not by assignment."
   input_partial_month: "A data defect stamped on forecasts made before the complete-month rule; not assigned."
-  base_rate_block_version: "Prompt version of the prior block (v1, v2; v3_refpool in the ace_v2a/ace_v2b lanes). A rollout record, not an arm; the lanes carry the comparison."
-  rc_guidance: "Prompt version of the RC guidance a member saw; the arm itself is rc_shift_arm."
+  base_rate_block_version: "Prompt version of the prior block (v1, v2; v3_refpool in the ace_v2a/ace_v2b lanes, and in Track 1 production on ACE/FATALITIES from the January 2027 run). A rollout record, not an arm; the lanes carry the comparison."
+  rc_guidance: "Prompt version of the RC guidance a member saw (v2b_facts: the ace_v2b prompt); the arm itself is rc_shift_arm."
   PYTHIA_RC_SHIFT_GUIDANCE: "Turns the shift guidance on for everyone; off in production while the split test runs."
   PYTHIA_PROMPT_LANES_MAX_USD: "Spend cap for the lanes, not an arm."
   PYTHIA_PROMPT_LANES_EXPLORE_USD: "Spend cap for lanes with no hindcast evidence of their own (the lane gate's explore budget, prompt 10b), not an arm."
@@ -102,6 +106,7 @@ experiments:
       early: {n: 25, rule: interval_one_side}
       review_by: "2027-04-15"
       proposed: true
+      note: "Prompt 14 (30 Dec 2026): Track 1 ACE/FATALITIES questions left this experiment with the January 2027 run. Their prompt (ace_v2b) replaces the regime-change wording the arms vary, so they carry no arm. About 14 questions a month are lost; the arm goes on for every other hazard and metric, and past conflict questions keep their arm."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: live
     measure: {kind: arm_column, column: rc_shift_arm, a: shift, b: control, score_family: spd, track: 1}
@@ -634,7 +639,7 @@ experiments:
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-04-15"
       proposed: false
-      note: "If the lane wins, the proposed decision is to promote its prompt to the production members as a new prompt version. Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run. Track 1: every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus. Track 2: it passes both halves of the gate on Opus, but lanes with no flash evidence share USD 0.5 and two other lanes ranked ahead of it."
+      note: "If the lane wins, the proposed decision is to promote its prompt to the production members as a new prompt version. Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run. Track 1: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14). Track 2: it passes both halves of the gate on Opus, but lanes with no flash evidence share USD 0.5 and two other lanes ranked ahead of it. Prompt 14 (30 Dec 2026): clearly worse than ref_pool_v2 on Track 1 in the hindcast, so it runs on Track 2 only."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v2a, provider: google, score_type: crps}
@@ -656,14 +661,14 @@ experiments:
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-04-15"
       proposed: false
-      note: "If the lane wins, the proposed decision is to promote its prompt to the production members. Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run. Track 1: every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus. Track 2: lanes with no flash evidence share USD 0.5 and two other lanes ranked ahead of it."
+      note: "If the lane wins, the proposed decision is to promote its prompt to the production members. Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run. Track 1: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14). Track 2: lanes with no flash evidence share USD 0.5 and two other lanes ranked ahead of it. Prompt 14 (30 Dec 2026): Track 1 production now sends this prompt, so the lane runs on Track 2 only and is not paid for twice."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v2b, provider: google, score_type: crps}
 
   - id: ace_v2b_opus
     title: Prompt lane ace_v2b on the ensemble's Claude member, Track 1
-    status: running
+    status: decided
     hypothesis: The rewritten conflict prompt also lowers a strong member's RPS, not only the flash model's.
     origin: November 2026 scoring round; batch 1, Part C
     scope: {hazard: ACE, metric: FATALITIES, track: 1}
@@ -678,10 +683,33 @@ experiments:
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-04-15"
       proposed: false
-      note: "The Opus lane is dropped first when PYTHIA_PROMPT_LANES_MAX_USD binds; the dropped questions are listed in diagnostics/prompt_lanes__<run>.json. Prompt 13 (8 Dec 2026): still live on Track 1, as the comparison for ace_dated: every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus."
-    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+      note: "The Opus lane is dropped first when PYTHIA_PROMPT_LANES_MAX_USD binds; the dropped questions are listed in diagnostics/prompt_lanes__<run>.json. Prompt 13 (8 Dec 2026): still live on Track 1, as the comparison for ace_dated: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14). Prompt 14 (30 Dec 2026): ran in one production run (fc_1797159083, 14 questions) and stopped when production took its prompt over."
+    decision: {owner: Kevin Wyjad, date: "2026-12-29", outcome: "the owner put the ace_v2b prompt into Track 1 production from the January 2027 run, before this lane had resolved questions; the comparison goes on, turned round, as ace_v2b_live_t1", commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v2b, provider: anthropic, score_type: crps}
+
+  - id: ace_v2b_live_t1
+    title: The rewritten conflict prompt in Track 1 production, against the old prompt on the same Claude member
+    status: running
+    hypothesis: Fred's Track 1 conflict members forecast better under the ace_v2b prompt than under the one it replaced.
+    origin: "Owner decision 2026-12-29 (prompt 14 Parts 5 and 6)"
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>", "<claude>__lane_ace_legacy"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_ACE_T1_PROMPT, production: "v2b"}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: rps
+    comparison: the Claude member's production forecast (ace_v2b prompt, before any recalibration) minus its ace_legacy lane (the old prompt) on the same question and horizon; negative favours the new prompt
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      on_decide: "if the new prompt is clearly worse (interval above zero), propose returning to legacy: PYTHIA_ACE_T1_PROMPT in the two production workflows"
+      review_by: "2027-07-15"
+      proposed: false
+      note: "All four members are sent the new prompt; only the Claude member is also asked the old one, so the comparison speaks for that member. The lane is paid for before every other lane. A question whose rewrite could not be made whole is sent the old prompt, runs no ace_legacy lane and is not a pair. The prompt was chosen by the owner, not by this test: in the hindcast it was neither better nor clearly worse than ref_pool_v2 on Track 1."
+    decision: {owner: Kevin Wyjad, date: "2026-12-29", outcome: "ace_v2b is the Track 1 conflict-death prompt from the January 2027 run", commit: null}
+    evidence: live
+    measure: {kind: lane, variant: ace_legacy, production_prompt: ace_v2b, production_minus_lane: true, provider: anthropic, track: 1, score_type: crps}
 
   - id: lane_gate_ref_pool_v2
     title: Live prompt lanes gated against ref_pool_v2 on all months and on break months
@@ -700,7 +728,7 @@ experiments:
       early: null
       review_by: "2027-03-15"
       proposed: true
-      note: "Prompt 13 (8 Dec 2026): the gate also tests all months (minus_ref_pool_v2; point estimate not worse, or the interval reaching zero) and a lane failing either half is excluded; while every fitted Track 1 member weight is below 0.15 Track 1 runs only ace_dated and ace_v2b, on Opus; the main cap is USD 3 and lanes with no evidence of their own run only on the flash model on Track 2, inside USD 0.5. Simulated for 13 December on November's counts (18 Track 1, 21 Track 2): USD 2.30, against USD 9.09 under the break-only gate. A rule, not an arm: it decides which lanes are paid for. Review once a gated lane has 30 live break pairs against ref_pool_v2 on a track; if the live and hindcast verdicts disagree, the gate's evidence source is wrong. On the 30 Nov and 7 Dec hindcasts it binds on four (lane, track) cells only (ace_blind_numbers T1; ace_short, ace_short_low, ace_v3 T2): break intervals at 17 to 30 pairs are wide. Lanes with no evidence of their own run inside PYTHIA_PROMPT_LANES_EXPLORE_USD."
+      note: "Prompt 13 (8 Dec 2026): the gate also tests all months (minus_ref_pool_v2; point estimate not worse, or the interval reaching zero) and a lane failing either half is excluded; while every fitted Track 1 member weight was below 0.15 Track 1 ran only ace_dated and ace_v2b, on Opus (one run, 13 December 2026); the main cap was USD 3 and lanes with no evidence of their own run only on the flash model on Track 2, inside USD 0.5 then. Simulated for 13 December on November's counts (18 Track 1, 21 Track 2): USD 2.30, against USD 9.09 under the break-only gate. A rule, not an arm: it decides which lanes are paid for. Review once a gated lane has 30 live break pairs against ref_pool_v2 on a track; if the live and hindcast verdicts disagree, the gate's evidence source is wrong. On the 30 Nov and 7 Dec hindcasts it binds on four (lane, track) cells only (ace_blind_numbers T1; ace_short, ace_short_low, ace_v3 T2): break intervals at 17 to 30 pairs are wide. Lanes with no evidence of their own run inside PYTHIA_PROMPT_LANES_EXPLORE_USD. Prompt 14 (30 Dec 2026): the Track 1 limit is gone, because the published blend now carries at least 25% of the models. The gate itself stands. Caps are USD 8 and USD 1.5; simulated for January on December's counts (14 Track 1, 21 Track 2): USD 6.15."
     decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "adopted as the selection rule from the 13 December 2026 run", commit: null}
     evidence: hindcast
     measure:
@@ -817,7 +845,7 @@ experiments:
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-05-15"
       proposed: false
-      note: "Also reports the share of move calls whose point estimate falls outside the member's own most likely class. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): live on Track 2 only from the 13 December run (explore budget, USD 0.5); off Track 1 because every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus."
+      note: "Also reports the share of move calls whose point estimate falls outside the member's own most likely class. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): live on Track 2 only from the 13 December run (explore budget, USD 0.5); off Track 1 because Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_movecall, vs_variant: ace_v2b, provider: google, score_type: crps}
@@ -831,15 +859,15 @@ experiments:
     unit: paired question
     arms: {model_name: ["<claude>__lane_ace_movecall", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
     flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null}
     metric: rps
-    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    comparison: lane minus the same model's ace_v2b answer on the same question and horizon (its lane in December 2026, its production forecast from January 2027) (lane minus production in prompt_lanes.csv)
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-05-15"
       proposed: false
-      note: "Runs on Opus when the hindcast cannot rank, or when its Opus evidence passes. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus."
+      note: "Runs on Opus when the hindcast cannot rank, or when its Opus evidence passes. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_movecall, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -883,7 +911,7 @@ experiments:
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-05-15"
       proposed: false
-      note: "Registered 14 Dec 2026: live since the 13 Dec 2026 run (fc_1797159083: 588 member rows on 14 questions), one of the two lanes the Track 1 restriction keeps (every fitted Track 1 member weight is below 0.15), but no entry claimed it. Judged like the other lanes: on all months and on break months against ref_pool_v2 (lane_selection.combined_gate; prompt_lanes.csv gate columns). Hindcast evidence alone cannot promote it."
+      note: "Registered 14 Dec 2026: live since the 13 Dec 2026 run (fc_1797159083: 588 member rows on 14 questions), one of the two lanes Track 1 was then held to, but no entry claimed it. Judged like the other lanes: on all months and on break months against ref_pool_v2 (lane_selection.combined_gate; prompt_lanes.csv gate columns). Hindcast evidence alone cannot promote it."
     decision: {owner: Kevin Wyjad, date: "2026-12-14", outcome: "registered; judged on all months and break months against ref_pool_v2", commit: 4a9a0a2}
     evidence: both
     measure: {kind: lane, variant: ace_dated, vs_model: __ext_ref_pool_v2, provider: anthropic, track: 1, score_type: crps}
@@ -905,10 +933,32 @@ experiments:
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-05-15"
       proposed: false
-      note: "The adversarial block stays as the question's own adversarial_arm has it, so this lane does not confound that experiment. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): live on Track 2 only from the 13 December run (explore budget, USD 0.5); off Track 1 because every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus."
+      note: "The adversarial block stays as the question's own adversarial_arm has it, so this lane does not confound that experiment. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): live on Track 2 only from the 13 December run (explore budget, USD 0.5); off Track 1 because Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_hitrates, vs_variant: ace_v2b, provider: google, score_type: crps}
+
+  - id: ace_hitrates_opus
+    title: Lane ace_hitrates (what a CrisisWatch tag and an outside forecast have been worth) on the ensemble's Claude member, Track 1
+    status: running
+    hypothesis: Hit rates for the outside signals also help a strong member, not only the flash model.
+    origin: "Conflict forecasting batch 3 (prompt variants); live on Track 1 from prompt 14 (30 Dec 2026), which lifted the two-lane limit there"
+    scope: {hazard: ACE, metric: FATALITIES, track: 1}
+    unit: paired question
+    arms: {model_name: ["<claude>__lane_ace_hitrates", "<claude>"], column: forecasts_raw.prompt_variant}
+    flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
+    first_run: {date: "2027-01-13", run_id: null}
+    metric: rps
+    comparison: lane minus the same model's ace_v2b answer on the same question and horizon (its production forecast from January 2027)
+    stopping_rule:
+      min_n_per_arm: 60
+      early: {n: 40, rule: interval_one_side}
+      review_by: "2027-05-15"
+      proposed: false
+      note: "Runs live only while forecaster/lane_selection.py admits it (the gate against ref_pool_v2, then the main budget). Hindcast evidence alone cannot promote it."
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: both
+    measure: {kind: lane, variant: ace_hitrates, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
 
   - id: ace_blind_numbers_flash
     title: Lane ace_blind_numbers (counts, distribution and trend only), flash model
@@ -985,9 +1035,9 @@ experiments:
     unit: paired question
     arms: {model_name: ["<claude>__lane_ace_short", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
     flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null}
     metric: rps
-    comparison: lane minus the same model's ace_v2b lane on the same question and horizon (lane minus production in prompt_lanes.csv)
+    comparison: lane minus the same model's ace_v2b answer on the same question and horizon (its lane in December 2026, its production forecast from January 2027) (lane minus production in prompt_lanes.csv)
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
@@ -1029,15 +1079,15 @@ experiments:
     unit: paired question
     arms: {model_name: ["<claude>__lane_ace_count_history", "<claude>__lane_ace_v2b"], column: forecasts_raw.prompt_variant}
     flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null}
     metric: rps
-    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    comparison: lane minus the same model's ace_v2b answer on the same question and horizon (its lane in December 2026, its production forecast from January 2027); all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-05-15"
       proposed: false
-      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus."
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_count_history, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1075,7 +1125,7 @@ experiments:
     flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
     first_run: {date: "2026-12-13", run_id: null}
     metric: rps
-    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    comparison: lane minus the same model's ace_v2b answer on the same question and horizon (its lane in December 2026, its production forecast from January 2027); all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
@@ -1119,13 +1169,13 @@ experiments:
     flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
     first_run: {date: "2026-12-13", run_id: null}
     metric: rps
-    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    comparison: lane minus the same model's ace_v2b answer on the same question and horizon (its lane in December 2026, its production forecast from January 2027); all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-05-15"
       proposed: false
-      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus; on all months it is also worse than ref_pool_v2 on Track 1 (+0.0029 [+0.0001, +0.0063], n=82)."
+      note: "Judged on two classes, all months and break months: a lane that beats ace_v2b on all months but loses to it on breaks is not promoted. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14); on all months it is also worse than ref_pool_v2 on Track 1 (+0.0029 [+0.0001, +0.0063], n=82)."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_v3, vs_variant: ace_v2b, provider: anthropic, score_type: crps}
@@ -1163,7 +1213,7 @@ experiments:
     flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
     first_run: {date: "2026-12-13", run_id: null}
     metric: rps
-    comparison: lane minus the same model's ace_v2b lane on the same question and horizon; all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
+    comparison: lane minus the same model's ace_v2b answer on the same question and horizon (its lane in December 2026, its production forecast from January 2027); all months and break months (diff_breaks), each also against ref_pool_v2 in conflict_scorecard.csv
     stopping_rule:
       min_n_per_arm: 60
       early: {n: 40, rule: interval_one_side}
@@ -1205,7 +1255,7 @@ experiments:
     unit: paired question
     arms: {model_name: ["<claude>__lane_ace_short_low", "<claude>__lane_ace_short"], column: forecasts_raw.prompt_variant}
     flag: {name: PYTHIA_PROMPT_LANES, production: "auto"}
-    first_run: {date: "2026-12-13", run_id: null}
+    first_run: {date: "2027-01-13", run_id: null}
     metric: rps
     comparison: lane minus the same model's ace_short lane on the same question and horizon (lane minus production in prompt_lanes.csv)
     stopping_rule:
@@ -1213,7 +1263,7 @@ experiments:
       early: {n: 40, rule: interval_one_side}
       review_by: "2027-05-15"
       proposed: false
-      note: "A sub-arm of ace_short, compared with it on the same model. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: every fitted Track 1 member weight is below 0.15, so a Track 1 lane cannot move what Fred publishes, and Track 1 runs only ace_dated and ace_v2b, on Opus."
+      note: "A sub-arm of ace_short, compared with it on the same model. Runs live only while forecaster/lane_selection.py admits it (hindcast, then live evidence against ace_v2b; see live_status). Hindcast evidence alone cannot promote it. Prompt 13 (8 Dec 2026): not live from the 13 December run: Track 1 was then held to ace_dated and ace_v2b, on Opus (limit lifted 30 Dec 2026, prompt 14)."
     decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
     evidence: both
     measure: {kind: lane, variant: ace_short_low, vs_variant: ace_short, provider: anthropic, score_type: crps}

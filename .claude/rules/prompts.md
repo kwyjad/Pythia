@@ -1,6 +1,7 @@
 ---
 paths:
   - "forecaster/*prompt*.py"
+  - "pythia/conflict_prompt.py"
   - "forecaster/history_loaders.py"
   - "forecaster/gdacs_history.py"
   - "horizon_scanner/*prompts*.py"
@@ -41,6 +42,8 @@ Governs prompt text, injected data blocks and the prompt artifact. The stories b
 - A diagnostic that cannot show the thing it is read for is worse than none. The prompt artifact renders one question per METRIC, PA first, with the injects production sends: each prompt's history from production's `_build_history_summary`, the NMME outlook for climate hazards, the ACE-only injects, the question's track, its RC-split and advice arms, and the pipeline's prompt-shaping flags (held equal by a test).
 - A monthly-edition inject must state its own age in the prompt once it is more than two editions old — a "(June 2026)" label beside an October forecast is not a warning.
 - One base-rate anchor per prompt: where the PA machine's block is present the IFRC-only profile is not printed beside it, and an empty profile is one line saying the record holds no report, never a table of zeros under "(0 years)".
+- A prompt rewritten by replacing named sections is sent whole or not at all: if any replacement a Track 1 conflict question needs is missing (`prompt_lanes.production_problems`), all four members get the old prompt, the question is stamped and counted on the health report's Conflict Prompt line. The text sent is stored at submit (`spd_prompt_version`) and read back at collect, because a prompt rebuilt a day later is not the one the other members answered.
+- A new prompt starts with nothing learned under the old one: its own `base_rate_block_version` and `rc_guidance`, so no recalibration factor or advice fitted before reaches it, no arm of an experiment whose wording it replaces, and its own cache key.
 
 ## See also
 

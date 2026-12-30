@@ -1,6 +1,7 @@
 ---
 paths:
   - "pythia/primary_aggregate.py"
+  - "pythia/member_share.py"
   - "pythia/config.yaml"
   - "pythia/tools/anchored_*.py"
   - "pythia/tools/event_reference.py"
