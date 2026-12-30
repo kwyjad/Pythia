@@ -272,6 +272,10 @@ on:
       # DR Phase 3+ only where the source still publishes (12 Oct 2026).
       - "pythia/tools/phase3_eligibility.py"
       - "tests/test_phase3_eligibility.py"
+      - "pythia/tests/test_standing_crisis.py"
+      - "pythia/triage_settings.py"
+      - "pythia/tools/standing_crisis.py"
+      - "pythia/tools/triage_scorecard.py"
       - "resolver/connectors/ipc_api.py"
       # A run's question set apart from a question's origin (Oct 2026): the
       # link, its readers (forecaster, scenario writer, Sibyl selection, the
@@ -462,6 +466,7 @@ jobs:
           # forecasts_raw.rc_guidance stamp; plus the read-only diagnostic.
           pytest -vv \
             forecaster/tests/test_rc_shift_guidance.py \
+            forecaster/tests/test_triage_placeholder_label.py \
             forecaster/tests/test_rc_shift_split.py \
             forecaster/tests/test_adversarial_arm.py \
             forecaster/tests/test_adversarial_ace_off.py \
@@ -581,6 +586,7 @@ jobs:
             tests/test_crisiswatch_history_backfill.py \
             tests/test_ace_pa_eligibility.py \
             tests/test_phase3_eligibility.py \
+            pythia/tests/test_standing_crisis.py \
             tests/test_api_risk_index_displacement.py \
             tests/test_run_questions_link.py \
             pythia/tests/test_api_test_run_on_production_question.py \

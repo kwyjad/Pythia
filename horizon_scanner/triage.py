@@ -59,7 +59,7 @@ from horizon_scanner._utils import (
 from horizon_scanner.db_writer import log_hs_hazard_tail_packs_to_db
 from horizon_scanner.llm_logging import log_hs_llm_call
 from pythia.test_mode import is_test_mode
-from horizon_scanner.hs_triage_prompts import build_triage_prompt
+from horizon_scanner.hs_triage_prompts import SEASONAL_ANCHORS_VERSION, build_triage_prompt
 from horizon_scanner.hs_triage_grounding_prompts import (
     build_triage_grounding_prompt,
     build_triage_grounding_query,
@@ -138,6 +138,47 @@ _RC_PROMOTED_DEFAULTS: Dict[str, Any] = {
     "valid": True,
     "status": "rc_promoted",
 }
+
+
+# Conflict, once the standing-crisis rule stands in for the triage call
+# (pythia/tools/standing_crisis.py). The score is a placeholder and the tier
+# says so.
+_RULE_ONLY_DEFAULTS: Dict[str, Any] = {
+    "triage_score": 0.0,
+    "tier": "rule_only",
+    "drivers": [],
+    "regime_shifts": [],
+    "data_quality": {"status": "rule_only"},
+    "scenario_stub": "",
+    "confidence_note": "Not triaged: conflict questions come from the regime-change flag and the deaths rule",
+    "valid": True,
+    "status": "rule_only",
+}
+
+_CONFLICT_CALL_RETIRED: Dict[str, bool] = {}
+
+
+def _conflict_call_retired(run_date: date_type) -> bool:
+    """Whether this run leaves conflict to the rule. Decided once per process."""
+    from pythia import triage_settings
+    from pythia.tools import standing_crisis
+
+    window = triage_settings.current_window(run_date)
+    if not triage_settings.reached("conflict_call_off_from", window):
+        return False
+    if window not in _CONFLICT_CALL_RETIRED:
+        try:
+            con = pythia_connect(read_only=True)
+            try:
+                _CONFLICT_CALL_RETIRED[window] = standing_crisis.conflict_call_retired(con, window)
+            finally:
+                con.close()
+        except Exception as exc:  # noqa: BLE001 - when in doubt, keep the call
+            logger.warning("Conflict triage kept: rule check failed: %s", exc)
+            _CONFLICT_CALL_RETIRED[window] = False
+        logger.info("Conflict triage call for window %s: %s", window,
+                    "left to the rule" if _CONFLICT_CALL_RETIRED[window] else "on")
+    return _CONFLICT_CALL_RETIRED[window]
 
 
 def _rc_level_for_hazard(rc_hazards: Dict[str, Any], hz_code: str) -> int:
@@ -571,6 +612,7 @@ def _scored_hazards(
     active: Set[str],
     rc_promoted: Set[str],
     ace_low_activity: bool,
+    ace_rule_only: bool = False,
 ) -> list[str]:
     """The hazards triage actually scores for this country this run.
 
@@ -585,7 +627,7 @@ def _scored_hazards(
         for hz in expected_hazards
         if hz in active
         and hz in _TRIAGE_HAZARDS
-        and not (hz == "ACE" and ace_low_activity)
+        and not (hz == "ACE" and (ace_low_activity or ace_rule_only))
         and hz not in rc_promoted
     ]
 
@@ -857,17 +899,29 @@ def _run_triage_for_single_hazard(
         except Exception as exc:
             logger.debug("GDELT load failed for %s: %s", iso3, exc)
 
-    prompt = build_triage_prompt(
-        hazard_code,
-        country_name=country_name,
-        iso3=iso3,
-        resolver_features=resolver_features,
-        rc_result=rc_result_for_hazard,
-        evidence_pack=evidence_pack,
-        **climate_kwargs,
-        **conflict_kwargs,
-        **new_data_kwargs,
-    )
+    def _prompt(**extra: Any) -> str:
+        return build_triage_prompt(
+            hazard_code,
+            country_name=country_name,
+            iso3=iso3,
+            resolver_features=resolver_features,
+            rc_result=rc_result_for_hazard,
+            evidence_pack=evidence_pack,
+            **climate_kwargs,
+            **conflict_kwargs,
+            **new_data_kwargs,
+            **extra,
+        )
+
+    # Flood and cyclone: the second wording runs beside the first for one
+    # scan, on the same inputs, and then replaces it (triage_shadow.py).
+    from horizon_scanner import triage_shadow
+
+    seasonal_mode = triage_shadow.mode(hazard_code)
+    if seasonal_mode == "live":
+        prompt = _prompt(window_context=triage_shadow.window_context(iso3, hazard_code))
+    else:
+        prompt = _prompt()
 
     from horizon_scanner import hs_batch
 
@@ -886,6 +940,11 @@ def _run_triage_for_single_hazard(
                 hazard_code=hazard_code,
                 pass_idx=pass_idx,
                 temperature=HS_TEMPERATURE,
+            )
+        if seasonal_mode == "shadow":
+            triage_shadow.enqueue(
+                lambda: _prompt(window_context=triage_shadow.window_context(iso3, hazard_code)),
+                run_id=run_id, iso3=iso3, hazard_code=hazard_code, spec=_triage_model_spec(1),
             )
         empty_pass = _build_single_triage_pass({})
         pending = _merge_single_triage_passes(empty_pass, empty_pass)
@@ -1016,6 +1075,8 @@ def _run_triage_for_single_hazard(
     if len(pass_extracts) == 1:
         merged["data_quality"]["score_pass2"] = None
         merged["data_quality"]["pass2"] = {}
+    if seasonal_mode == "live":
+        merged["data_quality"]["anchors"] = SEASONAL_ANCHORS_VERSION
     return merged
 
 
@@ -1073,6 +1134,8 @@ def run_triage_for_country(
     if ace_low_activity:
         logger.info("ACE triage will be skipped for %s (ACLED low activity)", iso3_up)
 
+    ace_rule_only = _conflict_call_retired(run_date)
+
     # RC-promoted check: skip triage for hazards already assigned Track 1 by RC.
     rc_promoted: Set[str] = set()
     for hz in expected_hazards:
@@ -1089,7 +1152,7 @@ def run_triage_for_country(
     # Phase 1: Parallel triage grounding calls for active hazards.
     # Exclude ACE if ACLED shows low activity; exclude RC-promoted hazards.
     hazards_to_ground = _scored_hazards(
-        expected_hazards, active, rc_promoted, ace_low_activity
+        expected_hazards, active, rc_promoted, ace_low_activity, ace_rule_only
     )
     grounding_results: Dict[str, dict[str, Any] | None] = {}
 
@@ -1171,6 +1234,10 @@ def run_triage_for_country(
             logger.info("Triage skip for %s ACE (ACLED low activity)", iso3_up)
             continue
 
+        if hz_code == "ACE" and ace_rule_only:
+            merged_hazards[hz_code] = dict(_RULE_ONLY_DEFAULTS)
+            continue
+
         if hz_code not in active or hz_code not in _TRIAGE_HAZARDS:
             merged_hazards[hz_code] = dict(_TRIAGE_DEFAULTS)
             logger.info("Triage skip for %s %s (seasonal or unknown)", iso3_up, hz_code)
@@ -1195,7 +1262,7 @@ def run_triage_for_country(
     active_statuses = [
         merged_hazards[hz].get("status", "error")
         for hz in _scored_hazards(
-            expected_hazards, active, rc_promoted, ace_low_activity
+            expected_hazards, active, rc_promoted, ace_low_activity, ace_rule_only
         )
     ]
     status = combine_hazard_statuses(active_statuses)

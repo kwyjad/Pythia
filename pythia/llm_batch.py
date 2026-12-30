@@ -81,6 +81,9 @@ _FAMILY_SLUGS = {
     "hs_triage": "hstr",
     # The regime-change shadow arm (horizon_scanner/rc_shadow.py).
     "hs_rc_shadow": "hsrs",
+    # The flood and cyclone triage wording beside the old one
+    # (horizon_scanner/triage_shadow.py).
+    "hs_triage_shadow": "hsts",
     # Paired prompt lanes (forecaster/prompt_lanes.py, Dec 2026).
     "spd_lane": "spdl",
     # The hindcast harness (pythia/tools/hindcast.py, Dec 2026): never part
@@ -95,7 +98,7 @@ _FAMILY_SLUGS = {
 # The prompt lanes (``spd_lane``) are non-blocking too: the forecaster's
 # collect stage writes the lanes whose batch has ended and records the rest
 # as unfinished, never falling back to a synchronous call for them.
-NON_BLOCKING_FAMILIES = frozenset({"hs_rc_shadow", "spd_lane"})
+NON_BLOCKING_FAMILIES = frozenset({"hs_rc_shadow", "hs_triage_shadow", "spd_lane"})
 _SLUG_TO_FAMILY = {v: k for k, v in _FAMILY_SLUGS.items()}
 
 _CUSTOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

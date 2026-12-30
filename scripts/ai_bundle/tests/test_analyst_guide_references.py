@@ -39,7 +39,7 @@ def test_every_error_attribution_file_is_described():
     for name in (
         "headline.json", "trace_stages.csv", "trace_stages_summary.csv", "update_value.csv",
         "update_value_summary.csv", "rc_outcomes.csv", "rc_outcomes_summary.csv",
-        "unasked_outcomes.csv", "experiments.csv", "skill_history.csv", "tail_outcomes.csv",
+        "unasked_outcomes.csv", "triage_scorecard.csv", "triage_scorecard_summary.csv", "experiments.csv", "skill_history.csv", "tail_outcomes.csv",
         "binary_reliability.csv", "inject_health.csv", "input_partial_month", "base_rate_shown",
     ):
         assert f"`{name}`" in text, name

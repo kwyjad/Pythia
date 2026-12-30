@@ -118,6 +118,8 @@ export const TIER_WORDS: Record<string, string> = {
   priority: "Priority: taken forward to forecasting",
   quiet: "Quiet: not forecast unless the break check flags it",
   rc_promoted: "Sent straight to the full panel by the break check",
+  standing_crisis: "Asked because the recorded figures show a large crisis; the scan did not select it",
+  rule_only: "Not scored: conflict questions come from the break check and the deaths rule",
 };
 
 /** What the Scan card says when triage did not run because the break check

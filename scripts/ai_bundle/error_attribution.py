@@ -14,6 +14,8 @@ adds the files that split a score into its parts, each answering one question:
 * ``rc_outcomes.csv`` (+ ``_summary``): does a regime-change flag predict that
   the outcome moves away from the last value shown, and in its direction?
 * ``unasked_outcomes.csv``: large outcomes in cells nobody asked about.
+* ``triage_scorecard.csv`` (+ summary): every large outcome per scan, asked or
+  not, and what put it on the list (``pythia/tools/triage_scorecard.py``).
 * ``experiments.csv`` and the split columns on ``rollups.csv``: did a prompt
   version, an advice arm, a recalibration or a lineup change help?
 * ``skill_history.csv``: paired skill per observed month, across the whole DB.
@@ -2212,7 +2214,8 @@ def emit_all(ctx: Context | None, out_dir: Path, *, ctx_error: str | None = None
     names = [
         "trace_stages.csv", "trace_stages_summary.csv", "update_value.csv",
         "update_value_summary.csv", "rc_outcomes.csv", "rc_outcomes_summary.csv",
-        "unasked_outcomes.csv", "experiments.csv", "skill_history.csv",
+        "unasked_outcomes.csv", "triage_scorecard.csv", "triage_scorecard_summary.csv",
+        "experiments.csv", "skill_history.csv",
         "tail_outcomes.csv", "binary_reliability.csv", "headline.json",
     ]
     if ctx is None:
@@ -2258,6 +2261,16 @@ def emit_all(ctx: Context | None, out_dir: Path, *, ctx_error: str | None = None
         digest["unasked"] = rows
         return write_csv(out_dir / "unasked_outcomes.csv", UNASKED_COLUMNS, rows)
 
+    def triage_scorecard() -> int:
+        from pythia.tools import triage_scorecard as ts
+
+        need("hs_triage")
+        rows, summary = ts.build(ctx.con)
+        write_csv(out_dir / "triage_scorecard_summary.csv", ts.SUMMARY_COLUMNS, summary)
+        result.ok("triage_scorecard_summary.csv", len(summary))
+        digest["triage_scorecard"] = ts.digest_lines(rows, summary)
+        return write_csv(out_dir / "triage_scorecard.csv", ts.COLUMNS, rows)
+
     def experiments() -> int:
         return write_csv(out_dir / "experiments.csv", EXPERIMENT_COLUMNS, build_experiments(ctx))
 
@@ -2285,6 +2298,7 @@ def emit_all(ctx: Context | None, out_dir: Path, *, ctx_error: str | None = None
         ("update_value.csv", update_value, "update_value_summary.csv"),
         ("rc_outcomes.csv", rc_outcomes, "rc_outcomes_summary.csv"),
         ("unasked_outcomes.csv", unasked, None),
+        ("triage_scorecard.csv", triage_scorecard, "triage_scorecard_summary.csv"),
         ("experiments.csv", experiments, None),
         ("skill_history.csv", history, None),
         ("tail_outcomes.csv", tails, "binary_reliability.csv"),

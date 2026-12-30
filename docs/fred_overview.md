@@ -26,7 +26,7 @@ Details in Sections 4 and 7.
 
 1. **Evidence.** Fred gathers web sources on change and on the current situation (Section 3).
 2. **Regime change.** A model judges whether the coming months may break from the historical pattern, and how likely and large a break would be.
-3. **Triage.** A model scores how serious the hazard is now; flagged hazards skip this.
+3. **Triage.** A model scores how serious the hazard is; flagged hazards skip this. From the February 2027 run, large standing crises are also asked about by fixed rules on recorded figures (Section 3).
 4. **Counter-evidence.** For flagged floods, droughts and cyclones, Fred searches for reasons the change might not happen; for conflict it does not.
 5. **Two tracks.** Flagged questions go to a four-model ensemble (Claude Opus 5.5, GPT-6.1 Sol, Gemini 4 Argon, Gemini 3.8 Flash); serious unflagged questions go to Gemini 3.8 Flash alone. From the 13 January 2027 run, conflict-death questions go to the ensemble where the country's record is least sure instead of where flagged (Section 5).
 6. **Combining.** The models' answers are averaged into one forecast, and that average is the published forecast. Calibration weights tilt it toward the models with the better record once a hazard and measure has twenty scored questions; below that every model counts equally. A correction for each model's known lean is worked out and scored beside the forecast, but not used. For conflict deaths the published figure starts from the country's own record of monthly deaths and blends in the models' view by a weight fitted on past questions, and never less than a quarter (Section 5).
@@ -226,6 +226,17 @@ Triage is skipped in three cases:
 
 Both the regime-change and triage steps run once per hazard, at temperature 0. A second pass with a different model can be switched on, but is off: two passes of the same model at temperature 0 give the same answer. The web searches for different hazards run in parallel; the model assessments run one at a time to control rate limits and cost. A hazard whose answer comes back malformed is repaired by a second model before it is given up.
 
+From the February 2027 run, fixed rules read the recorded figures and ask about every scanned country in a **large standing crisis**, whatever triage says:
+- **Food crisis:** a million or more people in Phase 3 or worse in the latest figures, where those are current enough to grade. The food question alone is asked, without the drought alert.
+- **Conflict:** 500 or more deaths in the last twelve complete months, or 100 or more in any of the last three.
+- **Floods and cyclones:** an orange or red GDACS alert in the same six calendar months in at least two of the last ten years.
+
+A rule adds questions, for the single model, and never removes one. The prompt says which figure caused the question. A rule whose source is missing or out of date does nothing and says so. The limits were chosen after looking at the 2026 scans, so only later scans can test them.
+
+Two changes follow from March 2027. Conflict is no longer triaged by a model, provided the rule has first run beside it for a month and the deaths data can be read; conflict questions then come from the regime-change flag and the rule. And floods and cyclones are scored on the chance of a serious event during the forecast window, rather than on what is under way today. That wording runs in February as a shadow, stored and unused, and takes over only if nearly all its answers can be read and it would not select more than half the countries.
+
+Each month a scorecard lists the large outcomes that followed every scan, whether Fred had asked about them, what put them on the list, and what the rules alone would have caught.
+
 ### Counter-evidence
 
 For each hazard at regime-change level 1 or above (at most two per country), Fred runs two or three searches for reasons the predicted change might not happen: for an expected conflict escalation, peace talks and ceasefire progress; for drought, revised rainfall forecasts. A model writes up the counter-evidence, past situations that looked similar but did not shift, stabilising factors, and a verdict: strong, moderate or weak counter-evidence, or inconclusive.
@@ -234,7 +245,7 @@ Fred does not run this check for conflict, from the December 2026 run: the regim
 
 ### What comes out
 
-Each country and hazard ends with a triage score, a tier, the regime-change judgements and a **track**: Track 1 (the full ensemble) for level 1 or above, Track 2 (a single model) for priority hazards at level 0, and no forecast otherwise. Level 2 or above always forces a forecast.
+Each country and hazard ends with a triage score, a tier, the regime-change judgements and a **track**: Track 1 (the full ensemble) for level 1 or above, Track 2 (a single model) for priority hazards at level 0 and for questions a rule added, and no forecast otherwise. Level 2 or above always forces a forecast.
 
 ## 4. Questions
 
@@ -659,6 +670,7 @@ This section summarises the changes from July to December 2026, the period in wh
 ### December 2026
 
 - **Two trials end by a written rule.** From 11 February 2027, once twenty questions have scores, Sibyl keeps whichever of its two trials has done better, with Fred's stored data in view or without, and publishes that one alone. The second reader of the scan stops after its two months, December and January.
+- **Large standing crises are always asked about.** From the February 2027 run, fixed rules on recorded figures add the food, conflict, flood and cyclone questions the scan leaves out: 17 of the 32 scanned countries with a million or more people in food crisis had no food question in December. A monthly scorecard shows which large crises were missed.
 - **A budget for each month.** From the 11 January 2027 refresh one full cycle is held under 100 dollars, with extras dropped in a fixed order and the ensemble never touched. The Costs page shows the month against its budget.
 - **Cheaper reports.** The account of how Fred did is written once a cycle, from a summary a quarter the size, and a wrong country name now costs a corrected sentence rather than a second report.
 - **A rewritten prompt for conflict deaths.** From the 13 January 2027 run the ensemble gets the rewritten conflict prompt; on past questions it cut one model's error by about a fifth, and still did not beat the reference. Claude Opus 5.5 keeps answering the old prompt too, so the change is judged live. More prompt lanes run on the ensemble track again, within 8 dollars a run.

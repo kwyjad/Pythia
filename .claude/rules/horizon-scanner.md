@@ -4,6 +4,9 @@ paths:
   - "pythia/web_research/**"
   - "pythia/adversarial_check.py"
   - "scripts/ci/grounding_citation.py"
+  - "scripts/create_questions_from_triage.py"
+  - "pythia/tools/standing_crisis.py"
+  - "pythia/triage_settings.py"
 ---
 
 # Horizon Scanner: grounding, triage and status
@@ -14,6 +17,9 @@ Governs search spend, the grounding gate and per-country status. The stories beh
 - A gate whose query fails must not answer quietly, and it binds every predicate it computes: `_hazard_has_grounding` computed `iso3_up` and never bound it (so it asked whether ANY country had grounding), and filtered on `success = true` against a table that has no such column — DuckDB raised, the bare `except` returned False, and with the Brave breaker tripped EVERY hazard of EVERY country was blocked as ungrounded. No test hit the SQL, because the breaker tests patch the function; the gate now runs against a real `llm_calls` in a test.
 - A per-country timing or grounding view must attribute HS calls by `call_type`, never by `phase` — every HS row carries `phase='hs_triage'`.
 - A skip is not a failure; any status roll-up must run over the same list that decided what to actually do.
+- A question asked by a rule sits on a hazard triage turned down: anything that decides per question must read `run_questions.tier` before `hs_triage.need_full_spd`, or it drops the question in silence (`_question_needs_spd` did).
+- A selection rule that cannot read its source returns `unread`, never an empty list, and a model call is retired only while the rule standing in for it can be read (`standing_crisis.conflict_call_retired`).
+- A triage score chooses questions for a window that opens next month: its anchors must score that window, not the day of the scan.
 
 ## See also
 

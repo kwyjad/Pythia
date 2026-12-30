@@ -60,6 +60,7 @@ not_experiments:
   base_rate_block_version: "Prompt version of the prior block (v1, v2; v3_refpool in the ace_v2a/ace_v2b lanes, and in Track 1 production on ACE/FATALITIES from the January 2027 run). A rollout record, not an arm; the lanes carry the comparison."
   rc_guidance: "Prompt version of the RC guidance a member saw (v2b_facts: the ace_v2b prompt); the arm itself is rc_shift_arm."
   PYTHIA_RC_SHIFT_GUIDANCE: "Turns the shift guidance on for everyone; off in production while the split test runs."
+  PYTHIA_TRIAGE_PLACEHOLDER_LABEL: "A data repair: prompts say a regime-change selection was never triaged instead of printing its placeholder 0.0. No held-out group; the off state is the old prompt."
   PYTHIA_CYCLE_BUDGET_USD: "The monthly cycle's budget (pythia/cycle_budget.py), not an arm."
   PYTHIA_CYCLE_WARN_USD: "The monthly cycle's warning mark, not an arm."
   PYTHIA_ONE_OFF: "Names a job whose spend is counted apart from the cycle, not an arm."
@@ -2543,6 +2544,73 @@ experiments:
     decision: {owner: Kevin Wyjad, date: "2026-12-08", outcome: "version 3 is the drought reference", commit: null}
     evidence: backtest
     measure: {kind: paired_models, a: __ext_dr_event_ref, b: __ext_climatology, score_type: brier, hazard: DR, metric: EVENT_OCCURRENCE, track: null}
+
+  - id: triage_window_wording
+    title: Flood and cyclone triage scored on the forecast window, beside the wording scored on the day of the scan
+    status: planned
+    hypothesis: Asked for the chance of a serious event inside the window, triage picks out more of the countries that go on to have an Orange or Red alert, at no more questions per alert caught.
+    origin: Triage review, 30 December 2026 (suggestion 3; docs/triage_results.md)
+    scope: {hazard: "FL, TC", metric: question selection, track: "2"}
+    unit: country and hazard in one scan
+    arms: {table: hs_triage_shadow, values: [window_v2, production]}
+    flag: {name: PYTHIA_TRIAGE_SEASONAL_ANCHORS_SHADOW_FROM, production: "2027-03 (config.yaml triage:)"}
+    first_run: {date: "2027-02-13", run_id: null}
+    metric: recall and precision at 0.50
+    comparison: window_v2 minus production, against an Orange or Red GDACS alert in the six window months
+    stopping_rule:
+      min_n_per_arm: 60
+      early: null
+      review_by: "2027-10-15"
+      proposed: false
+      note: >-
+        One scan, about 128 pairs, about USD 1.40 once. The new wording goes
+        live in the March 2027 scan if it answers well enough
+        (triage_shadow.ready). That is a check that it works, not that it is
+        better: the February window closes on 31 August 2027, and only then can
+        the two be compared on outcomes. The owner accepted the switch before
+        the outcomes on 30 December 2026. Old scores are kept, so the February
+        comparison stands whatever happens in March.
+    decision: {owner: Kevin Wyjad, date: null, outcome: null, commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "hs_triage_shadow beside hs_triage, against facts_resolved event_occurrence; missed alerts in triage_scorecard.csv"
+      sql: |
+        SELECT 'window_v2' AS arm, COUNT(*) FROM hs_triage_shadow WHERE status = 'ok' AND NOT COALESCE(is_test, FALSE)
+      stamped_sql: "SELECT COUNT(*) FROM hs_triage_shadow WHERE NOT COALESCE(is_test, FALSE)"
+
+  - id: standing_crisis_rules
+    title: Fixed rules on recorded figures beside triage's choice of questions
+    status: planned
+    hypothesis: The rules name nearly every country that goes on to have a large outcome, so the conflict triage call adds nothing they miss.
+    origin: Triage review, 30 December 2026 (suggestions 2 and 4; docs/triage_results.md)
+    scope: {hazard: "ACE, DR food, FL, TC", metric: question selection, track: "2"}
+    unit: large outcome in a country after one scan
+    arms: {table: standing_crisis_rules, values: [rule, triage]}
+    flag: {name: PYTHIA_TRIAGE_STANDING_CRISIS_FROM, production: "2027-03 (config.yaml triage:)"}
+    first_run: {date: "2027-02-13", run_id: null}
+    metric: large outcomes caught
+    comparison: caught by the rules alone minus caught by the scan alone (triage_scorecard_summary.csv)
+    stopping_rule:
+      min_n_per_arm: 10
+      early: null
+      review_by: "2027-06-15"
+      proposed: false
+      note: >-
+        The count is scans. The limits were chosen on the July to December 2026
+        scans, so only scans from February 2027 count. The conflict triage call
+        stops from the March 2027 scan by the owner's decision of 30 December
+        2026, where the rule has run beside it and can read its source. Reopen
+        that if a country outside the rules, seen by triage alone in February,
+        reaches 100 deaths in a month.
+    decision: {owner: Kevin Wyjad, date: "2026-12-30", outcome: "rules add questions from February 2027; the conflict call stops from March", commit: null}
+    evidence: live
+    measure:
+      kind: count_sql
+      judged_in: "triage_scorecard_summary.csv in the scored bundle"
+      sql: |
+        SELECT 'scans' AS arm, COUNT(*) FROM standing_crisis_rules WHERE NOT COALESCE(is_test, FALSE)
+      stamped_sql: "SELECT COUNT(*) FROM standing_crisis_rules WHERE NOT COALESCE(is_test, FALSE)"
 
   - id: unasked_drought_statistical_only
     title: Statistical-only drought event forecasts for countries the scanner did not ask about (proposal)

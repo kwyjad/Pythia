@@ -5440,7 +5440,7 @@ def _reported_triage_tier(scenario_tier: Any, triage_row: dict[str, Any] | None)
                 status = str(parsed.get("status") or "")
         except Exception:
             status = ""
-    if status == "rc_promoted" or tier == "rc_promoted":
+    if {status, tier} & {"rc_promoted", "rule_only"}:
         return "not_triaged"
     if not tier:
         return ""

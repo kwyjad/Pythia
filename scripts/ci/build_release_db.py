@@ -228,6 +228,7 @@ PUBLISHED_TABLES = frozenset(
         "hs_scenarios",
         "hs_stage_state",
         "hs_triage",
+        "hs_triage_shadow",
         "interpretations",
         "llm_calls",
         "manifests",
@@ -262,6 +263,7 @@ PUBLISHED_TABLES = frozenset(
         "signal_hit_rates",
         "snapshots",
         "source_coverage",
+        "standing_crisis_rules",
         "views_scored_forecasts",
     }
 )
