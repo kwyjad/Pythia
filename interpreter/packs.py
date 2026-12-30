@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from interpreter import gating, names, panels, render, selection
+from interpreter import gating, names, panels, render, rescoring, selection
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,8 +46,11 @@ class Pack:
     pack_hash: str = ""
     # Hash of the scored-outcome table alone (``scores_flat.csv``). The pack
     # hash covers every file, the manifest's build timestamp included, so it
-    # differs on every build and cannot say whether the SCORES changed.
+    # differs on every build and cannot say whether the SCORES changed. Write
+    # times are left out of it (interpreter/rescoring.py).
     outcome_hash: str = ""
+    # {question: {month ahead: outcome}} behind those scores.
+    outcomes: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _read_all(path: Path) -> dict[str, bytes]:
@@ -93,9 +96,7 @@ def load_pack(path: str | Path) -> Pack:
         (raw[n] for n in sorted(raw) if n.rsplit("/", 1)[-1] == "scores_flat.csv"),
         None,
     )
-    outcome_hash = (
-        hashlib.sha256(outcome_bytes).hexdigest()[:16] if outcome_bytes is not None else ""
-    )
+    score_rows = _csv_rows(outcome_bytes.decode("utf-8", errors="replace")) if outcome_bytes else []
 
     pack = Pack(
         kind=kind,
@@ -103,7 +104,8 @@ def load_pack(path: str | Path) -> Pack:
         manifest=manifest,
         files={},
         pack_hash=digest.hexdigest()[:16],
-        outcome_hash=outcome_hash,
+        outcome_hash=rescoring.scores_hash(score_rows),
+        outcomes=rescoring.question_outcomes(score_rows),
     )
 
     def _text(name: str) -> str | None:
@@ -930,6 +932,82 @@ def performance_figures(pack: Pack) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _section(title: str, text: str) -> str:
+    return f"\n\n===== {title} =====\n\n{text.strip()}\n"
+
+
+def _cut_to_fit(text: str, max_tokens: int, estimate_tokens) -> str:
+    """The leading lines of ``text`` that fit ``max_tokens`` ("" for none).
+
+    Whole lines only: half a CSV row or half a sentence reads as a fact.
+    """
+    if max_tokens <= 0:
+        return ""
+    lines = text.strip().split("\n")
+    lo, hi = 0, len(lines)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if estimate_tokens("\n".join(lines[:mid])) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    return "\n".join(lines[:lo])
+
+
+#: Kept free, once anything is cut, for the notice that says what was.
+_NOTICE_TOKENS = 300
+
+
+def _fit_sections(
+    sections: list[tuple[str, str, int]], budget_tokens: int, estimate_tokens
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Render the fixed sections under the budget; returns (texts, what was cut).
+
+    Each section is (title, text, rank); the highest rank is cut first, from
+    its tail. Rank 0 is never cut: without the manifest and the figures there
+    is no report to write.
+    """
+    rendered = {i: _section(t, x) for i, (t, x, _) in enumerate(sections)}
+    used = sum(estimate_tokens(x) for x in rendered.values())
+    cut: list[dict[str, Any]] = []
+    if used > budget_tokens:
+        budget_tokens -= _NOTICE_TOKENS
+    for i in sorted(rendered, key=lambda j: -sections[j][2]):
+        if used <= budget_tokens or sections[i][2] <= 0:
+            break
+        title, text, _ = sections[i]
+        had = estimate_tokens(rendered[i])
+        room = had - (used - budget_tokens) - estimate_tokens(_section(title, ""))
+        kept = _cut_to_fit(text, room, estimate_tokens)
+        n_all, n_kept = len(text.strip().split("\n")), len(kept.split("\n")) if kept else 0
+        rendered[i] = _section(title, kept) if kept else ""
+        used += (estimate_tokens(rendered[i]) if kept else 0) - had
+        cut.append({"section": title, "lines_kept": n_kept, "lines_total": n_all})
+    return [rendered[i] for i in range(len(sections)) if rendered[i]], cut
+
+
+#: Per-member fields the report's model is not sent. Each member's row carries
+#: a full copy of the prompt it was sent, about 28,000 characters, so one
+#: conflict record of 13 December 2026 held the same prompt six times and
+#: pushed other entries' records out of a limit that worked.
+_MEMBER_FIELDS_LEFT_OUT = ("sent_prompt_override",)
+
+
+def _record_for_input(record: Any) -> tuple[Any, bool]:
+    """(the record without the member prompt copies, whether any was removed)."""
+    members = record.get("members") if isinstance(record, dict) else None
+    if not isinstance(members, list):
+        return record, False
+    if not any(isinstance(m, dict) and m.get(f) for m in members for f in _MEMBER_FIELDS_LEFT_OUT):
+        return record, False
+    slim = [
+        {k: v for k, v in m.items() if k not in _MEMBER_FIELDS_LEFT_OUT}
+        if isinstance(m, dict) else m
+        for m in members
+    ]
+    return {**record, "members": slim}, True
+
+
 def assemble_input_text(
     pack: Pack,
     *,
@@ -938,51 +1016,69 @@ def assemble_input_text(
 ) -> tuple[str, dict[str, Any]]:
     """The pack rendered as one model-input string, under the budget.
 
-    Fixed sections always ride; question records (current pack) are appended
-    in attention-rank order until the budget is spent — same contiguous-tail
-    truncation contract as the bundle builder, recorded in the returned
-    stats, never silent.
+    The budget covers every section. For a scored pack the least important
+    section is cut from its tail until the rest fits. For a current-run pack
+    question records are appended in report order until the budget is spent,
+    after fixed sections that may take at most half of it. Whatever is left
+    out is named in the prompt and in the returned stats, never silent.
     """
-    parts: list[str] = []
-
-    def _section(title: str, text: str) -> str:
-        return f"\n\n===== {title} =====\n\n{text.strip()}\n"
-
-    parts.append(_section("MANIFEST", json.dumps(pack.manifest, indent=1, default=str)))
+    # (title, text, rank): the highest rank is given up first.
+    sections: list[tuple[str, str, int]] = [
+        ("MANIFEST", json.dumps(pack.manifest, indent=1, default=str), 0),
+    ]
     if "ANALYST_GUIDE.md" in pack.files:
-        parts.append(_section("ANALYST GUIDE", pack.files["ANALYST_GUIDE.md"]))
+        sections.append(("ANALYST GUIDE", pack.files["ANALYST_GUIDE.md"], 2))
 
     if pack.kind == "current":
-        for name, title in (
-            ("attention_index.csv", "ATTENTION INDEX (csv)"),
-            ("deltas.json", "DELTAS VS PREVIOUS RUN (incl. persistence)"),
-            ("blind_spots.json", "BLIND SPOTS"),
-            ("decision_calendar.json", "DECISION CALENDAR (deadlines are derived)"),
-            ("sibyl.json", "SECOND READER (Sibyl)"),
-            ("sector_comparison.json", "SECTOR COMPARISON (ACAPS)"),
-            ("performance_outlook.json", "WHAT RESOLVES, AND WHEN"),
+        for name, title, rank in (
+            ("attention_index.csv", "ATTENTION INDEX (csv)", 1),
+            ("deltas.json", "DELTAS VS PREVIOUS RUN (incl. persistence)", 3),
+            ("blind_spots.json", "BLIND SPOTS", 3),
+            ("decision_calendar.json", "DECISION CALENDAR (deadlines are derived)", 1),
+            ("sibyl.json", "SECOND READER (Sibyl)", 4),
+            ("sector_comparison.json", "SECTOR COMPARISON (ACAPS)", 6),
+            ("performance_outlook.json", "WHAT RESOLVES, AND WHEN", 5),
         ):
             if name in pack.files:
-                parts.append(_section(title, pack.files[name]))
+                sections.append((title, pack.files[name], rank))
     else:
-        for name, title in (
-            ("digest.md", "DIGEST"),
-            ("rollups.csv", "ROLLUPS incl. skill (csv)"),
-            ("questions_index.csv", "QUESTIONS INDEX (csv)"),
-            ("calibration_advice.md", "CALIBRATION ADVICE"),
-            ("briefing/02_case_studies.md", "CASE STUDIES"),
+        from interpreter import scored_input
+
+        if "digest.md" in pack.files:
+            sections.append(("DIGEST", pack.files["digest.md"], 1))
+        if pack.rollups:
+            sections.append(("ROLLUPS SUMMARY incl. skill (csv)",
+                             scored_input.rollup_section(pack.rollups), 4))
+        if "questions_index.csv" in pack.files:
+            sections.append(("QUESTIONS INDEX (csv)",
+                             scored_input.index_section(pack.files["questions_index.csv"]), 5))
+        for name, title, rank in (
+            ("calibration_advice.md", "CALIBRATION ADVICE", 6),
+            ("briefing/02_case_studies.md", "CASE STUDIES", 3),
         ):
             if name in pack.files:
-                parts.append(_section(title, pack.files[name]))
+                sections.append((title, pack.files[name], rank))
         perf = performance_figures(pack)
         if perf:
-            parts.append(_section(
+            sections.append((
                 "PERFORMANCE FIGURES (placeholder keys for prose)",
-                json.dumps(perf, indent=1, default=str),
+                json.dumps(perf, indent=1, default=str), 0,
             ))
 
-    fixed_text = "".join(parts)
-    used = estimate_tokens(fixed_text)
+    has_records = pack.kind == "current" and bool(pack.records)
+    parts, sections_cut = _fit_sections(
+        sections, budget_tokens // 2 if has_records else budget_tokens, estimate_tokens,
+    )
+    if sections_cut:
+        parts.append(_section("SECTION TRUNCATION NOTICE", (
+            "These sections were cut from their end to fit the token budget: "
+            + "; ".join(
+                f"{c['section']} ({c['lines_kept']} of {c['lines_total']} lines kept)"
+                for c in sections_cut
+            )
+            + ". Do not describe what you cannot see as absent."
+        )))
+    used = sum(estimate_tokens(p) for p in parts)
     kept: list[str] = []
     truncated: list[str] = []
 
@@ -1004,13 +1100,18 @@ def assemble_input_text(
             if str(r.get("question_id") or "") in pack.records
             and str(r.get("question_id") or "") not in seen
         ]
+        prompts_left_out = False
         for qid in ordered:
             if truncated:
                 truncated.append(qid)
                 continue
+            record, slimmed = _record_for_input(pack.records[qid])
+            prompts_left_out = prompts_left_out or slimmed
             text = _section(
                 f"QUESTION RECORD {qid}",
-                json.dumps(pack.records[qid], indent=1, default=str),
+                # Compact: the indentation alone was an eighth of the records.
+                json.dumps(record, separators=(",", ":"),
+                           ensure_ascii=False, default=str),
             )
             tokens = estimate_tokens(text)
             if kept and used + tokens > budget_tokens:
@@ -1019,6 +1120,11 @@ def assemble_input_text(
             parts.append(text)
             used += tokens
             kept.append(qid)
+        if prompts_left_out:
+            parts.append(_section("LEFT OUT OF THE RECORDS", (
+                "Each member's own copy of the prompt it was sent "
+                "(sent_prompt_override). The record's spd_prompt shows that prompt."
+            )))
         if truncated:
             dropped_covered = [q for q in truncated if q in seen]
             notice = (
@@ -1043,5 +1149,9 @@ def assemble_input_text(
         "budget_tokens": budget_tokens,
         "records_kept": kept,
         "records_truncated": truncated,
+        "sections_cut": sections_cut,
+        "section_tokens": {
+            title: estimate_tokens(_section(title, text)) for title, text, _ in sections
+        },
     }
     return "".join(parts), stats

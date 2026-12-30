@@ -814,6 +814,8 @@ export type InterpreterCallEntry = {
 
 export type InterpreterPerformance = {
   plain_summary?: string;
+  /** Set by the code when outcomes moved a little after the section was written. */
+  revision_note?: string;
   skill_statement?: string;
   best_calls?: InterpreterCallEntry[];
   worst_calls?: InterpreterCallEntry[];

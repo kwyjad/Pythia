@@ -285,6 +285,11 @@ def run(con, *, month: Optional[str] = None, top_n: Optional[int] = None, max_us
     month = rows[0]["month"]
     top = sorted(rows, key=lambda r: -float(r["probability"]))[:n]
     run_id = f"escalation_judge_{month}"
+    if call is None and ROLES[1] in roles:
+        from pythia import cycle_budget
+
+        if not cycle_budget.ask("judge_second", con=con, run_id=run_id).run:
+            roles = [r for r in roles if r != ROLES[1]]
     spent, asked, failed = 0.0, 0, 0
     is_test = is_test_mode()
     for r in top:
@@ -306,7 +311,7 @@ def run(con, *, month: Optional[str] = None, top_n: Optional[int] = None, max_us
                  p, json.dumps(reasons), sum(1 for x in reasons if x.get("date")), resp, err or None, c,
                  r.get("model_version"), PROMPT_VERSION, is_test, datetime.now(timezone.utc).replace(tzinfo=None)])
     return {"status": "ok", "month": month, "countries": len(top), "asked": asked, "unparsed": failed,
-            "cost_usd": spent}
+            "cost_usd": spent, "roles": list(roles)}
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

@@ -6,6 +6,7 @@ import CostsClient, {
   RunRuntimesResponse,
 } from "./CostsClient";
 import { apiGet } from "../../../lib/api";
+import CycleCost, { CycleCostResponse } from "./CycleCost";
 import BillingReconciliation, { BillingResponse } from "./BillingReconciliation";
 
 export const metadata = { title: "Costs" };
@@ -36,7 +37,7 @@ const CostsPage = async (
   if (process.env.NODE_ENV !== "production") {
     console.log("[page] dynamic=force-dynamic", { route: "/how-it-works/costs" });
   }
-  const [total, monthly, runs, latencies, runRuntimes, billing] = await Promise.all([
+  const [total, monthly, runs, latencies, runRuntimes, billing, cycle] = await Promise.all([
     safeGet<CostsResponse>("/costs/total", {
       tables: { summary: [], by_model: [], by_phase: [] },
     }, testParam),
@@ -49,10 +50,14 @@ const CostsPage = async (
     safeGet<LatenciesResponse>("/costs/latencies", { rows: [] }, testParam),
     safeGet<RunRuntimesResponse>("/costs/run_runtimes", { rows: [] }, testParam),
     safeGet<BillingResponse>("/costs/billing_reconciliation", { has_table: false, rows: [] }),
+    safeGet<CycleCostResponse | null>("/costs/cycle", null),
   ]);
 
   return (
     <Suspense fallback={<div />}>
+      <div className="mb-8">
+        <CycleCost data={cycle} />
+      </div>
       <CostsClient
         total={total.tables}
         monthly={monthly.tables}

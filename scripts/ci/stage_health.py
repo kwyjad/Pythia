@@ -657,6 +657,16 @@ def _markdown(rep: Dict[str, Any]) -> str:
     return "\n".join(L)
 
 
+def _cycle_cost(con) -> Dict[str, Any]:
+    """The whole monthly cycle against its budget (pythia/cycle_budget.py)."""
+    try:
+        from pythia.cycle_budget import cycle_report
+
+        return cycle_report(con)
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        return {"cycle": "", "error": type(exc).__name__}
+
+
 def _emit_summary(text: str) -> None:
     path = os.getenv("GITHUB_STEP_SUMMARY")
     if not path:
@@ -716,6 +726,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "cost": _cost(con, hs_run_id, args.fc_run_id.strip(), since),
             "sibyl": _sibyl(con, hs_run_id, args.sibyl_run_id.strip()),
             "rc_shadow": _rc_shadow(con, hs_run_id),
+            "cycle_cost": _cycle_cost(con),
         }
     finally:
         try:
@@ -733,6 +744,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"[warn] could not write {out}: {type(exc).__name__}: {exc}")
 
     md = _markdown(rep)
+    cycle = rep["cycle_cost"]
+    if cycle.get("cycle"):
+        from pythia.cycle_budget import render
+
+        md += "\n" + render(cycle)
+    if (cycle.get("total_usd") or 0) > (cycle.get("warn_usd") or float("inf")):
+        print(
+            f"::warning title=Cycle cost::USD {cycle['total_usd']:.2f} spent this cycle, past the "
+            f"{cycle['warn_usd']:.0f} mark of a {cycle['budget_usd']:.0f} budget"
+        )
     print(md)
     _emit_summary(md)
 

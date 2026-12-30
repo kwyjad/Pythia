@@ -137,6 +137,7 @@ jobs:
           IN_MODE: ${{ inputs.mode || 'batch' }}
           IN_DRY: ${{ (github.event_name != 'workflow_dispatch' || inputs.dry_run == true || inputs.dry_run == 'true') && '1' || '0' }}
           PYTHIA_BATCH_API_ENABLED: "1"
+          PYTHIA_ONE_OFF: hindcast
         run: |
           set -euo pipefail
           rm -f data/resolver.duckdb.wal

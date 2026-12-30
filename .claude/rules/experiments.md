@@ -48,6 +48,7 @@ Governs anything registered in the experiments register, prompt lanes, hindcasts
 - Two experiments that run at once draw their arms from DIFFERENT hashes (a salted key per test), or every question in one arm of the first sits in one arm of the second and neither can be read; and a question recorded in a treatment arm received the treatment, or it is stamped as having received none (`advice_empty`).
 - An experiment arm is stamped only where the treatment can reach: the RC shift guidance is in the SPD prompt, so a binary question is in neither arm. The 7 Oct 2026 rehearsal stamped four EVENT_OCCURRENCE questions; the bundles' arm splits leave those stamps out.
 - A change whose effect is uncertain ships with a comparison group: a share of questions is held out by a hash of the question id, the arm is recorded on the rows, and no effect is reported below ten questions an arm.
+- A new paid part of the cycle gets a line in `pythia/cycle_budget.py` (`PARTS`, `classify`): required, or optional with its place in the order. An optional one asks `cycle_budget.ask` before it starts, and a run it loses is recorded "not run, budget", never left as a missing result. The ensemble never asks.
 
 ## See also
 

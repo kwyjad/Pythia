@@ -210,6 +210,8 @@ async def log_forecaster_llm_call(
     error_message = derive_error_message(error_text_local)
     response_format = derive_response_format(response)
 
+    from pythia.cycle_budget import one_off_stamp
+
     try:
         con = connect(read_only=False)
         _ensure_schema_once(con)
@@ -244,6 +246,7 @@ async def log_forecaster_llm_call(
             "hazard_code",
             "metric",
             "is_test",
+            "one_off",
         ]
         params = [
             call_id,
@@ -276,6 +279,7 @@ async def log_forecaster_llm_call(
             hazard_code,
             metric,
             is_test,
+            one_off_stamp(),
         ]
         placeholders = ", ".join(["?"] * len(cols))
         sql = f"INSERT INTO llm_calls ({', '.join(cols)}) VALUES ({placeholders})"

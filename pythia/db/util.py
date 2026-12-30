@@ -36,6 +36,9 @@ def ensure_llm_calls_columns(conn: duckdb.DuckDBPyConnection) -> None:
         ("is_test", "BOOLEAN"),
         # TRUE only for the regime-change shadow arm (horizon_scanner/rc_shadow.py).
         ("is_shadow", "BOOLEAN"),
+        # The name of a one-off job (a backfill, a hindcast) whose spend is not
+        # the cycle's (pythia/cycle_budget.py). NULL for the monthly run.
+        ("one_off", "TEXT"),
     ]
     for name, col_type in columns:
         conn.execute(f"ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS {name} {col_type}")
@@ -215,6 +218,8 @@ def log_web_research_call(
 
     from pythia.secret_scrub import scrub_text
 
+    from pythia.cycle_budget import one_off_stamp
+
     # Error and usage text is scrubbed where it is written: the table ships
     # in the public release, and a request error can quote a credential.
     error_text = scrub_text(error_text)
@@ -231,8 +236,8 @@ def log_web_research_call(
             usage_json, elapsed_ms, prompt_tokens, completion_tokens, total_tokens,
             cost_usd, error_text, status, error_type, error_message, response_format,
             hazard_scores_json, hazard_scores_parse_ok,
-            timestamp, iso3, hazard_code, metric
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            timestamp, iso3, hazard_code, metric, one_off
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             str(uuid.uuid4()),
@@ -264,5 +269,6 @@ def log_web_research_call(
             iso3,
             hazard_code,
             metric,
+            one_off_stamp(),
         ],
     )

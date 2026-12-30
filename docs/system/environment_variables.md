@@ -72,7 +72,10 @@ How this part of Fred works. Moved word for word from `CLAUDE.md` at commit `9f0
 | `PYTHIA_BUNDLE_WORKFLOW_LOGS` | Capture the cycle's Actions logs into the debug bundle (0/1, default 1; needs `GITHUB_TOKEN` + `GITHUB_REPOSITORY`, degrades to a recorded problem without them) |
 | `PYTHIA_BUNDLE_FETCH_PROVIDER_OBJECTS` | Fetch the raw provider batch objects into the debug bundle (0/1, default 1; needs the provider keys, degrades to a recorded skip without them) |
 | `CALIBRATION_FAMILY_PRIOR_QUESTIONS` | How many questions a retired family version's Brier record counts for when it seeds its successor's calibration weight (default 10; 0 disables the carry-over) |
-| `PYTHIA_INTERPRETER_MAX_PACK_TOKENS` | Current-run bundle hard token cap (default 250000; low-ranked question records truncated, recorded in the manifest) |
+| `PYTHIA_INTERPRETER_MAX_PACK_TOKENS` | Cap on the whole prompt of either report (default 250000, estimated from characters at the measured rate for each report; sections are cut in rank order and the prompt names what was left out; low-ranked question records truncated, recorded in the manifest) |
+| `PYTHIA_INTERPRETER_RESCORE_MIN_SHARE` | Share of scored questions whose outcome must have changed or become known before a cycle earns a second scored report (default 0.10) |
+| `PYTHIA_CYCLE_BUDGET_USD`, `PYTHIA_CYCLE_WARN_USD` | The monthly cycle's budget and warning mark (defaults 100 and 80, from `app.cycle_budget_usd` and `app.cycle_warn_usd`; `docs/system/cycle_budget.md`) |
+| `PYTHIA_ONE_OFF` | Names a job whose spend is not the monthly cycle's (a backfill, a hindcast, a replay); stamped on `llm_calls.one_off` |
 | `PYTHIA_INTERPRETER_TOP_N` | Attention list length for the current-run bundle's deltas (default 8) |
 | `PYTHIA_INTERPRETER_PER_CAPITA_FLOOR` | Absolute `eiv_nominal` floor for the per-capita attention ranking (default 10000) |
 | `PYTHIA_INTERPRETER_ENABLED` | Interpreter kill switch (default 1) |

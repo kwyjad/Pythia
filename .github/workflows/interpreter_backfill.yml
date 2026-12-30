@@ -39,13 +39,19 @@ concurrency:
         default: ""
         type: string
       kind:
-        description: "Report kind (combined folds in the latest scored report if one exists)"
+        description: "Report kind (combined folds in the latest scored report if one exists; scored needs pack_run_id)"
         required: false
         default: "combined"
         type: choice
         options:
           - "combined"
           - "current"
+          - "scored"
+      pack_run_id:
+        description: "scored only: the workflow run whose pythia-ai-analysis-bundle to report on"
+        required: false
+        default: ""
+        type: string
       force:
         description: "Write a new version even when an ok report already exists for the run"
         required: false
@@ -128,6 +134,9 @@ jobs:
       RESOLVER_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
       PYTHIA_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # Asked for by hand, so counted apart from the monthly cycle
+      # (pythia/cycle_budget.py).
+      PYTHIA_ONE_OFF: report rewritten by hand
       SIGNATURE_REQUIRED_TABLES: questions,hs_triage,question_research,forecasts_ensemble,llm_calls,facts_resolved,facts_deltas,acled_monthly_fatalities
       SIGNATURE_OPTIONAL_TABLES: scenarios,hdx_signals,enso_state,seasonal_tc_outlooks,seasonal_tc_context_cache,forecast_deviation,interpretations
 
@@ -218,11 +227,37 @@ jobs:
           echo "Runs to interpret: ${RESOLVED}"
           echo "run_ids=${RESOLVED}" >> "$GITHUB_OUTPUT"
 
+      # The scored report from a bundle an earlier run built: the estimated
+      # cost first, then the call. --force, because somebody asked.
+      - name: Generate the scored report
+        if: ${{ inputs.kind == 'scored' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_PACK_RUN: ${{ inputs.pack_run_id }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${IN_PACK_RUN}" =~ ^[0-9]+$ ]]; then
+            echo "::error::kind=scored needs pack_run_id, a workflow run id"
+            exit 1
+          fi
+          mkdir -p ai_bundle/scored interpreter_out diagnostics
+          gh run download "${IN_PACK_RUN}" -R "${GITHUB_REPOSITORY}" \
+            -n pythia-ai-analysis-bundle -D ai_bundle/scored
+          PACK="$(find ai_bundle/scored -name 'scored_forecast_analysis__*.zip' | sort | tail -n 1)"
+          python -m interpreter.run --db "${RESOLVER_DB_URL}" --kind scored --pack "${PACK}" \
+            --force --dry-run 2>&1 | tee diagnostics/estimate_scored.log
+          python -m scripts.ci.report_estimate diagnostics/estimate_scored.log
+          python -m interpreter.run --db "${RESOLVER_DB_URL}" --kind scored --pack "${PACK}" \
+            --force --out-dir interpreter_out 2>&1 | tee diagnostics/interpreter_scored.log | tail -n 5
+          grep -q '"status": "ok"' diagnostics/interpreter_scored.log || \
+            echo "::warning::the scored report is not ok (see diagnostics/interpreter_scored.log)"
+
       # One report per run: deviation rows (idempotent, delete-then-insert
       # per run), then the pack, then the model call. A failure on one run is
       # recorded and the remaining runs still run — one bad run must not cost
       # the others their report.
       - name: Generate reports
+        if: ${{ inputs.kind != 'scored' }}
         env:
           RUN_IDS: ${{ steps.runs.outputs.run_ids }}
           KIND: ${{ inputs.kind || 'combined' }}
@@ -265,6 +300,11 @@ jobs:
             if [ "${FORCE}" = "1" ]; then
               RUN_ARGS="--force"
             fi
+            # What it should cost, before it is spent.
+            python -m interpreter.run --db "${RESOLVER_DB_URL}" --kind "${KIND}" \
+              --pack "${PACK}" --run-id "${RUN}" ${RUN_ARGS} --dry-run \
+              > "diagnostics/estimate_${RUN}.log" 2>&1
+            python -m scripts.ci.report_estimate "diagnostics/estimate_${RUN}.log" || true
             python -m interpreter.run \
               --db "${RESOLVER_DB_URL}" \
               --kind "${KIND}" \

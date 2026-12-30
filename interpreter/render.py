@@ -944,6 +944,8 @@ def _performance_lines(
     else:
         if performance.get("plain_summary"):
             lines.append(resolver.resolve_text(str(performance["plain_summary"])))
+        if performance.get("revision_note"):
+            lines += ["", f"*{performance['revision_note']}*"]
         if performance.get("skill_statement"):
             lines.append("")
             lines.append(resolver.resolve_text(str(performance["skill_statement"])))

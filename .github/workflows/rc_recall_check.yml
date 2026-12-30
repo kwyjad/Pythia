@@ -70,6 +70,8 @@ jobs:
     env:
       RESOLVER_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
       PYTHIA_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
+      # Counted apart from the monthly cycle (pythia/cycle_budget.py).
+      PYTHIA_ONE_OFF: regime-change replay
       IN_REPLAY: ${{ inputs.replay == true || inputs.replay == 'true' }}
       IN_REPLAY_MAX_USD: ${{ inputs.replay_max_usd || '10' }}
     steps:

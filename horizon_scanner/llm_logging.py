@@ -256,6 +256,8 @@ def log_hs_llm_call(
         )
         return
 
+    from pythia.cycle_budget import one_off_stamp
+
     try:
         # Make sure llm_calls exists with the expected schema.
         ensure_schema(con)
@@ -294,8 +296,9 @@ def log_hs_llm_call(
                 hazard_code,
                 metric,
                 is_test,
-                is_shadow
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                is_shadow,
+                one_off
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             [
                 call_id,
@@ -329,6 +332,7 @@ def log_hs_llm_call(
                 None,  # metric not defined at HS stage
                 is_test,
                 bool(is_shadow),
+                one_off_stamp(),
             ],
         )
 

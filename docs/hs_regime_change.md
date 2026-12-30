@@ -101,7 +101,7 @@ shadow off.
 
 **Where it is stored.**
 - `hs_rc_shadow`: one row per (run, country, hazard): status (`ok`, `error`,
-  `parse_error`, `skipped_cap`, `unfinished`), likelihood, magnitude, score,
+  `parse_error`, `skipped_cap`, `skipped_budget` (the cycle guard dropped the arm), `unfinished`), likelihood, magnitude, score,
   level, direction, window, rationale and trigger signals, cost, source
   (`batch`, `sync`, `sync_fallback`, `replay`), `is_shadow`, `is_replay`,
   `is_test`.
