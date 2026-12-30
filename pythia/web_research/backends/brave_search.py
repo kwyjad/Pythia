@@ -31,6 +31,32 @@ logger = logging.getLogger(__name__)
 # Brave Search API endpoint
 _BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 
+#: What the ``country`` and ``search_lang`` parameters accept (Brave's Web
+#: Search API reference, read 30 December 2026). Any other value is refused
+#: with HTTP 422, and three refusals in a row trip the circuit breaker.
+BRAVE_COUNTRIES = frozenset(
+    "AR AU AT BE BR CA CL DK FI FR DE GR HK IN ID IT JP KR MY MX NL NZ NO CN PL PT PH RU SA ZA ES SE CH TW TR "
+    "GB US ALL".split())
+BRAVE_SEARCH_LANGS = frozenset(
+    "ar eu bn bg ca zh-hans zh-hant hr cs da nl en en-gb et fi fr gl de el gu he hi hu is it ja jp kn ko lv lt ms "
+    "ml mr nb pl pt-br pt-pt pa ro ru sr sk sl es sv ta te th tr uk vi".split())
+
+
+def supported_hints(lang: str | None, country: str | None) -> tuple[str | None, str | None]:
+    """(search_lang, country) as Brave accepts them.
+
+    A country outside Brave's list becomes ``ALL``, because leaving it out
+    means the United States. ``pt`` becomes Brazil's or Portugal's form. A
+    language Brave does not list is left out.
+    """
+    region = (country or "").strip().upper()
+    code = (lang or "").strip().lower()
+    if code == "pt":
+        code = "pt-br" if region == "BR" else "pt-pt"
+    return (code if code in BRAVE_SEARCH_LANGS else None,
+            (region if region in BRAVE_COUNTRIES else "ALL") if region else None)
+
+
 # Cost per query in USD ($5 / 1000 queries)
 BRAVE_COST_PER_QUERY = 0.005
 

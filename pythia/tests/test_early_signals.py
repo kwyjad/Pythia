@@ -270,6 +270,75 @@ def test_local_news_runs_under_its_cap(monkeypatch):
     assert stored == len([r for r in out["rows"] if r.get("lang")])
 
 
+def test_every_local_news_request_uses_codes_brave_accepts():
+    """Brave answers any other code with HTTP 422, and three in a row stop
+    every search after them (13 December 2026)."""
+    from pythia.tools import local_news_signal as ln
+    from pythia.web_research.backends import brave_search as bs
+
+    for iso, langs in ln.LANGS.items():
+        for lang in langs:
+            code, region = bs.supported_hints(lang, ln._iso2(iso))
+            assert region in bs.BRAVE_COUNTRIES, iso
+            assert code is None or code in bs.BRAVE_SEARCH_LANGS, lang
+    assert bs.supported_hints("ar", "LB") == ("ar", "ALL")
+    assert bs.supported_hints("pt", "BR") == ("pt-br", "BR")
+    assert bs.supported_hints("pt", "MZ") == ("pt-pt", "ALL")
+    assert bs.supported_hints(None, None) == (None, None)
+
+
+def _ln_status(monkeypatch, *, http, results=(), answer='{"reports": []}'):
+    from pythia.tools import local_news_signal as ln
+    from pythia.web_research import brave_circuit_breaker
+    from pythia.web_research.backends import brave_search as bs
+
+    brave_circuit_breaker.reset()
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "x")
+    monkeypatch.setattr(ln, "top_countries", lambda con, **k: ("2027-02", ["LBN", "IRN", "AFG", "TUR"]))
+
+    class Resp:
+        status_code = http
+
+        def json(self):
+            return {"web": {"results": list(results)}}
+
+    monkeypatch.setattr(bs.requests, "get", lambda *a, **k: Resp())
+    con = duckdb.connect()
+    out = ln.run(con, call=lambda p: (answer, {"cost_usd": 0.001}, ""), log_calls=False)
+    brave_circuit_breaker.reset()
+    return out, [r[0] for r in con.execute(f"SELECT status FROM {ln.TABLE}").fetchall()]
+
+
+def test_a_refused_search_is_unread_not_quiet(monkeypatch, capsys):
+    out, stored = _ln_status(monkeypatch, http=422)
+    assert stored[:3] == ["search_failed:http_422"] * 3
+    assert stored[3:] == ["search_failed:circuit_breaker_tripped"] * 2  # Pashto, Turkish
+    assert out["n_unread"] == 5 and "5 of 5 searches were not read" in capsys.readouterr().out
+
+
+def test_an_answered_search_with_nothing_in_it_is_quiet(monkeypatch):
+    out, stored = _ln_status(monkeypatch, http=200)
+    assert set(stored) == {"ok"} and out["n_unread"] == 0
+
+
+def test_a_model_answer_nobody_can_read_is_unread(monkeypatch):
+    hit = [{"url": "https://a", "title": "t", "description": "d"}]
+    _, stored = _ln_status(monkeypatch, http=200, results=hit, answer="I could not find")
+    assert set(stored) == {"model_unreadable"}
+
+
+def test_the_first_runs_false_zeros_are_relabelled():
+    from pythia.tools import local_news_signal as ln
+
+    con = duckdb.connect()
+    ln.ensure_table(con)
+    row = "INSERT INTO local_news_signal (epoch, iso3, n_results, status, created_at) VALUES "
+    con.execute(row + "('2027-01', 'LBN', 0, 'ok', '2026-12-13 12:35:12'), ('2027-02', 'LBN', 0, 'ok', '2027-01-13')")
+    ln.ensure_table(con)
+    got = con.execute("SELECT status FROM local_news_signal ORDER BY epoch").fetchall()
+    assert got[0][0].startswith("search_failed") and got[1][0] == "ok"
+
+
 def test_a_signal_is_judged_only_in_months_the_pool_also_covers():
     from pythia.tools import escalation_signals as sig
 

@@ -208,6 +208,7 @@ A new entry goes at the top of its file, with a line here.
 
 ## [Connectors and upstream data](connectors.md)
 
+- 2026-12-30: The local news signal read nothing and stored fifteen quiet countries
 - 2026-12-15: The first FIRMS backfill read nothing: every request asked for 10 days and FIRMS accepts 5
 - 2026-10-12: DR Phase 3+ questions were asked where the source had stopped publishing
 - 2026-10-01: ACLED moved to cursor pagination; offset `page` dies on 27 October 2026

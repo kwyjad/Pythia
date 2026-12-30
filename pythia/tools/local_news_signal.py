@@ -16,13 +16,21 @@ its URL is one of the results and its quote is found in that result's text
 (the prompt 8 rule for model-read evidence); the rest are counted as
 rejected. The country's count of verified reports is the signal.
 
+A row is ``ok`` only when the search was answered and, where there was
+something to read, the model's answer could be read. ``no reports`` and ``not
+read`` are different facts: on the first run (13 December 2026) Brave refused
+the country codes for Lebanon, Iran and Afghanistan (HTTP 422), the circuit
+breaker stopped the rest, and all fifteen countries were stored as quiet.
+
 There is no history: it runs from the next forecast run, is stored in
 ``local_news_signal`` (excluded from the release: it holds third-party
 quotes) and is scored once its target months resolve (register
 ``local_news_signal``). It reaches no prompt and no forecast. Spend is capped
 at ``PYTHIA_LOCAL_NEWS_MAX_USD`` (3) a run, Brave queries included.
 
-CLI: ``python -m pythia.tools.local_news_signal --db <duckdb> [--max-usd 3] [--out <json>]``
+CLI: ``python -m pythia.tools.local_news_signal --db <duckdb> [--max-usd 3] [--out <json>]``;
+``--probe`` instead searches once in each language, prints what came back,
+stores nothing, and exits 1 if the search service refused any of them.
 """
 
 from __future__ import annotations
@@ -33,7 +41,7 @@ import logging
 import os
 import re
 import unicodedata
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 LOG = logging.getLogger(__name__)
@@ -47,9 +55,8 @@ BRAVE_COST_USD = 0.005
 DEFAULT_MAX_USD = 3.0
 PROMPT_VERSION = "local_news_v1"
 
-#: Main languages per country: (Brave search_lang or None where Brave does not
-#: support the language, the words searched). English is not listed: the
-#: grounding search already reads English.
+#: The words searched in each language. English is not listed: the grounding
+#: search already reads English.
 _WORDS = {
     "fr": "combats affrontements attaque groupe armé",
     "ar": "اشتباكات هجوم قتال مسلحين",
@@ -70,7 +77,6 @@ _WORDS = {
     "bn": "সংঘর্ষ হামলা সশস্ত্র",
     "he": "קרבות התקפה",
 }
-_BRAVE_LANGS = {"fr", "ar", "es", "ru", "uk", "tr", "hi", "bn", "he", "pt"}
 LANGS: Dict[str, Tuple[str, ...]] = {
     "AFG": ("fa", "ps"), "BFA": ("fr",), "BDI": ("fr",), "CAF": ("fr",), "CMR": ("fr",), "COD": ("fr", "sw"),
     "COG": ("fr",), "CIV": ("fr",), "DZA": ("ar", "fr"), "EGY": ("ar",), "ETH": ("am",), "HTI": ("fr",),
@@ -103,6 +109,10 @@ def ensure_table(con) -> None:
         epoch VARCHAR, iso3 VARCHAR, lang VARCHAR, routing_rank INTEGER, n_results INTEGER,
         n_reports INTEGER, n_rejected INTEGER, items_json VARCHAR, cost_usd DOUBLE,
         prompt_version VARCHAR, status VARCHAR, created_at TIMESTAMP, is_test BOOLEAN)""")
+    # The first run's rows, stored as quiet when nothing had been searched.
+    con.execute(f"""UPDATE {TABLE} SET status = 'search_failed:not recorded at the time'
+        WHERE epoch = '2027-01' AND status = 'ok' AND n_results = 0
+        AND created_at < TIMESTAMP '2026-12-14'""")
 
 
 # ---------------------------------------------------------------------------
@@ -141,11 +151,25 @@ def top_countries(con, *, n: int = TOP_N, known_at: Optional[date] = None) -> Tu
 # ---------------------------------------------------------------------------
 # search, read, verify
 # ---------------------------------------------------------------------------
-def default_search(query: str, lang: Optional[str], country: Optional[str]) -> List[Dict[str, str]]:
-    from pythia.web_research.backends.brave_search import fetch_via_brave_search
+class SearchFailed(RuntimeError):
+    """The search was refused or never sent: nothing was read."""
 
+
+def default_search(query: str, lang: Optional[str], country: Optional[str]) -> List[Dict[str, str]]:
+    """The results, ``[]`` when Brave answered and had none. Raises
+    :class:`SearchFailed` when it did not answer."""
+    from pythia.web_research.backends.brave_search import fetch_via_brave_search, supported_hints
+
+    lang, country = supported_hints(lang, country)
+    today = datetime.now(timezone.utc).date()
+    window = f"{today - timedelta(days=RECENCY_DAYS)}to{today}"
     pack = fetch_via_brave_search(query, recency_days=RECENCY_DAYS, include_structural=False, timeout_sec=30,
-                                  max_results=MAX_RESULTS, search_lang=lang, country=country, max_queries=1)
+                                  max_results=MAX_RESULTS, search_lang=lang, country=country, max_queries=1,
+                                  freshness_override=window)
+    http = (pack.debug or {}).get("status_code")
+    if http != 200:
+        kind = str((pack.error or {}).get("type") or "unknown")
+        raise SearchFailed(f"http_{http}" if http else kind)
     return [{"url": s.url, "title": s.title or "", "snippet": s.summary or "", "date": s.date or ""}
             for s in (pack.sources or [])]
 
@@ -170,6 +194,15 @@ def build_prompt(country: str, lang: str, results: Sequence[Mapping[str, str]]) 
     for i, r in enumerate(results, 1):
         lines.append(f"[{i}] URL: {r.get('url')}\nTitle: {r.get('title')}\nSnippet: {r.get('snippet')}\n")
     return "\n".join(lines)
+
+
+def readable(answer: str) -> bool:
+    """Is the model's answer a JSON object with a list of reports?"""
+    try:
+        obj = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return isinstance(obj, dict) and isinstance(obj.get("reports"), list)
 
 
 def verify(answer: str, results: Sequence[Mapping[str, str]]) -> Tuple[List[Dict[str, Any]], int]:
@@ -271,9 +304,10 @@ def run(con, *, max_usd: float = DEFAULT_MAX_USD, search: Optional[SearchFn] = N
             if not words:
                 continue
             try:
-                results = search(words, lang if lang in _BRAVE_LANGS else None, _iso2(iso))
+                results = search(words, lang, _iso2(iso))
             except Exception as exc:  # noqa: BLE001
-                results, status = [], f"search_failed:{type(exc).__name__}"
+                why = str(exc) if isinstance(exc, SearchFailed) else type(exc).__name__
+                results, status = [], f"search_failed:{why}"
             else:
                 status = "ok"
             spent += BRAVE_COST_USD
@@ -287,6 +321,8 @@ def run(con, *, max_usd: float = DEFAULT_MAX_USD, search: Optional[SearchFn] = N
                     _log(prompt, answer, usage, err, iso, epoch or "")
                 if err:
                     status = "model_failed"
+                elif not readable(answer):
+                    status = "model_unreadable"
                 else:
                     items, rejected = verify(answer, results)
             con.execute(f"INSERT INTO {TABLE} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -297,16 +333,45 @@ def run(con, *, max_usd: float = DEFAULT_MAX_USD, search: Optional[SearchFn] = N
         if out["stopped_by"]:
             break
     out["spent_usd"] = round(spent, 4)
+    searched = [r for r in out["rows"] if r.get("lang")]
+    unread = [r for r in searched if r["status"] != "ok"]
+    out["n_searched"], out["n_unread"] = len(searched), len(unread)
+    if unread:
+        why = ", ".join(sorted({r["status"] for r in unread}))
+        print(f"::warning title=Local news signal::{len(unread)} of {len(searched)} searches were not read ({why})")
     return out
+
+
+def probe(search: Optional[SearchFn] = None) -> int:
+    """Search once in each language, for the first country that lists it.
+    Prints the counts; 1 when any search was refused."""
+    from pythia.web_research import brave_circuit_breaker as breaker
+
+    search, failed = search or default_search, 0
+    for lang, words in _WORDS.items():
+        iso = next(i for i, langs in LANGS.items() if lang in langs)
+        breaker.reset()  # one refusal must not hide the next answer
+        try:
+            got = search(words, lang, _iso2(iso))
+            print(f"{lang} {iso}: {len(got)} results; {(got[0]['title'] if got else '')[:80]}")
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            print(f"::error title=Local news probe::{lang} {iso}: {type(exc).__name__} {exc}")
+    return 1 if failed else 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--probe", action="store_true", help="search once in each language and store nothing")
     ap.add_argument("--max-usd", type=float, default=float(os.getenv("PYTHIA_LOCAL_NEWS_MAX_USD", DEFAULT_MAX_USD)))
     ap.add_argument("--out")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
+    if args.probe:
+        return probe()
+    if not args.db:
+        ap.error("--db is required")
     import duckdb
 
     con = duckdb.connect(args.db.replace("duckdb:///", ""))

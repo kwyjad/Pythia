@@ -20,6 +20,8 @@ paths:
   - "pythia/tools/ingest_structured_data.py"
   - "pythia/tools/phase3_eligibility.py"
   - "pythia/tools/early_signals.py"
+  - "pythia/tools/local_news_signal.py"
+  - "pythia/web_research/backends/brave_search.py"
   - "horizon_scanner/hdx_signals.py"
   - "horizon_scanner/conflict_forecasts.py"
   - "horizon_scanner/reliefweb.py"
@@ -59,6 +61,7 @@ Governs every fetch from an outside source, whatever the source. The stories beh
 - A rejected credential is a failure class of its own (`emdat.FAILURE_AUTH`): it never recovers on a re-run, it is announced with a `::error::` naming the secret, it is recorded on the `source_fetches` run-log stream, and the bundle fails a run that configured a key and read nothing.
 - When collapsing revisions of one fact, the LATEST informed report wins: source priority, then non-null value, then most-recent publication. `drop_duplicates(keep="first")` after an all-ascending sort keeps the earliest — check the sort direction before trusting it.
 - An adapter can only carry what `CANONICAL_COLUMNS` lists (`resolver/transform/adapters/base.py`), and `load_and_derive` drops anything outside its own copy of that list — check both before assuming connector metadata reaches `facts_resolved`.
+- Brave accepts 37 country codes and a fixed list of languages, and refuses anything else with HTTP 422: hints pass through `brave_search.supported_hints`. Its wrapper returns an EMPTY pack for a refusal, so a caller reads `debug["status_code"]` before it calls an empty answer quiet.
 
 ## See also
 

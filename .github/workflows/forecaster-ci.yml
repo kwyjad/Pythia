@@ -38,6 +38,8 @@ on:
       - "pythia/tests/test_prompt10b.py"
       - "pythia/tests/test_prompt13.py"
       - "pythia/tools/early_signals_clean.py"
+      - "pythia/tools/local_news_signal.py"
+      - "pythia/web_research/backends/brave_search.py"
       - "sibyl/advice.py"
       - "sibyl/score_variants.py"
       - "sibyl/shadow.py"
