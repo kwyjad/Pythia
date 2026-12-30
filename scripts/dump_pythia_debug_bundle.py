@@ -6881,6 +6881,13 @@ def emit_operational_files(
         except Exception as exc:  # noqa: BLE001
             extra.append({"subsystem": "Adversarial Sync", "status": "WARN",
                           "detail": f"could not be counted: {type(exc).__name__}: {exc}"})
+        try:
+            from pythia.conflict_prompt import run_counts
+
+            extra.append(health_extra.conflict_prompt_check(run_counts(con, str(data.forecaster_run_id or ""))))
+        except Exception as exc:  # noqa: BLE001
+            extra.append({"subsystem": "Conflict Prompt", "status": "WARN",
+                          "detail": f"could not be counted: {type(exc).__name__}: {exc}"})
         if health_checks is not None:
             health_checks.extend(extra)
         hr = out_dir / f"health_report__{run}.json"

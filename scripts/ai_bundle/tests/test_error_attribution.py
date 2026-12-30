@@ -179,6 +179,24 @@ def _ctx(db: str, qids=("Q1", "Q2")) -> ea.Context:
     return ea.build_context(con, list(qids))
 
 
+def test_a_lanes_prompt_version_never_names_the_question(db):
+    # On Track 2 one model forecasts and several lanes run beside it.
+    con = duckdb.connect(db)
+    con.execute("UPDATE forecasts_raw SET base_rate_block_version = 'prior_anchor_v2' WHERE question_id = 'Q1'")
+    for v in ("ace_v2a", "ace_hitrates", "ace_movecall"):
+        _spd(con, "forecasts_raw", "r1", "Q1", f"model-a__lane_{v}", 1, POST, trace=json.dumps(TRACE))
+    con.execute("UPDATE forecasts_raw SET base_rate_block_version = 'prior_anchor_v3_refpool' "
+                "WHERE contains(model_name, '__lane_')")
+    con.close()
+    assert _ctx(db).qmeta["Q1"]["base_rate_block_version"] == "prior_anchor_v2"
+
+
+def test_the_reference_a_member_was_shown_follows_its_block_version():
+    assert ea.shown_reference("prior_anchor_v3_refpool") == ("reference_pool", "__ext_ref_pool")
+    assert ea.shown_reference("prior_anchor_v2") == ("level_volatility", "__ext_level_volatility")
+    assert ea.shown_reference("none") == ea.shown_reference(None) == ("climatology", "__ext_climatology")
+
+
 # ---------------------------------------------------------------------------
 # input_partial_month
 # ---------------------------------------------------------------------------

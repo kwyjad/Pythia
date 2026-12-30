@@ -143,3 +143,45 @@ def test_prompt_lanes_reports_the_gate_per_track(tmp_path):
     assert ef.lane_live_status(con, "ace_v2b", "anthropic", 1).startswith("live on Opus on track 1")
     rows = {r["variant"]: r for r in ef.lane_rows(con)}
     assert "track 2: fails" in rows["ace_v2b"]["gate"]
+
+
+OPUS = "claude-opus-5-5"
+
+
+def _new_prompt(con, qids):
+    """Production on these questions was sent ace_v2b (Track 1 from Jan 2027)."""
+    con.execute("ALTER TABLE forecasts_raw ADD COLUMN IF NOT EXISTS rc_guidance TEXT")
+    for q in qids:
+        con.execute("UPDATE forecasts_raw SET rc_guidance = 'v2b_facts' WHERE question_id = ? "
+                    "AND NOT contains(model_name, '__lane_')", [q])
+
+
+def test_the_new_prompt_is_judged_against_the_old_one_on_the_same_model(tmp_path):
+    con = _db(tmp_path)
+    # December: old prompt in production. January: new prompt, corrected or not.
+    _add(con, "dec", {OPUS: 0.90, f"{OPUS}__lane_ace_v2b": 0.10})
+    _add(con, "jan", {OPUS: 0.50, f"{OPUS}__raw": 0.20, f"{OPUS}__lane_ace_legacy": 0.30})
+    _add(con, "kept_old", {OPUS: 0.70, f"{OPUS}__lane_ace_legacy": 0.70})
+    _new_prompt(con, ["jan"])
+    entry = {e["id"]: e for e in yaml.safe_load(
+        (ROOT / "docs/experiments_register.yml").read_text(encoding="utf-8"))["experiments"]}["ace_v2b_live_t1"]
+    got = ef.measure_lane(con, entry["measure"])
+    # New minus old, uncorrected, and only where production was sent the new one.
+    assert set(got["paired_diffs"]) == {"jan"}
+    assert sum(got["paired_diffs"]["jan"]) == pytest.approx(-0.10)
+    assert entry["stopping_rule"]["min_n_per_arm"] == 60 and entry["stopping_rule"]["early"]["n"] == 40
+
+
+def test_a_lane_is_read_against_the_v2b_answer_wherever_it_was_given(tmp_path):
+    con = _db(tmp_path)
+    _add(con, "dec", {OPUS: 0.90, f"{OPUS}__lane_ace_v2b": 0.10, f"{OPUS}__lane_ace_dated": 0.15})
+    _add(con, "jan", {OPUS: 0.50, f"{OPUS}__raw": 0.20, f"{OPUS}__lane_ace_dated": 0.22})
+    _new_prompt(con, ["jan"])
+    m = {"kind": "lane", "variant": "ace_dated", "provider": "anthropic", "score_type": "crps"}
+    vs = ef.measure_lane(con, {**m, "vs_variant": "ace_v2b"})["paired_diffs"]
+    assert {q: round(sum(v), 6) for q, v in vs.items()} == {"dec": 0.05, "jan": 0.02}
+    # Against production, only the months production was sent the old prompt.
+    assert set(ef.measure_lane(con, m)["paired_diffs"]) == {"dec"}
+    # The CSV never averages the two together.
+    rows = [r for r in ef.lane_rows(con) if r["variant"] == "ace_dated" and r["n_pairs"]]
+    assert {r["production_prompt"] for r in rows} == {"legacy", "ace_v2b"}

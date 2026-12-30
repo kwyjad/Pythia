@@ -3,7 +3,7 @@
 # Licensed under the Pythia Non-Commercial Public License v1.0.
 # See the LICENSE file in the project root for details.
 
-"""Two health lines the forecast pipeline review needs and the table lacked.
+"""Three health lines the forecast pipeline review needs and the table lacked.
 
 **Prompt Cache.** On 13 November 2026 the executive summary showed prompt
 caching on with a 0.0% hit rate for Google (6.1M prompt tokens) and 0.1% for
@@ -18,6 +18,10 @@ for and never shown, or a block is shown with no check behind it. This counts
 questions at RC 1+, checks generated, checks injected (SPD prompts carrying
 the block), checks withheld by the adversarial experiment, and the two
 mismatches; FAIL when either mismatch is above zero.
+
+**Conflict Prompt.** From January 2027 Track 1 conflict-death questions are sent
+a rewritten prompt; a question the rewrite cannot be made for whole keeps the
+old one (``pythia/conflict_prompt.py``), and this says how many and why.
 
 Pure functions over rows the bundle already reads, plus one guarded DB reader.
 """
@@ -100,6 +104,22 @@ def adversarial_check(counts: Mapping[str, Any]) -> dict[str, Any]:
         return {"subsystem": "Adversarial Sync", "status": "N/A", "detail": detail}
     status = "FAIL" if (missed or phantom) else "OK"
     return {"subsystem": "Adversarial Sync", "status": status, "detail": detail}
+
+
+def conflict_prompt_check(counts: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The Conflict Prompt line: Track 1 conflict-death questions sent the
+    rewritten prompt, and those that kept the old one because part of the
+    rewrite could not be made. WARN when any did."""
+    name = "Conflict Prompt"
+    if not counts:
+        return {"subsystem": name, "status": "N/A",
+                "detail": "the old prompt (PYTHIA_ACE_T1_PROMPT not v2b, or no Track 1 conflict-death question)"}
+    detail = f"{counts['v2b']} of {counts['n']} Track 1 conflict-death questions sent ace_v2b"
+    if counts["legacy"]:
+        detail += f"; {counts['legacy']} kept the old prompt: " + "; ".join(
+            f"{q} ({r})" for q, r in list(counts["reasons"].items())[:5])
+        return {"subsystem": name, "status": "WARN", "detail": detail}
+    return {"subsystem": name, "status": "OK", "detail": detail}
 
 
 def collect_adversarial(con: Any, hs_run_id: str | None, fc_run_id: str | None) -> dict[str, Any]:

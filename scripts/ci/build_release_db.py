@@ -114,6 +114,10 @@ EXCLUDED_TABLES = frozenset(
         # dating pass's copy of the evidence text (third-party news).
         "hindcast_summary",
         "prompt_lane_selection",
+        # Which conflict prompt each Track 1 question was sent, with both texts
+        # (30 Dec 2026, pythia/conflict_prompt.py). The sent text is published
+        # in llm_calls.
+        "spd_prompt_version",
         "lane_evidence_dating",
         # ACLED by event day and the partial month in progress (Dec 2026,
         # pythia/tools/acled_nowcast.py): finer than the monthly totals the

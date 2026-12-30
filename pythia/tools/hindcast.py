@@ -9,8 +9,12 @@
 answer). For each resolved past question whose SPD prompt was logged
 (``llm_calls.prompt_text``), the harness sends to a model, today:
 
-* ``control`` — the prompt as it was SENT, unchanged;
-* each variant — the sent prompt with the variant's named sections replaced
+* ``control`` — the OLD conflict prompt (``legacy``): the prompt as it was sent,
+  unchanged, or, for a Track 1 question of a run from January 2027, whose
+  members were sent ``ace_v2b``, the old prompt the run built and stored beside
+  it (``pythia/conflict_prompt.py``). Nothing is rebuilt from today's database;
+  a question with no stored old prompt is left out and counted;
+* each variant — the control prompt with the variant's named sections replaced
   (``forecaster.prompt_lanes.build_variant_prompt``, the SAME function the
   live lanes use), with any data the variant needs computed as of the
   original forecast date (``variant_data(known_at=...)``).
@@ -200,15 +204,28 @@ class Source:
     prompt: str
     forecast_date: date
     resolved: Dict[int, int] = field(default_factory=dict)  # horizon -> outcome bucket
+    #: The prompt the live members answered: ``legacy`` or ``ace_v2b``.
+    #: ``prompt`` is the old prompt in both cases.
+    sent_version: str = "legacy"
 
 
-def load_sources(con, *, hazard: str, metric: str, prefer_model: Optional[str] = None) -> List[Source]:
+def source_prompt_version(applied_json: Any) -> str:
+    """The prompt version a stored hindcast row's source question was sent."""
+    try:
+        return str((json.loads(applied_json or "{}") or {}).get("source_prompt_version") or "legacy")
+    except (TypeError, ValueError):
+        return "legacy"
+
+
+def load_sources(con, *, hazard: str, metric: str, prefer_model: Optional[str] = None,
+                 dropped: Optional[Dict[str, int]] = None) -> List[Source]:
     """One logged SPD prompt per (production run, resolved question).
 
     The sent prompt is shared by every member except a member's own
     calibration note at its tail, which is cut off. The call of
     ``prefer_model`` is used where there is one, else the first by model id.
     """
+    from pythia import conflict_prompt as cp
     from pythia.buckets import n_buckets_for  # noqa: F401
     from pythia.tools.base_rate_spd import _bucket_index_for_value
 
@@ -266,10 +283,20 @@ def load_sources(con, *, hazard: str, metric: str, prefer_model: Optional[str] =
         fdate = ts.date() if isinstance(ts, datetime) else (ts if isinstance(ts, date) else None)
         if fdate is None or not r[4]:
             continue
+        sent = cp.LEGACY
+        if cp.V2B_MARKER in prompt:
+            sent = cp.V2B
+            row = cp.load(con, run, qid)
+            prompt = ((row or {}).get("legacy_prefix") or "") + ((row or {}).get("legacy_suffix") or "")
+            if not prompt:
+                if dropped is not None:
+                    k = "sent ace_v2b with no stored old prompt"
+                    dropped[k] = dropped.get(k, 0) + 1
+                continue
         out.append(Source(
             call_id=str(r[0]), run_id=run, question_id=qid, iso3=str(r[3]), window_ym=str(r[4])[:7],
             track=int(r[5]) if r[5] is not None else None, model_id=str(r[6]), prompt=prompt,
-            forecast_date=fdate, resolved=res.get(qid, {}),
+            forecast_date=fdate, resolved=res.get(qid, {}), sent_version=sent,
         ))
     return out
 
@@ -503,8 +530,13 @@ def plan(con, *, variants: Sequence[str], models: Sequence[str], hazard: str, me
         if not cut:
             mrep["reason"] = "no documented knowledge cutoff: not eligible"
             continue
-        sources = load_sources(con, hazard=hazard, metric=metric, prefer_model=model_id)
+        left_out: Dict[str, int] = {}
+        sources = load_sources(con, hazard=hazard, metric=metric, prefer_model=model_id, dropped=left_out)
         mrep["sources"] = len(sources)
+        mrep["sources_by_sent_prompt"] = {v: sum(1 for s in sources if s.sent_version == v)
+                                          for v in sorted({s.sent_version for s in sources})}
+        if left_out:
+            mrep["sources_left_out"] = left_out
         n_q = 0
         for src in sources:
             hs = eligible_horizons(src, cut)
@@ -602,6 +634,7 @@ def _applied_record(job: Job, trace: Optional[dict]) -> Dict[str, Any]:
     """What was replaced, plus the trace checks a summary reads (the dated
     lane's cited groups, the move-call flag); never the anchor vectors."""
     rec = {k: v for k, v in job.applied.items() if k != "_data"}
+    rec["source_prompt_version"] = job.src.sent_version
     if isinstance(trace, dict):
         if trace.get("lane_check"):
             rec["lane_check"] = trace["lane_check"]
@@ -798,7 +831,8 @@ def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
             ap = {}
         cell.setdefault((qid, h, model, src_run, track, src_model), {})[variant] = {
             "rps": rps(p, j), "p": p, "nu": nu, "am": am, "cost": float(cost or 0.0),
-            "check": (ap or {}).get("lane_check")}
+            "check": (ap or {}).get("lane_check"),
+            "sent": source_prompt_version(aj)}
     live: Dict[Tuple, float] = {}
     if _table_exists(con, "scores"):
         for qid, h, model, run, val in con.execute(
@@ -839,7 +873,9 @@ def summarize(con, *, metric: str = "FATALITIES") -> List[Dict[str, Any]]:
                 # usually an older model than the hindcast's, so a gap mixes a
                 # model change with any leak; the summary names the live
                 # models beside it.
-                lv, lname = _live_score(live, qid, h, run, src_model, track)
+                # A question sent ace_v2b has no live answer to the control.
+                lv, lname = ((None, None) if ctrl.get("sent") == "ace_v2b"
+                             else _live_score(live, qid, h, run, src_model, track))
                 if lv is not None:
                     g["live"].setdefault(qid, []).append(ctrl["rps"] - lv)
                     g["live_models"].add(lname)

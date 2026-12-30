@@ -612,7 +612,10 @@ def build_context(con, bundle_qids: Sequence[str], include_test: bool = False) -
     member_where = (
         " AND model_name NOT LIKE '%\\_\\_raw' ESCAPE '\\' "
         "AND model_name NOT LIKE '%\\_\\_recal' ESCAPE '\\' "
-        "AND model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\'"
+        "AND model_name NOT LIKE '%\\_\\_recal\\_rel' ESCAPE '\\' "
+        # A lane's version is the lane's own. On Track 2, where one model
+        # forecasts, the lanes outnumber it and named the question.
+        "AND model_name NOT LIKE '%\\_\\_lane\\_%' ESCAPE '\\'"
     )
     if fr:
         for col in ("base_rate_block_version", "rc_guidance", "rc_shift_arm", "advice_arm",
@@ -883,6 +886,18 @@ def _stage_stats(prefix: str, p: list[float] | None, j: int | None, scorers) -> 
     return out
 
 
+def shown_reference(block_version: Any) -> tuple[str, str]:
+    """``(label, reference model)`` of the distribution a member was shown, from
+    its ``base_rate_block_version``."""
+    from pythia.conflict_prompt import REFPOOL_BLOCK_VERSION
+
+    if block_version in (None, "none"):
+        return "climatology", "__ext_climatology"
+    if block_version == REFPOOL_BLOCK_VERSION:
+        return "reference_pool", "__ext_ref_pool"
+    return "level_volatility", "__ext_level_volatility"
+
+
 def build_trace_stages(ctx: Context) -> list[dict[str, Any]]:
     from scripts.ai_bundle.build_forecast_attribution_bundle import _normalise_rc
 
@@ -905,21 +920,20 @@ def build_trace_stages(ctx: Context) -> list[dict[str, Any]]:
         metric = meta["metric"]
         k = _n_buckets(metric)
         prior = _norm((trace.get("prior") or {}).get("spd") if isinstance(trace.get("prior"), dict) else None, k)
-        anchored = meta["base_rate_block_version"] not in ("none", None)
+        shown_label, src = shown_reference(meta["base_rate_block_version"])
         for h in range(1, 7):
             out = ctx.outcomes.get((qid, h))
             if not out or out.get("bucket0") is None:
                 continue
             j = out["bucket0"]
             final = _norm(_dense(vectors.get((qid, model, h)), k), k)
-            src = "__ext_level_volatility" if anchored else "__ext_climatology"
             shown = _norm(refs.get((qid, src, h)), k)
             row: dict[str, Any] = {
                 "question_id": qid, "run_id": meta["run_id"], "iso3": meta["iso3"],
                 "hazard_code": meta["hazard_code"], "metric": metric, "track": meta["track"],
                 "horizon_m": h, "model_name": model, "outcome_value": out["value"],
                 "realized_bucket": j + 1,
-                "shown_source": ("level_volatility" if anchored else "climatology") if shown else "absent",
+                "shown_source": shown_label if shown else "absent",
                 "shown_spd": _vjson(shown), "prior_spd": _vjson(prior), "final_spd": _vjson(final),
                 "rc_level": meta.get("rc_level"), "rc_direction": meta.get("rc_direction"),
                 "rc_assessment": _normalise_rc(trace.get("rc_assessment")),
@@ -1741,8 +1755,10 @@ def base_rate_shown(con, meta: Mapping[str, Any], record: Mapping[str, Any] | No
             }
         if meta.get("base_rate_block_version") not in (None, "none"):
             refs = _prov.reference_vectors(con, [str(meta["question_id"])])
-            vecs = {h: refs.get((str(meta["question_id"]), "__ext_level_volatility", h)) for h in range(1, 7)}
-            out["level_volatility"] = {
+            label, src = shown_reference(meta.get("base_rate_block_version"))
+            vecs = {h: refs.get((str(meta["question_id"]), src, h)) for h in range(1, 7)}
+            out["level_volatility"] = {"shown": False}
+            out[label] = {
                 "shown": True, "block_version": meta.get("base_rate_block_version"),
                 "source_table": "baseline_scored_forecasts",
                 "shown_horizons": [1, 6],

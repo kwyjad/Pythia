@@ -420,6 +420,7 @@ def test_the_artifact_step_runs_under_the_pipeline_prompt_flags() -> None:
         "PYTHIA_RC_SHIFT_GUIDANCE", "PYTHIA_RC_SHIFT_SHARE", "PYTHIA_PRIOR_ANCHOR_SPD",
         "PYTHIA_PRIOR_ANCHOR_BLOCK_VERSION", "PYTHIA_ADVICE_FAMILY_CARRYOVER",
         "PYTHIA_ADVICE_EXPERIMENT_SHARE", "PYTHIA_FAMILY_RECALIBRATION_MODE",
+        "PYTHIA_ACE_T1_PROMPT",
     )
     for key in keys:
         assert str(step["env"][key]) == str(pipeline[key]), key

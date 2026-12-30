@@ -15,6 +15,7 @@ from datetime import date, datetime
 import functools
 from typing import Any, Dict, Optional
 import json
+from pythia import conflict_prompt
 from pythia.buckets import labels_for, n_buckets_for
 
 from .config import CALIBRATION_PATH, ist_date
@@ -296,7 +297,11 @@ def _structured_member_advice(hz: str, m: str, name: str, rc_guidance: Optional[
     family = advice_family_for(name)
     names = [name] + ([f"family:{family}"] if family else [])
     rows = _advice_rows(hz, m, names)
-    drop_prior = prior_anchor_enabled() and hz == "ACE" and m == "FATALITIES"
+    # The ace_v2b prompt: these findings were measured on forecasts made under
+    # the old prompt. Its prior is handed over, and per-bucket numbers are the
+    # same measurement whose recalibration factors are refused to this prompt.
+    new_prompt = rc_guidance == conflict_prompt.RC_GUIDANCE_V2B
+    drop_prior = new_prompt or (prior_anchor_enabled() and hz == "ACE" and m == "FATALITIES")
     drop_buckets = False
     try:
         from pythia.tools import family_recalibration as fr
@@ -310,6 +315,7 @@ def _structured_member_advice(hz: str, m: str, name: str, rc_guidance: Optional[
             drop_buckets = info.get("mode") == "apply"
     except Exception:  # noqa: BLE001
         drop_buckets = False
+    drop_buckets = drop_buckets or new_prompt
     exact = rows.get(name) or {}
     if int(exact.get("n_questions") or 0) >= ADVICE_OWN_QUESTIONS:
         return render_advice_observations(
@@ -361,7 +367,8 @@ def load_member_calibration_advice(
         return ""
     if advice_arm(question_id) == "no_advice":
         return ""
-    structured = advice_family_carryover_enabled()
+    structured = (advice_family_carryover_enabled()
+                  or conflict_prompt.active(question_id) is not None)
     if not structured:
         try:
             from pythia.tools import family_recalibration as _fr
@@ -498,7 +505,8 @@ def _shared_advice_observations(con, hz: str, m: str, version_params: list, vers
         findings = json.loads(row[0]) if isinstance(row[0], str) else dict(row[0])
     except Exception:  # noqa: BLE001
         return ""
-    drop_prior = prior_anchor_enabled() and hz == "ACE" and m == "FATALITIES"
+    drop_prior = hz == "ACE" and m == "FATALITIES" and (
+        prior_anchor_enabled() or conflict_prompt.configured() == conflict_prompt.V2B)
     drop_horizon = _later_horizon_questions(con, hz, m) < ADVICE_LATER_HORIZON_MIN_QUESTIONS
     n = findings.get("n_questions")
     header = (
@@ -2092,7 +2100,9 @@ def rc_shift_share() -> float:
 def rc_shift_arm(question_id: Optional[str]) -> Optional[str]:
     """``"shift"`` or ``"control"`` for a question under the RC split test,
     None when the test is off (``PYTHIA_RC_SHIFT_SHARE`` 0, or the flag
-    ``PYTHIA_RC_SHIFT_GUIDANCE`` turning the guidance on for everyone).
+    ``PYTHIA_RC_SHIFT_GUIDANCE`` turning the guidance on for everyone), and
+    None for a question sent the ``ace_v2b`` prompt
+    (``pythia/conflict_prompt.py``), which replaces the wording the test varies.
 
     A pure function of the question id with its OWN salt (``"rc_shift:"``),
     so it is independent of the advice arm, whose hash is unsalted: crossing
@@ -2100,6 +2110,8 @@ def rc_shift_arm(question_id: Optional[str]) -> Optional[str]:
     """
     share = rc_shift_share()
     if share <= 0 or not question_id or rc_shift_guidance_enabled():
+        return None
+    if conflict_prompt.active(question_id):
         return None
     import hashlib
 
@@ -2183,10 +2195,23 @@ def rc_guidance_version(track: int = 1, question_id: Optional[str] = None) -> Op
     ``None`` means the legacy wording. Only Track 1 prompts change. With the
     flag on every Track 1 question gets the shift guidance; under the split
     test (``PYTHIA_RC_SHIFT_SHARE``) only the questions in the ``shift`` arm
-    do, and the control arm's prompt is byte-identical to the legacy one.
+    do, and the control arm's prompt is byte-identical to the legacy one. A
+    question sent the ``ace_v2b`` prompt carries that prompt's own name.
     """
 
     if track >= 2:
+        return None
+    if conflict_prompt.active(question_id):
+        return conflict_prompt.RC_GUIDANCE_V2B
+    return legacy_rc_guidance_version(question_id)
+
+
+def legacy_rc_guidance_version(question_id: Optional[str] = None) -> Optional[str]:
+    """The RC guidance in the Track 1 prompt as :func:`build_spd_prompt_v2`
+    builds it, before any transform. The prompt lanes are built from that text.
+    None for a question sent the ``ace_v2b`` prompt: its base carries no shift
+    guidance, or half the new prompts would hold a block the rewrite contradicts."""
+    if conflict_prompt.active(question_id):
         return None
     if rc_shift_guidance_enabled() or rc_shift_arm(question_id) == "shift":
         return RC_SHIFT_GUIDANCE_VERSION
@@ -2393,6 +2418,14 @@ def load_prior_anchor(question: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 def prior_anchor_block_version(question: Dict[str, Any]) -> Optional[str]:
     """What ``forecasts_raw.base_rate_block_version`` records for this question."""
+    sent = conflict_prompt.active(question.get("question_id"))
+    if sent:
+        return sent.get("block_version")
+    return legacy_prior_anchor_block_version(question)
+
+
+def legacy_prior_anchor_block_version(question: Dict[str, Any]) -> Optional[str]:
+    """The block version in the prompt before any transform (the lanes' base)."""
     anchor = load_prior_anchor(question)
     return anchor["version"] if anchor else None
 
@@ -2657,7 +2690,7 @@ def build_spd_prompt_v2(
         "- Level 2: treat base rate as less reliable; widen posterior; ensure non-trivial tail mass in the RC direction unless rebutted.\n"
         "- Level 3: explicitly model a regime-shift scenario; avoid narrow SPDs; tails must be meaningfully represented if direction is UP/DOWN.\n\n"
     )
-    rc_shift_on = rc_guidance_version(track, question.get("question_id")) is not None
+    rc_shift_on = track < 2 and legacy_rc_guidance_version(question.get("question_id")) is not None
     if rc_shift_on:
         # Same header and flag values; the legacy "widen" lines are replaced.
         rc_guidance = (

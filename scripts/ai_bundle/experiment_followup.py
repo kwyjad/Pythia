@@ -529,28 +529,54 @@ def _provider_of(name: str) -> str:
 def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     """Lane minus the same model's production forecast, or, with
     ``vs_variant``, minus the same model's ``vs_variant`` lane (batch 3
-    variants are read against ace_v2b, ace_short_low against ace_short), or,
+    variants are read against ace_v2b, ace_short_low against ace_short; where
+    production itself sent ace_v2b, that is the member's own forecast:
+    ``conflict_prompt.v2b_reference_sql``), or,
     with ``vs_model``, minus that model on the same (question, horizon): a
     run-less reference (``__ext_ref_pool_v2``) pairs with the question's
     forecast of record, as in ``paired_models`` (Dec 2026: ace_dated on Opus,
-    Track 1, judged against the published anchor)."""
+    Track 1, judged against the published anchor).
+
+    ``production_prompt`` names the prompt production must have been sent for a
+    lane-minus-production pair to count: ``ace_v2b`` for ace_legacy, ``legacy``
+    (the default) for every lane first compared with the old prompt. A pooled
+    mean over both would compare a lane with two different things.
+    ``production_minus_lane`` turns the difference round, so that a negative
+    figure favours what production sends."""
+    from pythia.conflict_prompt import v2b_production_sql, v2b_reference_sql
+
     scope, sparams = _scope_sql(m)
     sc = _score_col(m.get("score_type") or "crps")
     variant = str(m["variant"])
     marker = "__lane_" + variant
-    if m.get("vs_model"):
+    sb_table = "scores"
+    if m.get("vs_variant") == "ace_v2b":
+        sb_table = v2b_reference_sql(con)
+        pair_sql = ("AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '') "
+                    "AND sb.base_model = replace(sa.model_name, ?, '')")
+        pair_params: List[Any] = [marker]
+    elif m.get("vs_model"):
         pair_sql = f"{_pair_run_clause(con, m)} AND sb.model_name = ?"
-        pair_params: List[Any] = [str(m["vs_model"])]
+        pair_params = [str(m["vs_model"])]
     else:
         base_marker = ("__lane_" + str(m["vs_variant"])) if m.get("vs_variant") else ""
         pair_sql = ("AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '') "
                     "AND sb.model_name = replace(sa.model_name, ?, ?)")
         pair_params = [marker, base_marker]
+        if not base_marker:
+            want_new = str(m.get("production_prompt") or "legacy") == "ace_v2b"
+            pair_sql += (f" AND {'' if want_new else 'NOT '}EXISTS (SELECT 1 FROM {v2b_production_sql(con)} pr "
+                         "WHERE pr.run_id = sb.run_id AND pr.question_id = sb.question_id "
+                         "AND pr.base_model = sb.model_name)")
+            if want_new:
+                # The lane is never recalibrated, so production is read before it.
+                sb_table = ("(SELECT run_id, question_id, horizon_m, score_type, base_model AS model_name, value "
+                            f"FROM {v2b_reference_sql(con)})")
     rows = con.execute(
         f"""
         SELECT sa.question_id, sa.model_name, sa.value, sb.value, sa.horizon_m, sa.run_id
         FROM scores sa
-        JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
+        JOIN {sb_table} sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
              {pair_sql}
         JOIN questions q ON q.question_id = sa.question_id
@@ -562,6 +588,8 @@ def measure_lane(con, m: Mapping[str, Any]) -> Dict[str, Any]:
     ).fetchall()
     prov = str(m.get("provider") or "")
     rows = [r for r in rows if not prov or _provider_of(str(r[1]).replace(marker, "")) == prov]
+    if m.get("production_minus_lane"):
+        rows = [(r[0], r[1], r[3], r[2], *r[4:]) for r in rows]
     by_q = _diffs_by_q(rows)
     stamped = 0
     if _has_table(con, "forecasts_raw"):
@@ -1231,7 +1259,7 @@ def followup_rows(con, register: Mapping[str, Any], *, today: Optional[date] = N
 # prompt_lanes.csv
 # ---------------------------------------------------------------------------
 
-LANE_COLUMNS = ["variant", "base_model", "track", "n_questions", "n_pairs", "rps_diff", "lo90",
+LANE_COLUMNS = ["variant", "base_model", "track", "production_prompt", "n_questions", "n_pairs", "rps_diff", "lo90",
                 "hi90", "n_pairs_vs_v2b", "rps_diff_vs_v2b", "v2b_lo90", "v2b_hi90",
                 "lane_mass_on_anchor_modal", "base_mass_on_anchor_modal",
                 "lane_entropy", "base_entropy", "lane_share_no_update", "base_share_no_update",
@@ -1242,7 +1270,7 @@ LANE_COLUMNS = ["variant", "base_model", "track", "n_questions", "n_pairs", "rps
 #: saying why (kept in step with forecaster.prompt_lanes.LANE_IDS by a test).
 KNOWN_LANES = ("ace_v2a", "ace_v2b", "ace_movecall", "ace_dated", "ace_hitrates", "ace_blind_numbers",
                "ace_blind_text", "ace_short", "ace_short_low", "ace_count_history", "ace_track_record",
-               "ace_v3", "ace_v3_plus")
+               "ace_v3", "ace_v3_plus", "ace_legacy")
 
 
 def _latest_selection(con) -> Optional[Dict[str, Any]]:
@@ -1317,49 +1345,65 @@ def _entropy(p: Sequence[float]) -> float:
 
 
 def lane_rows(con) -> List[Dict[str, Any]]:
+    """Per (lane, model, track, prompt production was sent): lane minus the same
+    model's production forecast, and minus its ``ace_v2b`` answer. The two
+    production prompts are never pooled."""
+    from pythia.conflict_prompt import LEGACY, V2B, v2b_production_sql, v2b_reference_sql
+
     if not _has_table(con, "forecasts_raw") or not _has_table(con, "scores"):
         return []
     rows = con.execute(
         r"""
-        SELECT sa.question_id, sa.run_id, sa.model_name, q.track, sa.value, sb.value
+        SELECT sa.question_id, sa.run_id, sa.model_name, q.track, sa.value,
+               COALESCE(rw.value, sb.value), pr.base_model IS NOT NULL
         FROM scores sa
         JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
              AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')
              AND sb.model_name = split_part(sa.model_name, '__lane_', 1)
         JOIN questions q ON q.question_id = sa.question_id
+        LEFT JOIN """ + v2b_production_sql(con) + r""" pr ON pr.run_id = sa.run_id
+             AND pr.question_id = sa.question_id AND pr.base_model = sb.model_name
+        LEFT JOIN scores rw ON pr.base_model IS NOT NULL AND rw.run_id = sa.run_id
+             AND rw.question_id = sa.question_id AND rw.horizon_m = sa.horizon_m
+             AND rw.score_type = sa.score_type AND rw.model_name = sb.model_name || '__raw'
         WHERE sa.score_type = 'crps' AND sa.model_name LIKE '%\_\_lane\_%' ESCAPE '\'
           AND NOT COALESCE(q.is_test, FALSE)
         """
     ).fetchall()
-    groups: Dict[Tuple[str, str, Any], Dict[str, List[float]]] = {}
-    keys_seen: Dict[Tuple[str, str, Any], set] = {}
-    for qid, run, name, track, a, b in rows:
+    groups: Dict[Tuple[str, str, Any, str], Dict[str, List[float]]] = {}
+    keys_seen: Dict[Tuple[str, str, Any, str], set] = {}
+    prompt_of: Dict[Tuple[str, str], str] = {}
+    for qid, run, name, track, a, b, new in rows:
         base, variant = str(name).split("__lane_", 1)
-        k = (variant, base, track)
+        pp = V2B if new else LEGACY
+        prompt_of[(str(run), str(qid))] = pp
+        k = (variant, base, track, pp)
         groups.setdefault(k, {}).setdefault(str(qid), []).append(float(a) - float(b))
         keys_seen.setdefault(k, set()).add((str(run), str(qid)))
     if not groups:
         return _placeholder_lane_rows(con, set())
-    # Paired against the same model's ace_v2b lane.
+    # Paired against the same model's ace_v2b answer: its lane, or its
+    # production forecast where production was sent that prompt.
     vs_rows = con.execute(
         r"""
-        SELECT sa.question_id, sa.model_name, q.track, sa.value, sb.value
+        SELECT sa.question_id, sa.model_name, q.track, sa.value, sb.value, sa.run_id
         FROM scores sa
-        JOIN scores sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
+        JOIN """ + v2b_reference_sql(con) + r""" sb ON sb.question_id = sa.question_id AND sb.horizon_m = sa.horizon_m
              AND sb.score_type = sa.score_type
              AND COALESCE(sa.run_id, '') = COALESCE(sb.run_id, '')
-             AND sb.model_name = split_part(sa.model_name, '__lane_', 1) || '__lane_ace_v2b'
+             AND sb.base_model = split_part(sa.model_name, '__lane_', 1)
         JOIN questions q ON q.question_id = sa.question_id
         WHERE sa.score_type = 'crps' AND sa.model_name LIKE '%\_\_lane\_%' ESCAPE '\'
           AND sa.model_name NOT LIKE '%\_\_lane\_ace\_v2b' ESCAPE '\'
           AND NOT COALESCE(q.is_test, FALSE)
         """
     ).fetchall()
-    vs_groups: Dict[Tuple[str, str, Any], Dict[str, List[float]]] = {}
-    for qid, name, track, a, b in vs_rows:
+    vs_groups: Dict[Tuple[str, str, Any, str], Dict[str, List[float]]] = {}
+    for qid, name, track, a, b, run in vs_rows:
         base, variant = str(name).split("__lane_", 1)
-        vs_groups.setdefault((variant, base, track), {}).setdefault(str(qid), []).append(float(a) - float(b))
+        pp = prompt_of.get((str(run), str(qid)), LEGACY)
+        vs_groups.setdefault((variant, base, track, pp), {}).setdefault(str(qid), []).append(float(a) - float(b))
     calls = _lane_call_stats(con)
     # Shape: month-1 vectors and traces of every lane row and its base row.
     vecs = con.execute(
@@ -1378,10 +1422,10 @@ def lane_rows(con) -> List[Dict[str, Any]]:
         d = shape.setdefault((str(run), str(qid), str(name)), {"p": {}, "trace": trace})
         d["p"][int(b)] = float(p)
     out: List[Dict[str, Any]] = []
-    for (variant, base, track), by_q in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
+    for (variant, base, track, pp), by_q in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
         d, lo, hi = _ci_paired(by_q)
         stats = {"lane": {"modal": [], "ent": [], "noupd": []}, "base": {"modal": [], "ent": [], "noupd": []}}
-        for run, qid in keys_seen[(variant, base, track)]:
+        for run, qid in keys_seen[(variant, base, track, pp)]:
             lane = shape.get((run, qid, f"{base}__lane_{variant}"))
             prod = shape.get((run, qid, base))
             if not lane or not prod:
@@ -1398,18 +1442,18 @@ def lane_rows(con) -> List[Dict[str, Any]]:
                 if nu is not None:
                     stats[side]["noupd"].append(1.0 if nu else 0.0)
         mean = lambda xs: (sum(xs) / len(xs)) if xs else None  # noqa: E731
-        vq = vs_groups.get((variant, base, track)) or {}
+        vq = vs_groups.get((variant, base, track, pp)) or {}
         vd, vlo, vhi = _ci_paired(vq) if vq else (None, None, None)
         cst = calls.get((variant, base)) or {}
         cite = [0, 0]
-        for run, qid in keys_seen[(variant, base, track)]:
+        for run, qid in keys_seen[(variant, base, track, pp)]:
             lane = shape.get((run, qid, f"{base}__lane_{variant}"))
             chk = _lane_check(lane.get("trace")) if lane else None
             if chk and chk.get("groups") is not None:
                 cite[0] += sum(1 for g in chk["groups"] if g == "A")
                 cite[1] += len(chk["groups"])
         out.append({
-            "variant": variant, "base_model": base, "track": track,
+            "variant": variant, "base_model": base, "track": track, "production_prompt": pp,
             "n_questions": len(by_q), "n_pairs": sum(len(v) for v in by_q.values()),
             "rps_diff": d, "lo90": lo, "hi90": hi,
             "n_pairs_vs_v2b": sum(len(v) for v in vq.values()) if vq else None,
@@ -1543,8 +1587,8 @@ def emit(con, out_dir: Path, *, today: Optional[date] = None,
 
 def blind_rows(con) -> List[Dict[str, Any]]:
     """What the text adds, live: per lane-carrying model, numbers-only,
-    text-only and their 50/50 pool against the same model's ace_v2b lane,
-    paired; the correlation of signed errors between the two blind lanes and
+    text-only and their 50/50 pool against the same model's ace_v2b answer (its
+    lane, or its production forecast from January 2027), paired; the correlation of signed errors between the two blind lanes and
     between that model and another production member on the same questions."""
     if not _has_table(con, "forecasts_raw") or not _has_table(con, "resolutions"):
         return []
@@ -1571,6 +1615,16 @@ def blind_rows(con) -> List[Dict[str, Any]]:
 
     def _v(d: Dict[int, float]) -> List[float]:
         return [d.get(i, 0.0) for i in range(1, max(d) + 1)] if d else []
+
+    # Where production was sent the full prompt (ace_v2b), the member's own
+    # forecast, before recalibration, is that arm.
+    from pythia.conflict_prompt import v2b_production_sql
+
+    for run, qid, base in con.execute(f"SELECT * FROM {v2b_production_sql(con)}").fetchall():
+        for h in range(1, 7):
+            d = vec.get((str(run), str(qid), h, f"{base}__raw")) or vec.get((str(run), str(qid), h, str(base)))
+            if d:
+                vec.setdefault((str(run), str(qid), h, f"{base}__lane_{FULL}"), d)
 
     bases = {n.split("__lane_", 1)[0] for (_r, _q, _h, n) in vec if n.endswith("__lane_" + FULL)}
     members = {n for (_r, _q, _h, n) in vec if "__" not in n and not n.startswith(("ensemble", "track2"))}

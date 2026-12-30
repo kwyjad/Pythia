@@ -29,7 +29,8 @@ grouping and equivalence rules of ``family_recalibration``:
   All four are stored in ``relative_recalibration`` for every group.
 
 The anchor the member was shown: the level-and-volatility vector at the
-forecast's own date for a ``prior_anchor_v1``/``_v2`` forecast (the
+forecast's own date for a ``prior_anchor_v1``/``_v2`` forecast, the reference
+pool for a ``prior_anchor_v3_refpool`` one (the
 distribution printed under ``PYTHIA_PRIOR_ANCHOR_SPD``), else the
 climatology anchor (``base_rate_spd``), which ``forecast_deviation`` also uses.
 
@@ -216,6 +217,7 @@ def _has_col(con, table: str, col: str) -> bool:
 
 def _anchor_mode(con, cache: Dict, iso3: str, window_ym: str, h: int, brbv: Optional[str],
                  known_at: date) -> Optional[int]:
+    from pythia.conflict_prompt import REFPOOL_BLOCK_VERSION
     from pythia.tools import base_rate_spd as brs
 
     v = str(brbv or "")
@@ -223,6 +225,11 @@ def _anchor_mode(con, cache: Dict, iso3: str, window_ym: str, h: int, brbv: Opti
         key = ("lv", iso3, window_ym, known_at)
         if key not in cache:
             cache[key] = brs.level_volatility_spds(con, iso3, window_ym, known_at=known_at)[0]
+        vec = cache[key].get(int(h))
+    elif v == REFPOOL_BLOCK_VERSION:
+        key = ("rp", iso3, window_ym, known_at)
+        if key not in cache:
+            cache[key] = brs.reference_pool_spds(con, iso3, window_ym, known_at=known_at)[0]
         vec = cache[key].get(int(h))
     else:
         key = ("clim", iso3, window_ym)

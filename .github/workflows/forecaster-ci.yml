@@ -54,6 +54,7 @@ on:
       - "docs/experiments_register.yml"
       - "pythia/forecast_names.py"
       - "pythia/member_share.py"
+      - "pythia/conflict_prompt.py"
       - "pythia/config/**"
       - "pythia/primary_aggregate.py"
       - "pythia/escalation_flags.py"
@@ -505,6 +506,7 @@ jobs:
             pythia/tests/test_escalation_layer.py \
             forecaster/tests/test_prompt_variants.py \
             forecaster/tests/test_batch3_lanes_e2e.py \
+            forecaster/tests/test_conflict_prompt.py \
             forecaster/tests/test_prompt_variants_p10.py \
             pythia/tests/test_hindcast_batch3.py \
             pythia/tests/test_hindcast_rescore.py \

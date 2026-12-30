@@ -299,6 +299,8 @@ class TestLicensedAndInternalTables:
             "hindcast_forecasts",
             # Prompt-lane internals and the dating pass's evidence text (Dec 2026).
             "hindcast_summary", "prompt_lane_selection", "lane_evidence_dating",
+            # The whole prompts each Track 1 conflict question was sent (Dec 2026).
+            "spd_prompt_version",
             # ACLED by event day and the partial month in progress (Dec 2026).
             "acled_daily_fatalities", "acled_partial_month_snapshots",
             "acled_partial_snapshot_runs",

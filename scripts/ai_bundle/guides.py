@@ -210,7 +210,7 @@ What the prompt showed, against how each reference is built:
 
 | hazard / metric | what the SPD prompt shows as base rate | climatology | persistence | level + volatility | level + transition |
 |---|---|---|---|---|---|
-| ACE / FATALITIES | a 6-month trajectory from `acled_monthly_fatalities` (last complete month, 3-month average, trend); with `PYTHIA_PRIOR_ANCHOR_SPD=1` also the level + volatility distribution for months 1 and 6 (`forecasts_raw.base_rate_block_version = prior_anchor_v1`) | empirical buckets over the last 36 complete months, quiet months as zero | last complete month before the window | as above | as above, moves only from the level's bucket (never shown) |
+| ACE / FATALITIES | a 6-month trajectory from `acled_monthly_fatalities` (last complete month, 3-month average, trend); with `PYTHIA_PRIOR_ANCHOR_SPD=1` also the level + volatility distribution for months 1 and 6 (`forecasts_raw.base_rate_block_version = prior_anchor_v1` or `_v2`); from the 13 January 2027 run Track 1 members are sent the rewritten prompt (`rc_guidance = v2b_facts`), which shows the reference pool instead (`prior_anchor_v3_refpool`) | empirical buckets over the last 36 complete months, quiet months as zero | last complete month before the window | as above | as above, moves only from the level's bucket (never shown) |
 | ACE / PA | a 6-month IDMC displacement trajectory from `facts_deltas` | empirical buckets over the last 36 months of IDMC flows, quiet months as zero | — | — | — |
 | DR / PHASE3PLUS_IN_NEED | up to 36 months of FEWS NET / IPC Phase 3+ values, gaps shown as null | empirical buckets over the last 36 Phase 3+ values | latest Phase 3+ value | — | — |
 | FL, TC / PA | a seasonal profile of reported PA, GDACS alert history and (flood, cyclone) the PA machine's base-rate block | GDACS occurrence rate for the month × the distribution of reported PA magnitudes | — | — | — |
@@ -529,7 +529,8 @@ The digest's first table is generated from this file and nothing else.
 for Track 1 and Track 2 SPD questions (Track 2's member is `track2_flash`).
 Three distributions, each a JSON vector: `shown_spd`, the base rate the prompt
 showed (`__ext_level_volatility` from `baseline_scored_forecasts` when the
-member saw the prior-anchor block, `base_rate_block_version` set; otherwise
+member saw the prior-anchor block, `base_rate_block_version` set;
+`__ext_ref_pool` where that version is `prior_anchor_v3_refpool`; otherwise
 the `__ext_climatology` anchor; `shown_source` says which, or `absent`);
 `prior_spd`, the member's declared prior from its reasoning trace (one vector,
 compared with every horizon); `final_spd`, what it wrote for that month. For

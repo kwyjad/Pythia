@@ -127,6 +127,8 @@ A new entry goes at the top of its file, with a line here.
 
 ## [Experiments and references](experiments_and_references.md)
 
+- 2026-12-30: Two prompt lanes shared one batch request, and one answer would have been stored as both
+- 2026-12-30: On Track 2 the prompt lanes named each question's prompt version in the scored bundle
 - 2026-12-15: The experiments follow-up misreported seven ways
 - 2026-12-08: The nowcast was chosen on break months, the early-signal test chose its countries knowing the outcome, and the hindcast cap kept the oldest sources
 - 2026-12-08: The break-month lane gate raised spending and admitted lanes worse on all months

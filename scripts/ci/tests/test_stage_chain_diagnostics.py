@@ -180,6 +180,44 @@ def test_experiment_arms_count_what_was_stamped():
     assert adv["by_track_hazard_metric"]["t1|ACE/FATALITIES"] == {"withheld": 1}
 
 
+def test_a_question_sent_the_rewritten_prompt_is_in_neither_rc_shift_arm():
+    con = _arms_db()
+    con.execute("ALTER TABLE forecasts_raw ADD COLUMN IF NOT EXISTS rc_guidance TEXT")
+    con.execute("UPDATE forecasts_raw SET rc_guidance = 'v2b_facts' WHERE question_id = 'E'")
+    out = ea.collect(con, FC, env={})["rc_shift"]
+    # E carried no stamp on purpose, so it is not reported as unstamped.
+    assert out["unstamped"] == 0 and out["sent_rewritten_prompt"] == 1
+    assert out["counts"] == {"shift": 1, "control": 1}
+
+
+def test_the_published_figures_say_their_prompt_members_and_weights(tmp_path, capsys):
+    from pythia import conflict_prompt as cp
+
+    db = tmp_path / "p.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute("CREATE TABLE questions (question_id TEXT, track INT, hazard_code TEXT, metric TEXT)")
+    con.execute("CREATE TABLE forecasts_ensemble (run_id TEXT, question_id TEXT, advice_arm TEXT)")
+    con.execute("CREATE TABLE forecasts_raw (run_id TEXT, question_id TEXT, model_name TEXT, status TEXT, "
+                "rc_guidance TEXT, spd_json TEXT)")
+    block = {"weights": {"1": 0.25}, "fitted_weights": {"1": 0.0}, "min_member_weight": 0.25}
+    for name, status, guide, spd in [
+        ("m1", "ok", "v2b_facts", "{}"), ("m2", "ok", "v2b_facts", "{}"), ("m3", "no_forecast", None, "{}"),
+        ("m1__lane_ace_legacy", "ok", None, "{}"), ("m1__raw", "ok", "v2b_facts", "{}"),
+        ("ensemble_anchored_v1", "ok", None, json.dumps({"anchored": block})),
+        ("ensemble_anchored_v1_earned", "ok", None, json.dumps({"anchored": {"weights": {"1": 0.0}}})),
+    ]:
+        con.execute("INSERT INTO forecasts_raw VALUES (?, 'A', ?, ?, ?, ?)", [FC, name, status, guide, spd])
+    cp.store(con, run_id=FC, question_id="A", version=cp.V2B)
+    con.close()
+    out = tmp_path / "arms.json"
+    assert ea.main(["--db", str(db), "--fc-run-id", FC, "--out", str(out)]) == 0
+    [row] = json.loads(out.read_text())["published"]
+    assert row["aggregate"] == "ensemble_anchored_v1" and row["prompt"] == "ace_v2b"
+    assert row["members"] == ["m1", "m2"] and row["members_stamped_new_prompt"] == 2
+    assert row["weights"] == {"1": 0.25} and row["fitted_weights"] == {"1": 0.0}
+    assert "[published] A ensemble_anchored_v1: prompt=ace_v2b members=2" in capsys.readouterr().out
+
+
 def test_a_zero_share_turns_an_arm_off():
     out = ea.collect(_arms_db(), FC, env={"PYTHIA_ADVERSARIAL_WITHHELD_SHARE": "0"})
     assert out["adversarial"]["off"] is True

@@ -167,20 +167,20 @@ def load_cells(con, metric: str = METRIC) -> Dict[Tuple, Dict[str, Any]]:
     """``{(qid, h, model, source_run, track, source_model): {...}}`` with the
     outcome bucket, the source's identity and every variant's vector."""
     from pythia.tools.base_rate_spd import _bucket_index_for_value
-    from pythia.tools.hindcast import TABLE
+    from pythia.tools.hindcast import TABLE, source_prompt_version
 
     if not _table_exists(con, TABLE):
         return {}
     rows = con.execute(
         f"""SELECT h.question_id, h.horizon_m, h.model_id, h.variant, h.probs_json, h.source_run_id,
                    q.track, r.value, h.source_model_id, h.forecast_date, h.cutoff_used,
-                   upper(q.iso3), CAST(q.window_start_date AS VARCHAR)
+                   upper(q.iso3), CAST(q.window_start_date AS VARCHAR), h.applied_json
             FROM {TABLE} h JOIN questions q ON q.question_id = h.question_id
             JOIN resolutions r ON r.question_id = h.question_id AND r.horizon_m = h.horizon_m
             WHERE h.eligible AND h.probs_json IS NOT NULL AND r.value IS NOT NULL"""
     ).fetchall()
     cells: Dict[Tuple, Dict[str, Any]] = {}
-    for qid, h, model, variant, pj, run, track, v, smodel, fdate, cutoff, iso3, window in rows:
+    for qid, h, model, variant, pj, run, track, v, smodel, fdate, cutoff, iso3, window, aj in rows:
         j = _bucket_index_for_value(float(v), metric)
         if j is None:
             continue
@@ -189,6 +189,7 @@ def load_cells(con, metric: str = METRIC) -> Dict[Tuple, Dict[str, Any]]:
             "qid": str(qid), "h": int(h), "model": str(model), "run": str(run), "track": track,
             "src_model": str(smodel), "j": j, "fdate": _as_date(fdate), "cutoff": str(cutoff or ""),
             "iso3": str(iso3), "window": str(window)[:7], "p": {},
+            "sent": source_prompt_version(aj),
         })
         try:
             c["p"][str(variant)] = [float(x) for x in json.loads(pj)]
@@ -230,7 +231,8 @@ class _Refs:
             try:
                 for run, qid, v in self.con.execute(
                     "SELECT run_id, question_id, MAX(base_rate_block_version) FROM forecasts_raw "
-                    "WHERE base_rate_block_version IS NOT NULL GROUP BY 1, 2"
+                    "WHERE base_rate_block_version IS NOT NULL "
+                    "AND NOT contains(model_name, '__lane_') GROUP BY 1, 2"
                 ).fetchall():
                     self._block[(str(run), str(qid))] = str(v)
             except Exception:  # noqa: BLE001
@@ -239,20 +241,24 @@ class _Refs:
 
     def shown_anchor(self, qid: str, run: str, iso3: str, window: str, fdate: date
                      ) -> Tuple[Dict[int, List[float]], str]:
-        """The distribution the source prompt showed: level-and-volatility where
-        its members carry a base-rate block version, else the climatology anchor."""
+        """The distribution the source prompt showed: the reference pool or
+        level-and-volatility, by the block version its members carry, else the
+        climatology anchor."""
         key = (qid, run)
         if key in self._anchor:
             return self._anchor[key]
-        from pythia.tools.base_rate_spd import base_rate_spd, level_volatility_spds
+        from pythia.conflict_prompt import REFPOOL_BLOCK_VERSION
+        from pythia.tools.base_rate_spd import base_rate_spd, level_volatility_spds, reference_pool_spds
 
         out: Dict[int, List[float]] = {}
         label = "none"
         try:
             if key in self._blocks():
-                spds, _s, _d = level_volatility_spds(self.con, iso3, window, known_at=fdate)
+                pool = self._blocks()[key] == REFPOOL_BLOCK_VERSION
+                fn = reference_pool_spds if pool else level_volatility_spds
+                spds, _s, _d = fn(self.con, iso3, window, known_at=fdate)
                 out = {int(h): list(v) for h, v in (spds or {}).items()}
-                label = "level_volatility"
+                label = "reference_pool" if pool else "level_volatility"
             if not out:
                 probs, src, detail = base_rate_spd(self.con, iso3, "ACE", METRIC, window)
                 if probs:
@@ -310,6 +316,16 @@ def _group(h: int) -> str:
     return group_for_horizon(h)
 
 
+def _live_for(refs: "_Refs", c: Mapping[str, Any]) -> Optional[List[float]]:
+    """The live forecast the control can be read against: the control is the
+    old prompt, so a question whose members were sent ``ace_v2b`` has none."""
+    from pythia.conflict_prompt import V2B
+
+    if c.get("sent") == V2B:
+        return None
+    return refs.live(c["run"], c["qid"], c["h"], c["src_model"], c["track"])
+
+
 def anchored_loo(pairs: Sequence[Dict[str, Any]], pool: str) -> Tuple[Dict[int, float], Dict[str, List[float]]]:
     """``{pair index: anchored RPS}`` and ``{group: [w used per month]}``.
 
@@ -361,7 +377,7 @@ def rescore_groups(con, cells: Mapping[Tuple, Dict[str, Any]], refs: Optional[_R
         if not r1 or not r2 or len(r1) != len(ctrl) or len(r2) != len(ctrl):
             continue
         cls = cb.classify(refs.level_bucket(c["iso3"], c["window"], c["fdate"]), c["j"])
-        live = refs.live(c["run"], c["qid"], c["h"], c["src_model"], c["track"])
+        live = _live_for(refs, c)
         for variant, p in c["p"].items():
             if len(p) != len(ctrl):
                 continue
@@ -457,7 +473,7 @@ def leak_diagnostic(con, cells: Mapping[Tuple, Dict[str, Any]], refs: Optional[_
         ctrl = c["p"].get(CONTROL)
         if not ctrl or c["fdate"] is None:
             continue
-        live = refs.live(c["run"], c["qid"], c["h"], c["src_model"], c["track"])
+        live = _live_for(refs, c)
         if not live or len(live) != len(ctrl):
             continue
         anchor, label = refs.shown_anchor(c["qid"], c["run"], c["iso3"], c["window"], c["fdate"])
