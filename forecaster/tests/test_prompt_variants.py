@@ -103,7 +103,7 @@ def test_flags_leave_production_prompts_byte_identical(monkeypatch):
 
 def test_registry_and_lane_ids_agree():
     assert set(pv.VARIANTS) == set(pl.BATCH3_LANES)
-    assert pl.LANE_IDS == pl.BATCH1_LANES + pl.BATCH3_LANES
+    assert pl.LANE_IDS == pl.BATCH1_LANES + pl.BATCH3_LANES + (pl.LEGACY_LANE,)
     from scripts.ai_bundle.experiment_followup import KNOWN_LANES
 
     assert tuple(KNOWN_LANES) == pl.LANE_IDS
@@ -436,7 +436,7 @@ def _arow(v, track, mean, lo, hi, n=100, model=OPUS_ID):
             "n_pairs": n, "rps_diff": mean, "lo90": lo, "hi90": hi}
 
 
-def _decide(rows, live=None, cap=100, explore=1.5, track1_restricted=False, auto_all=True):
+def _decide(rows, live=None, cap=100, explore=1.5, track1_production=None, auto_all=True):
     # Tests written for the break-month gate get a passing all-months half for
     # each (variant, track) they gate, unless they supply one (prompt 13).
     rows = list(rows)
@@ -448,7 +448,7 @@ def _decide(rows, live=None, cap=100, explore=1.5, track1_restricted=False, auto
     return ls.decide(candidates=list(pl.BATCH3_LANES), hindcast_rows=rows, live=live or {}, call_usd=COST,
                      n_questions=N_Q, cap_usd=cap, opus_fallback=FB, explore_cap_usd=explore,
                      n_by_track=NBT, live_only=["ace_track_record", "ace_v3_plus"],
-                     track1_restricted=track1_restricted)
+                     track1_production=track1_production)
 
 
 def test_a_lane_worse_than_ref_pool_v2_on_breaks_is_excluded_whatever_its_rank():
@@ -564,62 +564,62 @@ def test_a_missing_all_months_half_is_no_evidence_not_a_pass():
     assert "anthropic" not in sel["live_on_track"]["ace_short"]["1"]
 
 
-def test_with_track1_weights_below_the_floor_at_most_two_track1_lanes_run():
-    # Every lane passes both halves on Track 1 and the budgets are unlimited:
-    # with the restriction on, only ace_dated and ace_v2b run there, on Opus.
+def _all_pass_on_track1():
     rows = []
     for v in pl.LANE_IDS:
         rows += [_hrow(v, OPUS_ID, -0.01, -0.02, 0.0), _grow(v, 1, 0.0, -0.003, 0.003)]
-    sel = _decide(rows, cap=1000, explore=1000, track1_restricted=True)
-    on_t1 = {v: ps for v, on in sel["live_on_track"].items() for t, ps in on.items() if t == "1" and ps}
-    assert set(on_t1) == {"ace_dated", "ace_v2b"} and len(on_t1) <= 2
-    assert all(ps == ["anthropic"] for ps in on_t1.values())
-    assert sel["track1_restricted"] is True
-    blocked = [s for s in sel["decisions"]["ace_movecall"]["slots"] if s["track"] == "1"]
-    assert blocked and all(s["pool"] == "restricted" and not s["admitted"] for s in blocked)
-    # The restricted lanes are still gated: ace_dated failing on all months
-    # leaves ace_v2b alone on Track 1.
-    rows += [_arow("ace_dated", 1, 0.004, 0.002, 0.006)]
-    sel = _decide(rows, cap=1000, explore=1000, track1_restricted=True)
+    return rows
+
+
+def test_track1_carries_every_lane_the_gate_and_the_budget_admit():
+    # The two-lane limit on Track 1 went on 29 Dec 2026 (prompt 14): every
+    # gated lane may run there, whatever the members weigh.
+    sel = _decide(_all_pass_on_track1(), cap=1000, explore=0, track1_production="ace_v2b")
     on_t1 = {v for v, on in sel["live_on_track"].items() if on.get("1")}
-    assert on_t1 == {"ace_v2b"}
-    # Off: the normal rule, more than two lanes on Track 1.
-    sel = _decide(rows[:-1], cap=1000, explore=1000, track1_restricted=False)
-    assert len({v for v, on in sel["live_on_track"].items() if on.get("1")}) > 2
+    hindcast_lanes = set(pl.LANE_IDS) - {"ace_v2b"}
+    assert on_t1 == hindcast_lanes and len(on_t1) > 2
+    assert not hasattr(ls, "TRACK1_WEIGHT_FLOOR") and not hasattr(ls, "TRACK1_RESTRICTED_LANES")
+    # The gate still excludes a lane clearly worse than ref_pool_v2.
+    sel = _decide(_all_pass_on_track1() + [_arow("ace_dated", 1, 0.004, 0.002, 0.006)],
+                  cap=1000, explore=0, track1_production="ace_v2b")
+    assert sel["live_on_track"]["ace_dated"]["1"] == []
+    assert sel["decisions"]["ace_dated"]["gate"]["1"]["status"] == "fails"
 
 
-def test_track1_weights_reader_restricts_only_when_every_group_is_below_the_floor(tmp_path):
-    duckdb = pytest.importorskip("duckdb")
-    con = duckdb.connect(str(tmp_path / "w.duckdb"))
-    assert ls.track1_weights(con)["restricted"] is False
-    con.execute("""CREATE TABLE anchored_pool_weights (hazard_code TEXT, metric TEXT, track INTEGER,
-                   horizon_group TEXT, w DOUBLE, as_of_month TEXT, is_test BOOLEAN, pool_version TEXT)""")
-    for g, w1, w2 in (("1", 0.05, 0.40), ("2", 0.10, 0.40), ("3-6", 0.10, 0.40)):
-        con.execute("INSERT INTO anchored_pool_weights VALUES ('ACE','FATALITIES',1,?,?,'2026-12',FALSE,'v2')",
-                    [g, w1])
-        con.execute("INSERT INTO anchored_pool_weights VALUES ('ACE','FATALITIES',1,?,?,'2026-12',FALSE,'v1')",
-                    [g, w2])
-    t1 = ls.track1_weights(con)
-    assert t1["restricted"] is True and t1["pool_version"] == "v2"
-    # A newer month where one group reaches the floor: the normal rule again.
-    for g, w in (("1", 0.05), ("2", 0.15), ("3-6", 0.10)):
-        con.execute("INSERT INTO anchored_pool_weights VALUES ('ACE','FATALITIES',1,?,?,'2027-01',FALSE,'v2')",
-                    [g, w])
-    assert ls.track1_weights(con)["restricted"] is False
-    con.close()
+def test_the_prompt_production_sends_is_not_paid_for_twice_on_track1():
+    sel = _decide(_all_pass_on_track1(), cap=1000, explore=1000, track1_production="ace_v2b")
+    slots = {(s["track"], s["provider"]): s for s in sel["decisions"]["ace_v2b"]["slots"]}
+    for prov in (ls.OPUS, ls.FLASH):
+        assert slots[("1", prov)]["pool"] == "production" and not slots[("1", prov)]["admitted"]
+        assert slots[("1", prov)]["cost_usd"] == 0.0
+    # Track 2 keeps its prompt, so there the lane still runs.
+    assert sel["live_on_track"]["ace_v2b"] == {"1": [], "2": [ls.FLASH]}
+    # With the old prompt in production, the lane is a lane again.
+    old = _decide(_all_pass_on_track1(), cap=1000, explore=1000, track1_production="legacy")
+    assert old["live_on_track"]["ace_v2b"]["1"] == [ls.OPUS]
+    assert "ace_legacy" not in old["live_on_track"]
 
 
-def test_the_13_december_selection_on_the_pinned_hindcast_costs_three_dollars_or_less():
-    # Prompt 13 Part A: November's question counts (18 Track 1, 21 Track 2
-    # ACE/FATALITIES), Track 1 weights below 0.15, November's call prices.
+def test_the_old_prompt_lane_is_paid_for_first():
+    legacy_cost = N_Q[ls.OPUS] * COST[ls.OPUS]
+    sel = _decide(_all_pass_on_track1(), cap=legacy_cost + 0.001, explore=0, track1_production="ace_v2b")
+    assert sel["lanes"] == ["ace_legacy"] and sel["opus_lanes"] == ["ace_legacy"]
+    assert sel["decisions"]["ace_legacy"]["verdict"] == "comparison"
+    assert sel["main_usd"] == pytest.approx(legacy_cost, abs=0.01)
+
+
+def test_the_january_selection_on_the_pinned_hindcast_stays_inside_its_budgets():
+    # Prompt 14 Part 6: December's question counts (14 Track 1, 21 Track 2
+    # ACE/FATALITIES) and the caps both workflows set.
     sel = ls.simulate(db=None, hindcast_path="pythia/data/hindcast_pinned/hindcast_summary.csv",
-                      n_t1=18, n_t2=21, cap_usd=3.0, explore_cap_usd=0.5, track1_restricted=True)
+                      n_t1=14, n_t2=21, cap_usd=8.0, explore_cap_usd=1.5)
+    assert sel["main_usd"] <= 8.0 and sel["explore_usd"] <= 1.5
     on_t1 = {v for v, on in sel["live_on_track"].items() if on.get("1")}
-    assert on_t1 <= {"ace_dated", "ace_v2b"}
-    assert all(ps in ([], ["google"]) for on in sel["live_on_track"].values() for t, ps in on.items() if t == "2")
-    assert sel["projected_usd"] <= 3.0
-    for v in ("ace_dated", "ace_short", "ace_short_low", "ace_v3", "ace_blind_text"):
-        assert sel["decisions"][v]["gate"]["2"]["status"] == "fails"
+    assert "ace_legacy" in on_t1 and "ace_movecall" in on_t1 and "ace_v2b" not in on_t1
+    assert all(on["1"] in ([], ["anthropic"]) for on in sel["live_on_track"].values())
+    assert all(on["2"] in ([], ["google"]) for on in sel["live_on_track"].values())
+    for v in ("ace_v2a", "ace_blind_numbers", "ace_blind_text", "ace_v3"):
+        assert sel["decisions"][v]["gate"]["1"]["status"] == "fails" and v not in on_t1
 
 
 def test_lane_specs_follow_the_per_track_decision(monkeypatch):

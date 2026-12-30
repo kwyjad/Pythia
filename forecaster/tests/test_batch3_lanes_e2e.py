@@ -132,8 +132,10 @@ def test_auto_lanes_on_track1(tmp_path, monkeypatch):
         lanes = dict(con.execute(
             "SELECT model_name, MAX(prompt_variant) FROM forecasts_raw "
             "WHERE run_id = 'fc_b3' AND model_name LIKE '%\\_\\_lane\\_%' ESCAPE '\\' GROUP BY 1").fetchall())
-        expected = ({f"gemini-3.8-flash__lane_{v}" for v in pl.LANE_IDS}
-                    | {f"claude-opus-5-5__lane_{v}" for v in pl.LANE_IDS})
+        # ace_legacy runs only where production sends the new prompt.
+        ids = [v for v in pl.LANE_IDS if v != pl.LEGACY_LANE]
+        expected = ({f"gemini-3.8-flash__lane_{v}" for v in ids}
+                    | {f"claude-opus-5-5__lane_{v}" for v in ids})
         assert set(lanes) == expected
         # The move call was composed by the machine onto the anchor.
         mc = con.execute(
