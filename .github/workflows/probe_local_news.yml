@@ -38,7 +38,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install requests pycountry pyyaml "duckdb>=1.4,<2"
+        run: pip install -r python_library_requirements.txt "duckdb>=1.4,<2"
 
       - name: Search once in each language
         run: |
