@@ -63,6 +63,7 @@ not_experiments:
   PYTHIA_PROMPT_LANES_MAX_USD: "Spend cap for the lanes, not an arm."
   PYTHIA_PROMPT_LANES_EXPLORE_USD: "Spend cap for lanes with no hindcast evidence of their own (the lane gate's explore budget, prompt 10b), not an arm."
   PYTHIA_RC_SHADOW_MAX_USD: "Spend cap for the RC shadow arm, not an arm."
+  PYTHIA_HS_RC_INPUTS_V2: "A repair of the data blocks in the regime-change and triage prompts, for every country at once; not assigned. The stored prompt text shows which version a scan read."
   PYTHIA_HAZ_BACKCAST_EXTRACTION_SHARE: "The backcast's extraction-budget share for one dispatch; a budget, not an arm."
   PYTHIA_ADVICE_FAMILY_CARRYOVER: "How advice is rendered in the advice arm; part of calibration_advice_arm's treatment."
 

@@ -195,6 +195,10 @@ env:
   # production, off in test mode unless PYTHIA_RC_SHADOW_ENABLED is set.
   # Per-run spend cap in USD. Keep in lockstep.
   PYTHIA_RC_SHADOW_MAX_USD: "15"
+  # Repaired regime-change and triage inputs (horizon_scanner/rc_inputs.py): true
+  # violent-event counts, reported impact and past alerts, stale forecasts left
+  # out. Off until after the January 2027 scan. Keep in lockstep.
+  PYTHIA_HS_RC_INPUTS_V2: "0"
   # ACE/FATALITIES prompts show the level-and-volatility distribution and
   # tell members to copy it as their Step 1 prior (the loss on the August
   # 2026 conflict-death questions was in the prior). Keep in lockstep across

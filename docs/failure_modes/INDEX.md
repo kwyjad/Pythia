@@ -313,6 +313,7 @@ A new entry goes at the top of its file, with a line here.
 
 ## [Prompts and the Horizon Scanner](prompts_and_horizon_scanner.md)
 
+- 2026-12-30: The regime-change prompts mislabelled their own data
 - 2026-11-20: The GDACS history fix of 29 Sept 2026 was never checked on a production prompt, and the alert list beside it still repeated months
 - 2026-10-14: Two of every three HS grounding queries were bought and thrown away
 - 2026-10-07: Rainfall was labelled by a fixed mm/day cut, the advice loaders ignored `PYTHIA_DB_URL`, and fifteen tests ran nowhere and had gone red

@@ -34,6 +34,7 @@ from forecaster.providers import (
     parse_ensemble_specs,
     reset_provider_failures_for_run,
 )
+from horizon_scanner import rc_inputs
 from horizon_scanner.db_writer import (
     BLOCKED_HAZARDS,
     HAZARD_CONFIG,
@@ -455,6 +456,11 @@ def _build_acled_summary_for_country(iso3: str) -> Optional[Dict[str, Any]]:
     from datetime import date, timedelta
 
     con = pythia_connect(read_only=True)
+    if rc_inputs.enabled():
+        try:
+            return rc_inputs.build_acled_summary(con, iso3)
+        finally:
+            con.close()
     summary: Dict[str, Any] = {}
 
     # The current month is partial, and a partial month read as a complete
@@ -565,6 +571,10 @@ def _build_resolver_features_for_country(iso3: str) -> Dict[str, Any]:
             """,
             [iso3],
         ).fetchall()
+        if rc_inputs.enabled():
+            # The month in progress is partial and would read as a fall.
+            this_month = datetime.now().strftime("%Y-%m")
+            rows = [r for r in rows if str(r[0])[:7] < this_month]
         values = [int(r[1]) for r in rows]
         n = len(values)
         if n:
@@ -657,6 +667,11 @@ def _build_resolver_features_for_country(iso3: str) -> Dict[str, Any]:
     # Natural hazards (IFRC Montandon PA via facts_resolved)
     features["natural_hazards"] = {}
     for hz_code in NATURAL_HAZARD_CODES:
+        if rc_inputs.enabled():
+            features["natural_hazards"][hz_code] = rc_inputs.natural_hazard_features(
+                con, iso3, hz_code
+            )
+            continue
         try:
             nh_rows = con.execute(
                 """
