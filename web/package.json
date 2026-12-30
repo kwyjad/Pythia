@@ -11,23 +11,23 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "next": "16.5.2",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "autoprefixer": "10.7.1",
-    "eslint": "9.39.5",
-    "eslint-config-next": "16.5.2",
+    "eslint": "10.17.0",
+    "eslint-config-next": "16.5.3",
     "jsdom": "31.3.0",
     "postcss": "8.5.35",
-    "tailwindcss": "3.4.19",
-    "typescript": "5.9.3",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   },
   "overrides": {
