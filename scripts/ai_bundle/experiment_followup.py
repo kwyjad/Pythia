@@ -18,6 +18,9 @@ Reads ``docs/experiments_register.yml`` and the scored database, and writes:
   - ``no_data``       registered as running, first run passed, no stamped rows
   - ``not_running``   a prompt lane the newest lane selection left out (the
                       gate's reason in ``note``); raises no issue
+  - ``not_run_budget`` its newest run was dropped to keep the monthly cycle
+                      inside its budget (pythia/cycle_budget.py); ``note``
+                      says "not run, budget" and which cycles
   - ``none``          decided or abandoned
 
 * ``prompt_lanes.csv``: per lane and track, the paired RPS difference (lane
@@ -43,7 +46,8 @@ FOLLOWUP_FILE = "experiment_followup.csv"
 LANES_FILE = "prompt_lanes.csv"
 BLIND_FILE = "blind_lanes.csv"
 BLIND_COLUMNS = ["base_model", "comparison", "mean", "lo90", "hi90", "n_pairs", "n_questions", "corr", "n"]
-NEXT_ACTIONS = ("wait", "decide_now", "overdue", "unregistered", "no_data", "not_running", "none")
+NEXT_ACTIONS = ("wait", "decide_now", "overdue", "unregistered", "no_data", "not_run_budget", "not_running",
+                "none")
 #: Columns on the forecast tables that mark an experiment arm.
 ARM_COLUMNS = ("advice_arm", "rc_shift_arm", "adversarial_arm", "prompt_variant")
 #: The default chain; arm comparisons read the primary per question through
@@ -58,6 +62,8 @@ FOLLOWUP_COLUMNS = [
     # comparison on breaks only and on stays only, ACE/FATALITIES pairs.
     "diff_breaks", "lo90_breaks", "hi90_breaks", "n_breaks",
     "diff_stays", "lo90_stays", "hi90_stays", "n_stays", "breaks_disagree",
+    # Cycles this experiment lost to the monthly budget (January 2027).
+    "cycles_not_run_budget",
 ]
 
 
@@ -1239,18 +1245,38 @@ def _unregistered_lanes(con, register: Mapping[str, Any]) -> List[Dict[str, Any]
     return out
 
 
+def _mark_budget_losses(con, rows: List[Dict[str, Any]]) -> None:
+    """Say "not run, budget" where the cycle guard dropped an experiment's run,
+    so an empty round is never read as a missing result."""
+    from pythia.cycle_budget import NOT_RUN_BUDGET, cycle_label, experiments_not_run
+
+    lost = experiments_not_run(con)
+    for row in rows:
+        cycles = lost.get(str(row.get("id")))
+        if not cycles:
+            continue
+        row["cycles_not_run_budget"] = ", ".join(sorted(cycles))
+        said = f"{NOT_RUN_BUDGET} in cycle {', '.join(sorted(cycles))}"
+        row["note"] = "; ".join(x for x in (said, row.get("note")) if x)
+        if row.get("next_action") in ("no_data", "not_running") or (
+            row.get("next_action") == "wait" and cycle_label() in cycles
+        ):
+            row["next_action"] = "not_run_budget"
+
+
 def followup_rows(con, register: Mapping[str, Any], *, today: Optional[date] = None) -> List[Dict[str, Any]]:
     today = today or date.today()
     classify = _BreakClassifier(con)
     cache: Dict[str, Any] = {}
     rows = [evaluate_entry(con, e, today=today, classify=classify, cache=cache)
             for e in register.get("experiments") or []]
+    _mark_budget_losses(con, rows)
     for r in unregistered_rows(con, register):
         full = {k: None for k in FOLLOWUP_COLUMNS}
         full.update(r)
         rows.append(full)
     order = {"overdue": 0, "decide_now": 1, "unregistered": 2, "no_data": 3, "wait": 4,
-             "not_running": 5, "none": 6}
+             "not_run_budget": 5, "not_running": 5, "none": 6}
     rows.sort(key=lambda r: (order.get(str(r.get("next_action")), 9), str(r.get("id"))))
     return rows
 

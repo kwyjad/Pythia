@@ -5155,6 +5155,28 @@ def _track1_production_prompt(
     return out
 
 
+def _record_lanes_lost_to_budget(run_id: str, sel: Mapping[str, Any]) -> None:
+    """Name the lanes the cycle guard dropped, so the experiments follow-up
+    says "not run, budget" and not that their result is missing."""
+    if sel.get("reused"):
+        return
+    from forecaster.lane_selection import lost_to_budget
+    from pythia import cycle_budget
+
+    lost = lost_to_budget(sel)
+    if not any(lost.values()):
+        return
+    con = connect(read_only=False)
+    try:
+        for part, variants in lost.items():
+            if variants:
+                cycle_budget.record_partial(
+                    con, part, dropped=variants, run_id=run_id,
+                    reason=f"USD {sel.get('cycle_allowance_usd') or 0:.2f} left in the cycle for prompt lanes")
+    finally:
+        con.close()
+
+
 def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, Any]]) -> None:
     """``PYTHIA_PROMPT_LANES=auto``: decide (or, in a collect stage, read back)
     which batch 3 variants run in this forecaster run. Never raises; with no
@@ -5165,6 +5187,7 @@ def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, An
         if not _pl.auto_configured():
             return
         from forecaster.lane_selection import select_for_run
+        from pythia import cycle_budget
         from forecaster.prompt_variants import VARIANTS
 
         ace = [q for q in questions
@@ -5174,8 +5197,11 @@ def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, An
         n_by_track = {"google": {"1": n_t1, "2": len(ace) - n_t1}, "anthropic": {"1": n_t1}}
         con = connect(read_only=False)
         try:
+            # What the cycle leaves for lanes, before the lanes' own caps. inf
+            # when the guard cannot say.
+            guard = cycle_budget.ask("lanes", con=con, run_id=run_id, estimate=0.0)
             sel = select_for_run(
-                con, run_id=run_id, n_questions=n_q, cap_usd=_pl.lanes_max_usd(),
+                con, run_id=run_id, cycle_allowance_usd=guard.allowance_usd, n_questions=n_q, cap_usd=_pl.lanes_max_usd(),
                 candidates=list(_pl.BATCH3_LANES),
                 opus_fallback=[v for v, d in VARIANTS.items() if d.get("opus_fallback")],
                 hindcast_path=os.getenv("PYTHIA_HINDCAST_SUMMARY_PATH") or None,
@@ -5185,6 +5211,7 @@ def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, An
         finally:
             con.close()
         _pl.set_selection(sel)
+        _record_lanes_lost_to_budget(run_id, sel)
         print(f"[prompt-lanes] selection ({sel.get('mode')}): lanes={sel.get('lanes')} "
               f"opus={sel.get('opus_lanes')} projected~${sel.get('projected_usd')}")
         try:
@@ -7940,7 +7967,10 @@ def main() -> None:
             print(f"FC_RUN_ID={run_id}")
             return
 
-        run_scenarios_for_run(run_id)
+        from pythia import cycle_budget
+
+        if cycle_budget.ask("scenarios", run_id=run_id).run:
+            run_scenarios_for_run(run_id)
 
     try:
         _run_v2_pipeline()

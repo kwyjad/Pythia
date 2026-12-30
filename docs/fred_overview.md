@@ -544,7 +544,7 @@ Each entry gives two figures in a sentence: the number to plan against in a name
 - **Fred against the sector**: countries ranked by Fred and by two humanitarian severity indices, with the largest gaps. The report says the three measure different things.
 - **What changed**: risks matched across months by country, hazard and measure, compared on the months two forecasts share, and labelled new or flagged for so many months running.
 - **Escalation watch** (switched off until the escalation screen passes): the countries with the highest chance of onset or major escalation, each with how often the screen's past alerts at that level were followed by the event, its main reasons, and any model reading labelled as such.
-- **How Fred did**: once outcomes exist, skill in the latest scored round, including against the historical average. Below a set number of resolved questions the report declines to make a skill claim at all. Every printed skill figure has a range.
+- **How Fred did**: once outcomes exist, skill in the latest scored round, including against the historical average. It is written once a cycle; if a few outcomes are revised afterwards the report says its account predates them, and only a larger revision earns a new one. Below a set number of resolved questions the report declines to make a skill claim at all. Every printed skill figure has a range.
 
 ### How it stays honest
 
@@ -552,7 +552,7 @@ The model that writes the report (Claude Opus 5.5) never calculates. Every numbe
 
 The writing follows a house style: plain words, active voice, no unexplained jargon, a list of banned phrases, and no long dashes. Countries and hazards are named in words, never codes, and each entry describes the shape of its forecast in a sentence; the full distributions are in the appendix, with their bands written out ("1 to 9,999 people"). The printed version has a table of contents, the map on the first page, an issue line naming the forecast date and the months covered, and the limits of the data stated on page one.
 
-Machine checks re-derive the numbers independently, check probability words against their bands, and reject stray numerals, em dashes and banned phrases. A report that fails is corrected once; if it still fails, it is stored and shown behind an "UNVALIDATED" banner naming the failed checks.
+Machine checks re-derive the numbers independently, check probability words against their bands, and reject stray numerals, em dashes and banned phrases. When the only fault is a country or place name the evidence does not hold, just those sentences are rewritten. A report that fails is corrected once; if it still fails, it is stored and shown behind an "UNVALIDATED" banner naming the failed checks.
 
 ### Where to find it
 
@@ -607,6 +607,8 @@ The forecast runs in four stages. The first scans countries and sends the regime
 
 ### Cost tracking
 
+**One monthly cycle has a budget of 100 dollars**, with a warning at 80. A cycle runs from the data refresh on the 11th to the last published report. Grading, the scan, the ensemble, the two reports and Sibyl's control questions always run; the ensemble is never cut to save money. Everything else asks first, and if the month would pass 100 the extras go in a fixed order: second readers, Sibyl's critic, prompt tests, scenarios, and last the questions Sibyl picked, those with the weakest sign of change first. A test that loses its run for want of money is recorded as "not run, budget". Backfills and other one-off work are counted apart. If the check itself fails, the forecast goes ahead.
+
 Every model call and web search is logged with its tokens, price and stage, at the batch or cached rate where one applies. Prices that end on a date carry the date and the price after it. The Costs page and the run's health report count the same calls, so their totals agree. On the 1st of each month Fred compares its own totals with the bills Anthropic and OpenAI report and shows any difference above 15% in red.
 
 ### The database
@@ -656,6 +658,8 @@ This section summarises the changes from July to December 2026, the period in wh
 
 ### December 2026
 
+- **A budget for each month.** From the 11 January 2027 refresh one full cycle is held under 100 dollars, with extras dropped in a fixed order and the ensemble never touched. The Costs page shows the month against its budget.
+- **Cheaper reports.** The account of how Fred did is written once a cycle, from a summary a quarter the size, and a wrong country name now costs a corrected sentence rather than a second report.
 - **A rewritten prompt for conflict deaths.** From the 13 January 2027 run the ensemble gets the rewritten conflict prompt; on past questions it cut one model's error by about a fifth, and still did not beat the reference. Claude Opus 5.5 keeps answering the old prompt too, so the change is judged live. More prompt lanes run on the ensemble track again, within 8 dollars a run.
 - **The models carry at least a quarter of every published blend.** Conflict-death and food-crisis figures start from a historical reference; from the 13 January 2027 run the models hold a minimum share whatever their record, because Fred exists to use them. What that costs is scored every month, and the report says where the minimum applied.
 - **Four models, not five.** GPT-6 Luna leaves the ensemble: leaving out its family improved the average on past questions. It keeps small jobs elsewhere, and past runs still show five.

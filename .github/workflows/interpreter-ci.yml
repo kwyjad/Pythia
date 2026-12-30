@@ -12,6 +12,8 @@ on:
       - "interpreter/**"
       - "scripts/ai_bundle/**"
       - "pythia/llm_profiles.py"
+      - "pythia/cycle_budget.py"
+      - "scripts/ci/report_estimate.py"
       - "pythia/config.yaml"
       - "python_library_requirements.txt"
       # The interpreter API surface (Phase 5): the route module and its test

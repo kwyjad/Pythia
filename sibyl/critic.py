@@ -73,7 +73,8 @@ injected the production model and not the critic's, so the critic would
 have gone to the network), ``backtest``, ``not_started`` (before
 ``SIBYL_CRITIC_FROM``, 2027-01), ``expired`` (after ``SIBYL_CRITIC_UNTIL``,
 2027-06), ``unknown_model``, ``unsupported_provider`` (only OpenAI is wired),
-``no_key`` (``OPENAI_API_KEY`` missing). Once it ran: ``ok``, ``cap`` (a
+``no_key`` (``OPENAI_API_KEY`` missing), ``budget`` (the monthly cycle guard,
+``pythia/cycle_budget.py``, left no room: "not run, budget"). Once it ran: ``ok``, ``cap`` (a
 question was skipped or a loop cut short for spend or headroom) or
 ``error`` (the phase raised; production is untouched, it was already
 written).
@@ -115,7 +116,7 @@ CRITIC_MODEL_NAME = "__ext_sibyl_critic"
 SCORE_TYPES = ("brier", "log", "crps")
 #: Every value sibyl_runs.critic_status can take.
 CRITIC_STATUSES = ("ok", "off", "backtest", "not_started", "expired", "unknown_model",
-                   "unsupported_provider", "no_key", "cap", "error")
+                   "unsupported_provider", "no_key", "cap", "error", "budget")
 MAX_OBJECTIONS = 6
 DOC_CHARS_FOR_DEFENDER = 2500
 

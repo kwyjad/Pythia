@@ -109,7 +109,7 @@ Rules are in `.claude/rules/`, pages in `docs/system/`, key files in `docs/syste
 | `forecaster/` | the ensemble, SPD and binary prompts | `models-providers`, `prompts`, `batch-pipeline`, `experiments` | `model_registry`, `regime_change_and_tracks`, `batch_pipeline`; key files `forecaster` |
 | `horizon_scanner/` | regime change, triage, ENSO, cyclones, CrisisWatch | `horizon-scanner`, `prompts`, `crisiswatch`, `enso-seasonal-tc` | `regime_change_and_tracks`, `provider_failures`; key files `horizon_scanner` |
 | `interpreter/` | the monthly report | `interpreter` | key files `interpreter`; `docs/interpreter.md` |
-| `pythia/` | schema, config, connectors, batches | `duckdb`, `models-providers`, `connectors`, `test-mode` | `databases`, `overview`; key files `pythia` |
+| `pythia/` | schema, config, connectors, batches | `duckdb`, `models-providers`, `connectors`, `test-mode` | `databases`, `overview`, `cycle_budget`; key files `pythia` |
 | `pythia/api/` | the public API | `security`, `web`, `test-mode` | `dashboard`; key files `pythia` |
 | `pythia/tools/` | resolutions, scores, references, signals | `scoring`, `references`, `experiments`, `conflict-displacement` | `scoring_calibration`, `conflict_displacement`; key files `pythia_tools_*` |
 | `resolver/` | fact ingestion, diagnostics | `connectors` and one per source, `resolver-diagnostics` | `resolver`; key files `resolver` |

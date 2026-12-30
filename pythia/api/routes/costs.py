@@ -287,6 +287,22 @@ def costs_total(track: Optional[int] = Query(None), include_test: bool = Query(F
 
     return _cached_costs("total", track, include_test, _build)
 
+@router.get("/v1/costs/cycle")
+def costs_cycle():
+    """The current monthly cycle's cost by part, against its budget."""
+    from pythia.cycle_budget import cycle_label, cycle_report
+
+    def _build(con):
+        report = cycle_report(con)
+        if report.get("error"):
+            logger.warning("Cycle cost not readable: %s", report["error"])
+            raise HTTPException(status_code=500, detail="Failed to build the cycle cost")
+        return report
+
+    # The label is in the key: the cycle turns over on the 11th, DB swap or not.
+    return _cached_costs(f"cycle:{cycle_label()}", None, False, _build)
+
+
 @router.get("/v1/costs/monthly")
 def costs_monthly(track: Optional[int] = Query(None), include_test: bool = Query(False)):
     def _build(con):

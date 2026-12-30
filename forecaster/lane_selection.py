@@ -301,6 +301,10 @@ def _gate_by(rows: Sequence[Mapping[str, Any]],
     return out
 
 
+#: What a slot's reason says when the monthly cycle's budget dropped it.
+BUDGET_MARK = "not run, budget"
+
+
 def gate_verdict(row: Optional[Mapping[str, Any]], *, months: str = "break months") -> Dict[str, Any]:
     """One half of the gate for one (variant, track): ``passes`` when the
     hindcast's lane-minus-``ref_pool_v2`` point estimate is at or below zero or
@@ -367,7 +371,8 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
            opus_fallback: Iterable[str] = (), live_only: Iterable[str] = (),
            explore_cap_usd: Optional[float] = None,
            n_by_track: Optional[Mapping[str, Mapping[str, int]]] = None,
-           track1_production: Optional[str] = None) -> Dict[str, Any]:
+           track1_production: Optional[str] = None,
+           cycle_allowance_usd: Optional[float] = None) -> Dict[str, Any]:
     """The lanes to run, per track and model, and why (pure).
 
     Every lane, ``ace_v2a`` and ``ace_v2b`` included, passes a GATE per track:
@@ -385,6 +390,11 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
     :data:`EXPLORE_ON` (the flash model on Track 2), inside ``explore_cap_usd``
     (:data:`DEFAULT_EXPLORE_USD`), cheapest first; lanes that passed the gate
     on another model are explored before lanes with no evidence at all.
+
+    ``cycle_allowance_usd`` is what the monthly cycle leaves for lanes
+    (``pythia/cycle_budget.py``; None for no limit). ``ace_legacy`` is never
+    dropped for it; gated lanes are admitted against it before explored ones,
+    and a slot it drops says :data:`BUDGET_MARK`.
     """
     explore_cap = DEFAULT_EXPLORE_USD if explore_cap_usd is None else float(explore_cap_usd)
     live_only_set = set(live_only)
@@ -473,6 +483,8 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
     for s in (decisions.get(LEGACY_LANE) or {}).get("slots") or []:
         s["admitted"] = s["cost_usd"] <= cap_usd
         spend += s["cost_usd"] if s["admitted"] else 0.0
+    room = float("inf") if cycle_allowance_usd is None else float(cycle_allowance_usd)
+    room -= spend  # ace_legacy runs whatever is left
     rank = 0
     ranked_seen: List[str] = []
     for _k, _o, v, prov, t in main_slots:
@@ -485,6 +497,10 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
             s.update({"admitted": False, "reason": s["reason"] + f"; projected spend would pass the "
                       f"${cap_usd:.2f} cap"})
             continue
+        if s["cost_usd"] > room:
+            s.update({"admitted": False, "reason": f"{s['reason']}; {BUDGET_MARK}"})
+            continue
+        room -= s["cost_usd"]
         spend += s["cost_usd"]
         s["admitted"] = True
     # Explore budget: cheapest model first, lanes that passed elsewhere first.
@@ -496,6 +512,10 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
             s.update({"admitted": False, "reason": s["reason"] + f"; the ${explore_cap:.2f} explore budget "
                       "is spent"})
             continue
+        if s["cost_usd"] > room:
+            s.update({"admitted": False, "reason": f"{s['reason']}; {BUDGET_MARK}"})
+            continue
+        room -= s["cost_usd"]
         xspend += s["cost_usd"]
         s["admitted"] = True
 
@@ -536,7 +556,22 @@ def decide(*, candidates: Sequence[str], hindcast_rows: Sequence[Mapping[str, An
             "opus_lanes": opus_lanes, "track1_production": track1_production,
             "live_on_track": live_on_track, "decisions": decisions,
             "projected_usd": round(spend + xspend, 2), "main_usd": round(spend, 2),
-            "explore_usd": round(xspend, 2), "cap_usd": cap_usd, "explore_cap_usd": explore_cap}
+            "explore_usd": round(xspend, 2), "cap_usd": cap_usd, "explore_cap_usd": explore_cap,
+            "cycle_allowance_usd": cycle_allowance_usd}
+
+
+def lost_to_budget(sel: Mapping[str, Any]) -> Dict[str, List[str]]:
+    """{cycle part: the lanes the monthly budget dropped}, one name for each
+    variant and model as the experiments register writes them."""
+    out: Dict[str, List[str]] = {"lanes": [], "lanes_no_evidence": []}
+    for v, d in (sel.get("decisions") or {}).items():
+        for s in d.get("slots") or []:
+            if not s.get("admitted") and BUDGET_MARK in str(s.get("reason") or ""):
+                name = f"{v}_{'flash' if s['provider'] == FLASH else 'opus'}"
+                part = "lanes_no_evidence" if s.get("pool") == "explore" else "lanes"
+                if name not in out[part]:
+                    out[part].append(name)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -630,7 +665,8 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
                    hindcast_path: Optional[str] = None, is_test: bool = False,
                    explore_cap_usd: Optional[float] = None,
                    n_by_track: Optional[Mapping[str, Mapping[str, int]]] = None,
-                   track1_production: Optional[str] = None) -> Dict[str, Any]:
+                   track1_production: Optional[str] = None,
+                   cycle_allowance_usd: Optional[float] = None) -> Dict[str, Any]:
     """The run's selection: the stored one when this run already chose (a
     collect stage), else decided now and stored."""
     ensure_tables(con)
@@ -654,7 +690,9 @@ def select_for_run(con, *, run_id: str, n_questions: Mapping[str, int], cap_usd:
                  opus_fallback=opus_fallback,
                  live_only=[v for v in candidates if not hindcast_allowed(v)],
                  explore_cap_usd=explore_cap_usd, n_by_track=n_by_track,
-                 track1_production=track1_production)
+                 track1_production=track1_production,
+                 cycle_allowance_usd=(None if cycle_allowance_usd is None or cycle_allowance_usd == float("inf")
+                                      else cycle_allowance_usd))
     sel["track1"] = t1
     sel["hindcast_run_id"] = hc_id
     sel["hindcast_source"] = _hindcast_source(hindcast_path)

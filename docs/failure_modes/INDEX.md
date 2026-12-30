@@ -351,6 +351,7 @@ A new entry goes at the top of its file, with a line here.
 
 ## [The Interpreter](interpreter.md)
 
+- 2026-12-30: The scored report was bought twice for a write time, and its token limit counted wrong
 - 2026-10-14: The 13 Oct 2026 report failed validation for citing questions it was right to cite
 - 2026-08-11: The materiality key tested the LEVEL, so a permanent crisis read as a worsening one every month
 - 2026-08-10: The selection gate shipped, was tested, and read nothing — the pack builder's SELECT was never widened
