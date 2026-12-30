@@ -5033,52 +5033,29 @@ def _lane_variant_stat(variant: str, key: str, inc: float = 1) -> None:
     d[key] = d.get(key, 0) + inc
 
 
-def _track1_production_prompt(
-    run_id: str, rec: Mapping[str, Any], hazard: str, metric: str, build: Callable[[], tuple],
-) -> Dict[str, Any]:
-    """The prompt every Track 1 member of one question is sent.
+def _with_db(fn):
+    """``fn(con)`` on a connection opened and closed around it: the prompt
+    builder's loaders open and close handles of their own on the same file."""
+    con = connect(read_only=False)
+    try:
+        return fn(con)
+    finally:
+        con.close()
 
-    ``{"prompt": (prefix, suffix), "legacy": (prefix, suffix), "version",
-    "reason"}``. ``build`` returns the prompt as ``build_spd_prompt_v2`` makes
-    it. Outside the switch's scope (``pythia/conflict_prompt.py``) that is what
-    is sent and nothing is recorded. In scope, the ``ace_v2b`` transform the
-    lanes and the hindcast use is applied; if any part of it cannot be, the
-    question gets the old prompt whole, with the reason stored.
 
-    The submit stage stores both texts and the collect stage reads them back: a
-    prompt rebuilt a day later is not the one the other members answered.
+def rewrite_conflict_prompt(rec: Mapping[str, Any], build: Callable[[], tuple]) -> Dict[str, Any]:
+    """The ``ace_v2b`` prompt for one Track 1 ACE/FATALITIES question, or the old one.
+
+    ``build`` returns ``(prefix, suffix)`` as ``build_spd_prompt_v2`` makes it.
+    Returns ``prompt``, ``legacy`` (the pair before the transform), ``version``,
+    ``reason`` (why the old prompt was kept), ``applied`` and ``data``. The
+    transform is the one the lanes and the hindcast use, and it is all or
+    nothing: with any replacement missing the question gets the old prompt
+    whole. Leaves the question registered in ``pythia.conflict_prompt`` only
+    when the new prompt stands. Writes nothing.
     """
     cp = conflict_prompt
     qid = str(rec.get("question_id") or "")
-    cp.clear_active(qid)
-    if not cp.applies(hazard, metric, 1):
-        pair = build()
-        return {"prompt": pair, "legacy": pair, "version": cp.LEGACY, "reason": ""}
-
-    def _db(fn):
-        # Opened and closed around each use: the prompt builder's loaders open
-        # and close handles of their own on the same file.
-        con = connect(read_only=False)
-        try:
-            return fn(con)
-        finally:
-            con.close()
-
-    if _batch_collect_active():
-        have = _db(lambda con: cp.load(con, run_id, qid))
-        if have and have["version"] == cp.V2B:
-            cp.set_active(qid, {"block_version": have["block_version"], "anchor_spds": have["anchor_spds"]})
-            try:
-                build()  # its records of what the question was eligible for, not its text
-            except Exception:  # noqa: BLE001
-                LOG.debug("prompt rebuild skipped for %s", qid, exc_info=True)
-            return {"prompt": (have["prompt_prefix"] or "", have["prompt_suffix"] or ""),
-                    "legacy": (have["legacy_prefix"] or "", have["legacy_suffix"] or ""),
-                    "version": cp.V2B, "reason": ""}
-        pair = build()
-        return {"prompt": pair, "legacy": pair, "version": cp.LEGACY,
-                "reason": (have or {}).get("reason") or "the submit stage recorded no prompt"}
-
     try:
         from forecaster.prompt_lanes import (
             STRONG_MEMBER_LANE, build_variant_prompt, production_problems, variant_data,
@@ -5087,7 +5064,7 @@ def _track1_production_prompt(
 
         keys = _forecast_month_keys_from_question(dict(rec), horizon_months=6)
         known_at = os.getenv("PYTHIA_PRIOR_ANCHOR_TODAY", "").strip() or date.today().isoformat()
-        data = _db(lambda con: variant_data(
+        data = _with_db(lambda con: variant_data(
             con, iso3=str(rec.get("iso3") or "").upper(),
             window_ym=str(rec.get("window_start_date") or "")[:7],
             known_at=known_at, forecast_keys=keys, variant=STRONG_MEMBER_LANE,
@@ -5100,24 +5077,75 @@ def _track1_production_prompt(
         prefix, suffix, rep = build_variant_prompt(legacy[0], legacy[1], STRONG_MEMBER_LANE, data)
         problems = production_problems(prefix + suffix, rep, data)
         if not problems:
-            _db(lambda con: cp.store(
-                con, run_id=run_id, question_id=qid, version=cp.V2B,
-                block_version=data.get("block_version"), anchor_spds=data.get("anchor_spds"),
-                applied=rep.get("applied"), prompt=(prefix, suffix), legacy=legacy, is_test=_IS_TEST,
-            ))
-            return {"prompt": (prefix, suffix), "legacy": legacy, "version": cp.V2B, "reason": ""}
+            return {"prompt": (prefix, suffix), "legacy": legacy, "version": cp.V2B, "reason": "",
+                    "applied": rep.get("applied"), "data": data}
         reason = "; ".join(problems)
     except Exception as exc:  # noqa: BLE001 - the old prompt always works
         reason = f"{type(exc).__name__}: {exc}"
     cp.clear_active(qid)
-    LOG.warning("[conflict-prompt] %s keeps the old prompt: %s", qid, reason)
     pair = build()
+    return {"prompt": pair, "legacy": pair, "version": cp.LEGACY, "reason": reason, "applied": [], "data": {}}
+
+
+def _track1_production_prompt(
+    run_id: str, rec: Mapping[str, Any], hazard: str, metric: str, build: Callable[[], tuple],
+) -> Dict[str, Any]:
+    """The prompt every Track 1 member of one question is sent
+    (``prompt``, ``legacy``, ``version``, ``reason``).
+
+    Outside the switch's scope (``pythia/conflict_prompt.py``) it is what
+    ``build`` returns and nothing is recorded. In scope the submit stage stores
+    both texts and the collect stage reads them back: a prompt rebuilt a day
+    later is not the one the other members answered. A question whose new
+    prompt cannot be recorded is sent the old one, since the collect stage
+    would not know what to stamp.
+    """
+    cp = conflict_prompt
+    qid = str(rec.get("question_id") or "")
+    cp.clear_active(qid)
+    if not cp.applies(hazard, metric, 1):
+        pair = build()
+        return {"prompt": pair, "legacy": pair, "version": cp.LEGACY, "reason": ""}
+    if _batch_collect_active():
+        have = _with_db(lambda con: cp.load(con, run_id, qid))
+        if have and have["version"] == cp.V2B:
+            cp.set_active(qid, {"block_version": have["block_version"], "anchor_spds": have["anchor_spds"]})
+            try:
+                build()  # for its record of what the question was eligible for, not its text
+            except Exception:  # noqa: BLE001
+                LOG.debug("prompt rebuild skipped for %s", qid, exc_info=True)
+            return {"prompt": (have["prompt_prefix"] or "", have["prompt_suffix"] or ""),
+                    "legacy": (have["legacy_prefix"] or "", have["legacy_suffix"] or ""),
+                    "version": cp.V2B, "reason": ""}
+        pair = build()
+        return {"prompt": pair, "legacy": pair, "version": cp.LEGACY,
+                "reason": (have or {}).get("reason") or "the submit stage recorded no prompt"}
+    out = rewrite_conflict_prompt(rec, build)
+
+    def _store(o: Dict[str, Any]) -> None:
+        d = o.get("data") or {}
+        new = o["version"] == cp.V2B
+        _with_db(lambda con: cp.store(
+            con, run_id=run_id, question_id=qid, version=o["version"], reason=o["reason"],
+            block_version=d.get("block_version") if new else None,
+            anchor_spds=d.get("anchor_spds") if new else None, applied=o.get("applied"),
+            prompt=o["prompt"], legacy=o["legacy"], is_test=_IS_TEST))
+
+    if out["version"] == cp.V2B:
+        try:
+            _store(out)
+            return out
+        except Exception as exc:  # noqa: BLE001
+            cp.clear_active(qid)
+            pair = build()
+            out = {"prompt": pair, "legacy": pair, "version": cp.LEGACY,
+                   "reason": f"not recorded: {type(exc).__name__}: {exc}"}
+    LOG.warning("[conflict-prompt] %s keeps the old prompt: %s", qid, out["reason"])
     try:
-        _db(lambda con: cp.store(con, run_id=run_id, question_id=qid, version=cp.LEGACY, reason=reason,
-                                 prompt=pair, legacy=pair, is_test=_IS_TEST))
+        _store(out)
     except Exception:  # noqa: BLE001
         LOG.warning("[conflict-prompt] version not recorded for %s", qid, exc_info=True)
-    return {"prompt": pair, "legacy": pair, "version": cp.LEGACY, "reason": reason}
+    return out
 
 
 def _init_prompt_lane_selection(run_id: str, questions: Sequence[Mapping[str, Any]]) -> None:

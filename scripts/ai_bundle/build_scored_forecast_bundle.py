@@ -242,16 +242,17 @@ def _recompute_trace_quality(
 def _shown_prior_vector(shown: Mapping[str, Any] | None) -> tuple[list[float] | None, str | None]:
     """The month-1 distribution the prompt told members to start from.
 
-    The level-and-volatility vector where the prompt showed one, else the
-    anchor ``forecast_deviation`` reconstructs. (None, reason) when neither.
+    The level-and-volatility vector or the reference pool, whichever the
+    prompt showed, else the anchor ``forecast_deviation`` reconstructs. (None, reason) when neither.
     """
     if not isinstance(shown, Mapping):
         return None, "base_rate_shown absent"
-    lv = shown.get("level_volatility") or {}
-    if lv.get("shown"):
-        vec = (lv.get("spd_by_horizon") or {}).get("1")
-        if isinstance(vec, list) and vec:
-            return [float(x) for x in vec], "level_volatility_h1"
+    for block in ("level_volatility", "reference_pool"):
+        lv = shown.get(block) or {}
+        if lv.get("shown"):
+            vec = (lv.get("spd_by_horizon") or {}).get("1")
+            if isinstance(vec, list) and vec:
+                return [float(x) for x in vec], f"{block}_h1"
     anchor = shown.get("anchor") or {}
     probs = anchor.get("probs")
     if anchor.get("available") and isinstance(probs, list) and probs:

@@ -125,7 +125,8 @@ _EXPERIMENT_FLAGS = (
     "PYTHIA_PRIOR_ANCHOR_SPD", "PYTHIA_PRIOR_ANCHOR_BLOCK_VERSION",
     "PYTHIA_ADVICE_FAMILY_CARRYOVER", "PYTHIA_ADVICE_EXPERIMENT_SHARE",
     "PYTHIA_FAMILY_RECALIBRATION_MODE", "PYTHIA_ADVICE_BLOCK_GROUPS",
-    "PYTHIA_MEMBER_ADVICE",
+    "PYTHIA_MEMBER_ADVICE", "PYTHIA_ACE_T1_PROMPT", "PYTHIA_PROMPT_LANES",
+    "PYTHIA_PROMPT_LANES_MAX_USD", "PYTHIA_PROMPT_LANES_EXPLORE_USD",
 )
 
 
@@ -145,6 +146,10 @@ def test_both_production_workflows_set_the_experiment_flags_alike():
     assert stage["PYTHIA_PRIOR_ANCHOR_SPD"] == ["1"]
     assert stage["PYTHIA_PRIOR_ANCHOR_BLOCK_VERSION"] == ["v2"]
     assert stage["PYTHIA_RC_SHIFT_GUIDANCE"] == ["0"]
+    # Prompt 14 (owner decision 29 Dec 2026).
+    assert stage["PYTHIA_ACE_T1_PROMPT"] == ["v2b"]
+    assert stage["PYTHIA_PROMPT_LANES_MAX_USD"] == ["8"]
+    assert stage["PYTHIA_PROMPT_LANES_EXPLORE_USD"] == ["1.5"]
     # The shared-advice repair (#974) renders observations and drops the
     # prior-anchoring line under the anchor, so no group is withheld.
     assert stage["PYTHIA_ADVICE_BLOCK_GROUPS"] is None

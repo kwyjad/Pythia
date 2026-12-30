@@ -606,6 +606,7 @@ jobs:
           PYTHIA_ADVICE_FAMILY_CARRYOVER: "1"
           PYTHIA_ADVICE_EXPERIMENT_SHARE: "0.5"
           PYTHIA_FAMILY_RECALIBRATION_MODE: "apply"
+          PYTHIA_ACE_T1_PROMPT: "v2b"
         run: |
           set +e
           mkdir -p diagnostics

@@ -45,6 +45,8 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from pythia.conflict_prompt import REFPOOL_BLOCK_VERSION
+
 LOG = logging.getLogger(__name__)
 
 BATCH1_LANES = ("ace_v2a", "ace_v2b")
@@ -63,7 +65,7 @@ LANE_IDS = BATCH1_LANES + BATCH3_LANES + (LEGACY_LANE,)
 #: ``PYTHIA_PROMPT_LANES=auto``: ace_v2a and ace_v2b plus the batch 3 variants
 #: ``forecaster/lane_selection.py`` chose for this run.
 AUTO_TOKEN = "auto"
-LANE_BLOCK_VERSION = "prior_anchor_v3_refpool"
+LANE_BLOCK_VERSION = REFPOOL_BLOCK_VERSION
 LANE_HAZARD = "ACE"
 LANE_METRIC = "FATALITIES"
 #: The lane batch family (non-blocking, like ``hs_rc_shadow``).

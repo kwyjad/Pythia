@@ -508,14 +508,28 @@ def _render_spd_prompt(question: Dict[str, Any],
             track = int(question.get("track") or 1)
         except (TypeError, ValueError):
             track = 1
-        return build_spd_prompt_v2(
-            question=question,
-            history_summary=history_summary,
-            hs_triage_entry=hs_triage_entry,
-            research_json=research_json,
-            structured_data=structured_data,
-            track=track,
-        )
+
+        def _build():
+            return build_spd_prompt_v2(
+                question=question,
+                history_summary=history_summary,
+                hs_triage_entry=hs_triage_entry,
+                research_json=research_json,
+                structured_data=structured_data,
+                track=track,
+                return_parts=True,
+            )
+
+        from pythia import conflict_prompt as cp
+
+        if cp.applies(question.get("hazard_code"), question.get("metric"), track):
+            from forecaster.cli import rewrite_conflict_prompt
+
+            sent = rewrite_conflict_prompt(question, _build)
+            note = (f"[prompt version: {sent['version']}"
+                    + (f"; old prompt kept: {sent['reason']}" if sent["reason"] else "") + "]\n\n")
+            return note + "".join(sent["prompt"])
+        return "".join(_build())
     except Exception as e:
         return f"(SPD prompt rendering failed: {e})"
 
@@ -558,6 +572,10 @@ def _arm_line(question: Dict[str, Any]) -> str:
         qid = question.get("question_id")
         track = question.get("track")
         rc = rc_shift_arm(qid) if str(track or "1") == "1" else None
+        from pythia import conflict_prompt as cp
+
+        if cp.applies(question.get("hazard_code"), question.get("metric"), track or 1):
+            rc = "none (the rewritten conflict prompt replaces that wording)"
         return (
             f"_Track {track or '?'}; RC split arm: {rc or 'none (test off or Track 2)'}; "
             f"advice arm: {advice_arm(qid) or 'none (experiment off)'}._"

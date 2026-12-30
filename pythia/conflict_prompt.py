@@ -47,6 +47,11 @@ METRIC = "FATALITIES"
 #: old values are NULL and ``shift_v1``, so nothing fitted on either is taken
 #: for this prompt's.
 RC_GUIDANCE_V2B = "v2b_facts"
+#: Text only the new prompt carries (``prompt_lanes.STEP5B_NEW``), so a logged
+#: prompt says for itself which it is.
+V2B_MARKER = "STEP 5b — MOVEMENT CHECK"
+#: ``base_rate_block_version`` of a prompt that showed the reference pool.
+REFPOOL_BLOCK_VERSION = "prior_anchor_v3_refpool"
 #: One row per (run, question). Left out of the public release.
 TABLE = "spd_prompt_version"
 

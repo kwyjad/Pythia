@@ -160,18 +160,26 @@ jobs:
       # Date gate (prompt 7 Part D, 4 Dec 2026): runs whose window opens in
       # 2027-02 or later (the 13 January 2027 run on) route by uncertainty.
       PYTHIA_ACE_ROUTING_FROM: "2027-02"
+      # Which prompt the Track 1 ACE/FATALITIES members are sent (owner
+      # decision 29 Dec 2026, pythia/conflict_prompt.py): v2b (the prompt the
+      # ace_v2b lane tested) or legacy (the earlier prompt byte for byte). A
+      # question the rewrite cannot be made for whole keeps the old prompt.
+      # Keep in lockstep, with run_sibyl.yml's prompt artifact step too.
+      PYTHIA_ACE_T1_PROMPT: "v2b"
       # Paired prompt lanes (Dec 2026, forecaster/prompt_lanes.py): the same
       # model answers each ACE/FATALITIES SPD question again under a variant
       # prompt; written as <model>__lane_<variant>, never pooled. Empty = none.
       # Keep in lockstep across both workflows.
+      # With v2b in production the ace_v2b lane does not run on Track 1 and
+      # ace_legacy (the old prompt) runs on the Claude member instead.
       # "auto" (Dec 2026, conflict batch 3): ace_v2a and ace_v2b, plus the
       # batch 3 variants forecaster/lane_selection.py admits each run.
       PYTHIA_PROMPT_LANES: "auto"
-      PYTHIA_PROMPT_LANES_MAX_USD: "3"
+      PYTHIA_PROMPT_LANES_MAX_USD: "8"
       # prompt 10b/13: every lane must not be worse than ref_pool_v2 on all months
       # and on break months in its hindcast on that track; a lane with no evidence
       # of its own runs only on the flash model on Track 2, inside this budget.
-      PYTHIA_PROMPT_LANES_EXPLORE_USD: "0.5"
+      PYTHIA_PROMPT_LANES_EXPLORE_USD: "1.5"
       PYTHIA_HINDCAST_SUMMARY_PATH: "diagnostics/hindcast_latest/hindcast_summary.csv"
       # Relative recalibration (Dec 2026, conflict batch 2 Part D,
       # pythia/tools/relative_recalibration.py): ACE/FATALITIES members corrected

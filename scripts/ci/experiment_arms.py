@@ -102,10 +102,18 @@ def collect(con: Any, fc_run_id: str, env: Mapping[str, str] | None = None) -> d
     # RC shift: Track 1 SPD questions only; stamped on forecasts_raw.
     if "rc_shift_arm" in raw_cols and share_of("rc_shift", env):
         arms = per_question("forecasts_raw", "rc_shift_arm")
+        # Questions sent the rewritten conflict prompt carry none of the
+        # wording the test varies, so they are in neither arm.
+        rewritten: set[str] = set()
+        if "rc_guidance" in raw_cols:
+            rewritten = {str(r[0]) for r in con.execute(
+                "SELECT DISTINCT question_id FROM forecasts_raw WHERE run_id = ? AND rc_guidance = 'v2b_facts'",
+                [fc_run_id]).fetchall()}
         rows = [(*questions[qid], arms.get(qid)) for qid, (_, track, _h, metric) in questions.items()
-                if track == "1" and metric != "EVENT_OCCURRENCE"]
+                if track == "1" and metric != "EVENT_OCCURRENCE" and qid not in rewritten]
         out["rc_shift"] = {"design_share": share_of("rc_shift", env), "treated_arm": "shift",
-                           "eligible_rule": "Track 1, not EVENT_OCCURRENCE", **_breakdown(rows)}
+                           "eligible_rule": "Track 1, not EVENT_OCCURRENCE, not sent the ace_v2b prompt",
+                           "sent_rewritten_prompt": len(rewritten), **_breakdown(rows)}
     else:
         out["rc_shift"] = {"off": True, "reason": "no rc_shift_arm column or the share is 0"}
     # Adversarial: eligible = stamped shown or withheld; n/a counted apart.
