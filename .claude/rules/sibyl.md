@@ -28,6 +28,7 @@ Governs selection, trials, evidence, cost, shadows and what Sibyl learns. The st
 - Sibyl's reconciler (lane R) is one more trial, pooled with equal weight, never a judge: it must search on the disputed points itself (its brief counts toward neither gate), and its brief sits in the trial segment so every other lane's prompt stays byte-identical.
 - A Sibyl forecast is valid only when its trials rested on evidence: a question pooled from trials that never got a search answered is stored `failed` and writes nothing, and an old forecast flagged `evidence_ok = FALSE` stays stored and scored but is left out of every reader of Sibyl's record. The July 2026 run stored ten "ok" forecasts with all 216 searches failed, and they were Sibyl's entire scored record.
 - A selection that ranks one score across several classes guarantees each class a floor when the point is a scored record per class: Sibyl's plain top 10 by RC chose no cyclone question on 1 October 2026, and a record cannot grow where nothing is ever chosen. Run order puts the controls first, then the floor, then the fill, so a budget or time cut removes the extra picks and never a class's floor or the controls.
+- A trial that is dropped on its scores is dropped once: the choice is stored with the run and read back (`sibyl/trial_choice.py`), or scores that arrive later would swap the published trial from month to month.
 
 ## See also
 

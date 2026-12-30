@@ -375,3 +375,94 @@ def test_the_paired_comparison_reports_from_its_thresholds(tmp_path, monkeypatch
         assert o["lo"] <= o["brier_pack_minus_no_pack"] <= o["hi"]
     finally:
         con.close()
+
+
+# --- ending the weaker trial (owner decision, 30 December 2026) --------------------
+
+def _choosing(monkeypatch):
+    """The production settings, which seed_db replaces: call it after."""
+    monkeypatch.setattr(sibyl_config, "K", 2)
+    monkeypatch.setattr(sibyl_config, "PACK_ENABLED", True)
+    monkeypatch.setattr(sibyl_config, "BACKTEST_MODE", False)
+    monkeypatch.setattr(sibyl_config, "PAIR_DECIDE_FROM", "2027-02-11")
+
+
+FEB = date(2027, 2, 13)
+
+
+@pytest.mark.parametrize("gain, keep, lanes", [(-0.04, "pack", ("A",)), (0.04, "no_pack", ("B",))])
+def test_the_better_trial_is_kept_from_twenty_scored_pairs(tmp_path, monkeypatch, gain, keep, lanes):
+    from sibyl import trial_choice as tc
+
+    con = _seed_paired(tmp_path, monkeypatch, 20, pack_gain=gain)
+    _choosing(monkeypatch)
+    try:
+        assert tc.choose(con, date(2027, 1, 13)).status == "before_date"
+        c = tc.choose(con, FEB)
+        assert (c.keep, c.status, c.lanes, c.k, c.n_scored) == (keep, "decided", lanes, 1, 20)
+    finally:
+        con.close()
+
+
+def test_below_twenty_both_trials_run_on(tmp_path, monkeypatch):
+    from sibyl import trial_choice as tc
+
+    con = _seed_paired(tmp_path, monkeypatch, 19)
+    _choosing(monkeypatch)
+    try:
+        c = tc.choose(con, FEB)
+        assert (c.keep, c.status, c.lanes, c.k) == ("both", "not_yet", None, sibyl_config.K)
+    finally:
+        con.close()
+
+
+def test_the_choice_is_made_once(tmp_path, monkeypatch):
+    """Later scores must not swap the trials from month to month."""
+    from sibyl import trial_choice as tc
+
+    con = _seed_paired(tmp_path, monkeypatch, 20, pack_gain=-0.04)
+    _choosing(monkeypatch)
+    try:
+        cfg = json.dumps({"TRIAL_CHOICE": tc.choose(con, FEB).to_record()})
+        con.execute("INSERT INTO sibyl_runs (sibyl_run_id, as_of, config_json, is_test) "
+                    "VALUES ('sibyl_t', DATE '2027-02-14', '{\"TRIAL_CHOICE\": {\"keep\": \"no_pack\"}}', TRUE), "
+                    "('sibyl_1', DATE '2027-02-13', ?, FALSE)", [cfg])
+        con.execute("UPDATE sibyl_variant_scores SET value = 0.9 WHERE series = 'lane_A'")
+        c = tc.choose(con, date(2027, 3, 13))
+        assert (c.keep, c.status, c.decided_on) == ("pack", "standing", "2027-02-13")
+    finally:
+        con.close()
+
+
+def test_an_unreadable_record_keeps_both(monkeypatch):
+    from sibyl import trial_choice as tc
+
+    _choosing(monkeypatch)
+
+    class Broken:
+        def execute(self, *a):
+            raise RuntimeError("no database")
+
+    assert tc.choose(Broken(), FEB) == tc.TrialChoice(status="unread")
+
+
+@pytest.mark.parametrize("keep, lane, arm", [("pack", "A", "pack"), ("no_pack", "B", "no_pack")])
+def test_a_run_after_the_choice_sends_one_trial(run_env, monkeypatch, keep, lane, arm):  # noqa: F811
+    from pythia.db.schema import connect
+    from sibyl import trial_choice as tc
+
+    monkeypatch.setattr(sibyl_config, "PACK_ENABLED", True)
+    monkeypatch.setattr(sp, "_default_loader", lambda iso3, hz: {"hdx_signals": "HDX SIGNALS: high"})
+    monkeypatch.setattr(sibyl_run, "choose_trials", lambda con: tc.TrialChoice(keep=keep, status="standing"))
+    out = sibyl_run.run_sibyl(HS_RUN_ID, n_questions=1, model_call=_lane_model({"*": LOW}, []))
+    assert out["n_forecast"] == 1
+    con = connect(read_only=False)
+    try:
+        got_arm, tj = con.execute("SELECT pack_arm, trials_json FROM sibyl_forecasts "
+                                  "WHERE question_id = ?", [Q1]).fetchone()
+        assert got_arm == arm
+        assert [(t["lane"], t["with_pack"]) for t in json.loads(tj)] == [(lane, keep == "pack")]
+        k, cfg = con.execute("SELECT k, config_json FROM sibyl_runs").fetchone()
+        assert k == 1 and json.loads(cfg)["TRIAL_CHOICE"]["keep"] == keep
+    finally:
+        con.close()
