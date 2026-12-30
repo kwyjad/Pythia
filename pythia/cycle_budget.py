@@ -404,6 +404,8 @@ def _planned(part: str, last: float, estimate: Mapping[str, float], when: dateti
         return max(last, _env("PYTHIA_PROMPT_LANES_MAX_USD", 8.0))
     if part == "lanes_no_evidence":
         return max(last, _env("PYTHIA_PROMPT_LANES_EXPLORE_USD", 1.5))
+    if part == "local_news":  # its first run, December 2026, found nothing to read
+        return last or _env("PYTHIA_LOCAL_NEWS_MAX_USD", 3.0)
     return last
 
 
@@ -478,7 +480,7 @@ def read_state(con, *, now: Optional[datetime] = None) -> State:
         if n_last and n_now:
             for part in _PER_QUESTION & set(st.estimate):
                 st.estimate[part] *= n_now / n_last
-        for part in ("critic", "lanes", "lanes_no_evidence"):
+        for part in ("critic", "lanes", "lanes_no_evidence", "local_news"):
             st.estimate[part] = _planned(part, st.estimate.get(part, 0.0), st.estimate, now or _utcnow())
         st.n_picks_last = _count_picks(con, *cycle_bounds(p_start))
     st.dropped = tuple(sorted({d["part"] for d in dropped_in(con, st.cycle)}))
