@@ -48,6 +48,9 @@ Governs selection, wording, figures, validation and the PDF. The stories behind 
 - Below the configured resolved count, a skill claim is DECLINED, not hedged: a printed number beside a caveat is the number the reader keeps. Every printed skill figure carries a seeded paired bootstrap interval; horizons are never pooled and score families never blended.
 - A column that is written and never read is a column that was never written — when a producer adds fields, widen the consumer's SELECT in the same change and warn when they are absent.
 - The printed map is drawn by `interpreter/mapviz.py` from the same table, preference order and scaling as `/v1/interpreter/attention_map` — the dashboard's choropleth is JavaScript and a PDF cannot run it, so the two must be kept honest by construction, not by hand.
+- One scored report a cycle: a second needs outcomes changed or newly known for 10 per cent of the scored questions. A hash of a file that carries a write time says the file was written, not that anything in it changed.
+- A country's adjective is its name (`interpreter/demonyms.py`), and a country the pack does not cover is caught in either form. Names alone are mended a sentence at a time; a full second attempt is for a check that fails the report.
+- A token limit is only a limit if the count is measured: characters per token come from this report's own `llm_calls` rows (`config.CHARS_PER_TOKEN`), and the limit covers the whole prompt, every section, both reports.
 
 ## See also
 

@@ -177,6 +177,8 @@ jobs:
     env:
       RESOLVER_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
       PYTHIA_DB_URL: duckdb:///${{ github.workspace }}/data/resolver.duckdb
+      # Counted apart from the monthly cycle (pythia/cycle_budget.py).
+      PYTHIA_ONE_OFF: nightly backcast
       # Ladder sources. Unset secrets degrade per rung (the rows record
       # UNAVAILABLE), they never fail the run.
       # Still passed, deliberately, though EM-DAT is stood down in the

@@ -131,7 +131,7 @@ be inspected; the dashboard (Phase 5) renders them behind a warning banner.
 | `PYTHIA_INTERPRETER_ENABLED` | `1` | kill switch |
 | `PYTHIA_INTERPRETER_MODEL_ID` | unset | overrides the config role |
 | `PYTHIA_INTERPRETER_TEMPLATE_VERSION` | `v4` | |
-| `PYTHIA_INTERPRETER_MAX_PACK_TOKENS` | `250000` | model-input hard cap |
+| `PYTHIA_INTERPRETER_MAX_PACK_TOKENS` | `250000` | cap on the whole prompt, either report |
 | `PYTHIA_INTERPRETER_TOP_N` | `8` | attention list length |
 | `PYTHIA_INTERPRETER_PER_CAPITA_FLOOR` | `10000` | per-capita ranking floor |
 | `PYTHIA_PUBLIC_BASE_URL` | `https://forecaster-fred.onrender.com` | absolute question links in the PDF |
@@ -476,6 +476,19 @@ resolves on the 11th of the month after it; the 28th before the 2026-10-05 sched
 run behind it is not asked for a `performance` block at all — prose we discard
 is prose the model learns to invent.
 
+**One scored report a cycle** (`interpreter/rescoring.py`, January 2027). The
+first run of a cycle writes it. A later run writes another only when outcomes
+changed or became known for at least 10 per cent of the scored questions
+(`PYTHIA_INTERPRETER_RESCORE_MIN_SHARE`). Write times and row order are not
+changes. Why each report was written or skipped goes to `cycle_budget_log`, and
+when a revision was too small to earn a report the combined report says its
+performance section predates it.
+
+**What the model is sent** (`interpreter/scored_input.py`): `rollups.csv` as one
+row per hazard, metric, track, horizon and forecaster, without experiment arms;
+`questions_index.csv` with the columns used. The bundle keeps both files whole
+and figures are still computed from them.
+
 The **small-sample discipline** is built now because the failure happens once.
 The first scored run will rest on well under a hundred question-months:
 
@@ -497,15 +510,27 @@ The August report named "Typhoon Maysak" in its Vietnam entry. That string
 appears nowhere in the pack, in a document whose footer tells the reader that
 every figure in it is machine-derived. `check_proper_nouns` requires a proper
 noun in prose to appear in the pack's evidence text (`packs.evidence_text`:
-every file plus every question record, lowercased). Country and hazard names
-from the system's own tables are always allowed, and a sentence-initial capital
-is grammar rather than a name.
+every file plus every question record, lowercased). Hazard names are always
+allowed, and a sentence-initial capital is grammar rather than a name.
+
+A **country** passes when the pack covers it, by name, code or question id, and
+its adjective counts as its name (`interpreter/demonyms.py`: one table for every
+scanned country, with plurals and shared forms such as "Congolese" and
+"Guinean"). A country the pack does not cover is caught in either form. Before
+January 2027 country names were always allowed and adjectives never were, which
+got both wrong.
 
 It **reports rather than fails** — the violations land in `validation_json` and
 are quoted back to the model in the correction pass. A validator that failed a
 whole report on an unusual spelling would be switched off within two months.
 `_error_count` counts the violations so a correction that removes an invented
 name is not thrown away as "no improvement".
+
+When names are the **only** complaint, the model is sent the sentences concerned
+with their entry's evidence, and the corrected sentences are put back
+(`interpreter/sentence_fix.py`). A check that fails the report still earns a
+full second attempt. `validation_json.correction` records which path ran
+(`none`, `sentences`, `full_report`) and what it cost.
 
 ### Checking the gate before shipping a threshold
 
@@ -754,6 +779,10 @@ failed (every live step is `continue-on-error`, so a failure is silent by
 design). Nothing is special-cased — it rebuilds exactly what the live path
 would have had: `compute_deviation --run-id` (idempotent, delete-then-insert
 per run) and `build_current_run_bundle --run-id`, then the same model call.
+
+Each report's estimated cost is printed before it is written, and the spend is
+counted apart from the monthly cycle (`PYTHIA_ONE_OFF`). `kind=scored` writes a
+scored report from the bundle of the run named in `pack_run_id`.
 
 Inputs: `run_ids` (space/comma separated; blank = the latest production run),
 `kind`, `force`, `include_test`, `db_run_id`, `upload_canonical` (default

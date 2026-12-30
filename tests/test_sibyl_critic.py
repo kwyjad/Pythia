@@ -436,13 +436,13 @@ def test_a_critic_that_raises_sets_error_and_the_phase_returns():
 
 def test_a_setup_that_is_not_on_runs_nothing():
     for status in ("off", "backtest", "not_started", "expired", "unknown_model",
-                   "unsupported_provider", "no_key"):
+                   "unsupported_provider", "no_key", "budget"):
         counts = cr.run_critic_phase(None, [_ctx()], cr.CriticSetup(status), sibyl_run_id="sr",
                                      tracker=None, minutes_left=lambda: 999.0)
         assert counts.status == status and counts.n_series == 0
     assert set(cr.CRITIC_STATUSES) == {"ok", "off", "backtest", "not_started", "expired",
                                        "unknown_model", "unsupported_provider", "no_key",
-                                       "cap", "error"}
+                                       "cap", "error", "budget"}
 
 
 # --- 4. a whole run -------------------------------------------------------------------

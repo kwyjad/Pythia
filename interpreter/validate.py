@@ -690,10 +690,9 @@ _PROPER_ALLOWED = {
 
 
 def _known_names() -> set[str]:
-    """Country and hazard names the report is REQUIRED to print.
-
-    They come from the system's own tables, so they are never the model's
-    invention even when they do not appear in a pack's evidence text.
+    """Words of country and hazard names that name nothing alone ("Republic",
+    "Islands"). A whole country name is judged by ``_unsupported_countries``
+    before this is read.
     """
     out: set[str] = set()
     try:
@@ -720,11 +719,40 @@ def _bare(word: str) -> str:
     return _POSSESSIVE.sub("", word)
 
 
+def _unsupported_countries(text: str, evidence_lower: str) -> tuple[list[str], str]:
+    """(country names the pack does not have, the text with every country
+    mention blanked to lower case so the name check below skips it).
+
+    The first word of a sentence counts here, unlike below: a word in the
+    country table names a country wherever it stands.
+    """
+    from interpreter import demonyms
+
+    have = demonyms.countries_in(evidence_lower)
+    hits: list[str] = []
+    out, last = [], 0
+    for start, end, words, codes in demonyms.mentions(text):
+        # A lower-case pack cannot tell "US" from "us", so an acronym it holds
+        # as a word passes.
+        if codes and not (codes & have) and not (
+            words.isupper() and re.search(rf"\b{words.lower()}\b", evidence_lower)
+        ):
+            hits.append(words)
+        out += [text[last:start], "x" * (end - start)]
+        last = end
+    return hits, "".join(out) + text[last:]
+
+
 def find_unsupported_proper_nouns(text: str, evidence_lower: str) -> list[str]:
-    """Proper nouns in one prose field that the pack's evidence does not carry."""
+    """Proper nouns in one prose field that the pack's evidence does not carry.
+
+    A country is supported when the pack has that country, by any of its
+    names or adjectives (``interpreter/demonyms.py``), and caught when it does
+    not. Every other name must appear in the evidence as written.
+    """
     cleaned = _strip_placeholders(text or "")
     allowed = _PROPER_ALLOWED | _known_names()
-    hits: list[str] = []
+    hits, cleaned = _unsupported_countries(cleaned, evidence_lower)
     # Only look at what follows a sentence boundary's first word: the first
     # word of a sentence is capitalised by grammar, not by naming.
     for sentence in _sentences(cleaned):
@@ -770,12 +798,22 @@ def check_proper_nouns(
         )
     evidence_lower = evidence_text.lower()
     violations: list[str] = []
-    for path, _qids, text in _prose_fields(content):
-        for phrase in find_unsupported_proper_nouns(text, evidence_lower):
-            violations.append(
+    # The sentence each name stands in, so a correction can send that alone.
+    sentences: list[dict[str, Any]] = []
+    for path, qids, text in _prose_fields(content):
+        for sentence in _sentences(text):
+            phrases = find_unsupported_proper_nouns(sentence, evidence_lower)
+            if not phrases:
+                continue
+            sentences.append({
+                "path": path, "question_ids": qids, "sentence": sentence,
+                "phrases": phrases,
+            })
+            violations += [
                 f"{path}: {phrase!r} appears nowhere in the pack — remove the "
                 "name or describe the thing without naming it"
-            )
+                for phrase in phrases
+            ]
     if violations:
         LOGGER.warning(
             "[interpreter] %d proper noun(s) in prose are not supported by the "
@@ -784,7 +822,8 @@ def check_proper_nouns(
     # passed stays True: this check informs, it does not block.
     return CheckResult(
         passed=True, errors=[],
-        detail={"n_violations": len(violations), "violations": violations},
+        detail={"n_violations": len(violations), "violations": violations,
+                "sentences": sentences},
     )
 
 

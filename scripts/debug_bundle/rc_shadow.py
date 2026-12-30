@@ -142,8 +142,9 @@ def shadow_comparison(con, hs_run_id: str) -> Dict[str, Any]:
         "would_have_forecast": would_forecast,
         "production_only": would_drop,
         "cost_usd": round(sum(float(r[6] or 0) for r in rows), 4),
-        "n_failures": sum(v for k, v in statuses.items() if k not in ("ok", "skipped_cap", "unfinished")),
+        "n_failures": sum(v for k, v in statuses.items() if k not in ("ok", "skipped_cap", "skipped_budget", "unfinished")),
         "n_skipped_cap": statuses.get("skipped_cap", 0),
+        "n_skipped_budget": statuses.get("skipped_budget", 0),
         "n_unfinished": statuses.get("unfinished", 0),
     })
     return out

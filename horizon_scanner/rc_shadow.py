@@ -146,7 +146,24 @@ def reset() -> None:
     """Tests and a new run: clear the per-process counters."""
 
     with _LOCK:
+        _GUARD.clear()
         _STATE.update({"spent": 0.0, "estimated": 0.0, "calls": 0, "failures": 0, "skipped_cap": 0})
+
+
+#: The cycle guard's answer for this process, asked once per HS run.
+_GUARD: Dict[str, bool] = {}
+
+
+def _cycle_allows(hs_run_id: str) -> bool:
+    """May the second reader run this cycle (pythia/cycle_budget.py)? True when
+    the guard cannot say: this arm then keeps to its own cap."""
+
+    with _LOCK:
+        if hs_run_id not in _GUARD:
+            from pythia import cycle_budget
+
+            _GUARD[hs_run_id] = cycle_budget.ask("second_reader", run_id=hs_run_id).run
+        return _GUARD[hs_run_id]
 
 
 def _reserve(estimate: float) -> bool:
@@ -431,7 +448,11 @@ def run_for_hazard(prompt: str, *, hs_run_id: str, iso3: str, hazard_code: str, 
     """
 
     try:
-        if not enabled():
+        if not enabled() or mode not in ("submit", "full"):
+            return
+        if not _cycle_allows(hs_run_id):
+            record_skipped(hs_run_id, iso3, hazard_code, "skipped_budget",
+                           "not run, budget (pythia/cycle_budget.py)")
             return
         if mode == "submit":
             _enqueue(prompt, iso3=iso3, hazard_code=hazard_code, hs_run_id=hs_run_id)

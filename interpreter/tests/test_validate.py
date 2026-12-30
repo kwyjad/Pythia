@@ -279,17 +279,25 @@ class TestProperNounGuard:
         )
         assert result.detail["violations"] == []
 
-    def test_countries_and_hazards_are_never_flagged(self):
-        # The report is REQUIRED to print these, and they come from the
-        # system's own tables rather than from the model.
+    def test_countries_in_the_pack_are_never_flagged(self):
         content = self._content_with(
             "In Somalia the drought outlook is the reason. Ethiopia is "
             "the comparison."
         )
         result = validate_mod.check_proper_nouns(
-            content, evidence_text=self.EVIDENCE
+            content, evidence_text=self.EVIDENCE + " somalia. eth_dr_event_occurrence_2026-11"
         )
         assert result.detail["violations"] == []
+
+    def test_a_country_the_pack_does_not_carry_is_flagged(self):
+        content = self._content_with(
+            "In Somalia the drought outlook is the reason. Ethiopian relief is "
+            "the comparison."
+        )
+        found = validate_mod.check_proper_nouns(
+            content, evidence_text=self.EVIDENCE
+        ).detail["violations"]
+        assert any("Somalia" in v for v in found) and any("Ethiopian" in v for v in found)
 
     def test_a_possessive_country_name_is_the_same_name(self):
         # "Afghanistan's drought" flagged on the guard's first live run and
@@ -300,7 +308,7 @@ class TestProperNounGuard:
             "Afghanistan's outlook is the reason, and Somalia's is worse."
         )
         result = validate_mod.check_proper_nouns(
-            content, evidence_text=self.EVIDENCE
+            content, evidence_text=self.EVIDENCE + " afghanistan and somalia"
         )
         assert result.detail["violations"] == []
 

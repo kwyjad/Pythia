@@ -111,6 +111,37 @@ SKIP_REASON_NO_EVIDENCE = "no evidence"
 SKIP_REASON_COST_GATE = "cost_per_question_gate"
 #: Claude refused with a usage limit or a refused key mid-run (2026-10-13).
 SKIP_REASON_PROVIDER = "provider_refused"
+#: The monthly cycle's budget had no room for the question (pythia/cycle_budget.py).
+SKIP_REASON_CYCLE = "not run, budget"
+
+
+def cycle_picks_to_drop(con: Any, questions: List[SibylQuestion], hs_run_id: str) -> set:
+    """The selected questions the monthly budget has no room for, lowest
+    regime-change score first. Controls are never dropped. Empty when the
+    guard cannot say: the run's own cap then holds alone."""
+    from pythia import cycle_budget
+
+    picks = sorted((q for q in questions if not q.is_control),
+                   key=lambda q: (float(q.volatility_score or 0.0), q.question_id), reverse=True)
+    if not picks:
+        return set()
+    try:
+        state = cycle_budget.read_state(con)
+        last = state.estimate.get("sibyl_picks", 0.0)
+        each = last / state.n_picks_last if state.n_picks_last and last else float(
+            _cfg.STATED_COST_PER_QUESTION_USD)
+    except Exception:  # noqa: BLE001 - ask() below says so and falls back
+        each = float(_cfg.STATED_COST_PER_QUESTION_USD)
+    d = cycle_budget.ask("sibyl_picks", con=con, run_id=hs_run_id, estimate=each * len(picks))
+    if d.run or each <= 0:
+        return set()
+    keep = max(0, int(d.allowance_usd // each))
+    dropped = [q.question_id for q in picks[keep:]]
+    if keep:
+        cycle_budget.record_partial(
+            con, "sibyl_picks", dropped=dropped, run_id=hs_run_id,
+            reason=f"room for {keep} of {len(picks)} at about USD {each:.2f} each")
+    return set(dropped)
 
 
 def _provider_refusal():
@@ -817,8 +848,22 @@ def run_sibyl(
         outcomes: List[QuestionOutcome] = []
         n_evidence_rows = 0
 
+        # A backtest and a run with an injected model are not part of a cycle.
+        over_cycle = (
+            cycle_picks_to_drop(con, questions, resolved_hs_run_id or "")
+            if model_call is None and not sibyl_config.BACKTEST_MODE else set()
+        )
+
         loop_started = clock()
         for question in questions:
+            if question.question_id in over_cycle:
+                n_skipped += 1
+                _persist_non_ok(
+                    con, question,
+                    sibyl_run_id=sibyl_run_id, status="skipped",
+                    skip_reason=SKIP_REASON_CYCLE, tracker=tracker,
+                )
+                continue
             if time_capped or _runtime_cap_reached(loop_started, max_runtime_min, clock()):
                 # Wall-clock cut-off: the Sibyl job is the release trigger
                 # and has a hard timeout, so no new question starts once the
@@ -991,6 +1036,11 @@ def run_sibyl(
 
         # The critic loop (shadow only) runs after the shadow arm. Its own
         # phase never raises; this guard is the second line.
+        if critic.on and model_call is None:
+            from pythia import cycle_budget  # noqa: PLC0415
+
+            if not cycle_budget.ask("critic", con=con, run_id=resolved_hs_run_id or "").run:
+                critic.status = "budget"
         try:
             critic_counts = run_critic_phase(
                 con,
