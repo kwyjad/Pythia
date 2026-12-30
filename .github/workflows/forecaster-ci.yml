@@ -165,6 +165,8 @@ on:
       - "resolver/tests/test_hazard_resolution_extraction.py"
       - "pythia/api/routes/costs.py"
       - "pythia/tests/test_api_costs_cache.py"
+      - "pythia/cycle_budget.py"
+      - "pythia/tests/data/cycle_2026_12_llm_calls.csv"
       - "scripts/ci/poll_llm_batches.py"
       - "scripts/ci/poller_rearm.py"
       - "scripts/ci/tests/test_poller_rearm.py"
@@ -442,6 +444,7 @@ jobs:
           echo "=== Running model registry + provider guards ==="
           pytest -vv \
             pythia/tests/test_model_registry.py \
+            pythia/tests/test_cycle_budget.py \
             forecaster/tests/test_providers.py \
             forecaster/tests/test_spd_model_params.py \
             forecaster/tests/test_opus55_lineup.py \

@@ -8,6 +8,12 @@ app:
   schedule: "0 6 1 * *"          # monthly, 06:00; ignored when cron_enabled=false
   frequency: "monthly"            # can later be "quarterly"
   db_url: "duckdb:///data/resolver.duckdb"
+  # The cycle guard (pythia/cycle_budget.py). A cycle runs from the Resolver on
+  # the 11th to the last published report. Optional parts are dropped, in a
+  # fixed order, so the total stays under the budget; the ensemble never is.
+  # Env: PYTHIA_CYCLE_BUDGET_USD, PYTHIA_CYCLE_WARN_USD.
+  cycle_budget_usd: 100
+  cycle_warn_usd: 80
 
 security:
   api_token_header: "X-Pythia-Token"
@@ -31,7 +37,6 @@ researcher:
     recency_days: 120
     cache: true
     include_structural: true
-    budget_usd_per_run: null       # hard cap; null = unlimited
     max_calls_per_question: null   # hard cap; null = unlimited
 
 prediction_markets:

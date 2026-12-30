@@ -202,6 +202,7 @@ PUBLISHED_TABLES = frozenset(
         "conflict_forecasts",
         "crisiswatch_backfill_attempts",
         "crisiswatch_entries",
+        "cycle_budget_log",
         "db_growth_log",
         "diagnostic_issue_history",
         "diagnostic_refused_resources",

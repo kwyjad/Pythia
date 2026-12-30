@@ -2520,6 +2520,9 @@ def ensure_schema(con: Optional[duckdb.DuckDBPyConnection] = None) -> None:
                 "metric": "TEXT",
                 "is_test": "BOOLEAN DEFAULT FALSE",
                 "is_shadow": "BOOLEAN DEFAULT FALSE",
+                # The name of the one-off work a call belongs to
+                # (PYTHIA_ONE_OFF, pythia/cycle_budget.py); NULL inside a cycle.
+                "one_off": "TEXT",
             },
         )
 

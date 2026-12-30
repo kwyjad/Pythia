@@ -3238,6 +3238,8 @@ class BundleData:
     # The interpreter report stored for this run, and why it needed a
     # correction pass if it did (Oct 2026). None = no interpretations table.
     interpretation: dict[str, Any] | None = None
+    # The monthly cycle against its budget (pythia/cycle_budget.py).
+    cycle_cost: dict[str, Any] | None = None
     # The newest Sibyl run for this HS run (2026-10-14): its cost gate and
     # single-trial count.
     sibyl_run: dict[str, Any] | None = None
@@ -3559,6 +3561,9 @@ def _load_bundle_data(
     data.production_questions_on_test_scans = _production_questions_on_test_scans(con)
     data.unparseable_forecast_calls = _unparseable_forecast_calls(con, data.forecaster_run_id)
     data.interpretation = _interpretation_for_run(con, data.forecaster_run_id)
+    from pythia.cycle_budget import cycle_report  # noqa: PLC0415
+
+    data.cycle_cost = cycle_report(con)
     try:
         from pythia.tools.ace_pa_eligibility import latest_decision  # noqa: PLC0415
 
@@ -4506,6 +4511,10 @@ def _cost_lines(data: BundleData, collected: dict[str, Any]) -> list[str]:
     """
 
     lines: list[str] = []
+    if data.cycle_cost:
+        from pythia.cycle_budget import render as render_cycle  # noqa: PLC0415
+
+        lines += [render_cycle(data.cycle_cost).replace("### ", "## ", 1), ""]
     lines.append("## Cost")
     lines.append("")
     lines.append("| Phase | Tokens | Cost (USD) |")
@@ -5271,6 +5280,7 @@ def emit_health_report_json(data: BundleData, out_dir: Path) -> None:
     )
 
     report: dict[str, Any] = {
+        "cycle_cost": data.cycle_cost,
         "run_identity": {
             "hs_run_id": data.hs_run_id,
             "forecaster_run_id": data.forecaster_run_id,
