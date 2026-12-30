@@ -1,0 +1,49 @@
+# Pythia
+# Copyright (c) 2025 Kevin Wyjad
+# Licensed under the Pythia Non-Commercial Public License v1.0.
+# See the LICENSE file in the project root for details.
+
+---
+# Read-only: does the search service accept every language and country code
+# the local news signal sends? One search in each language (about USD 0.09),
+# no model, no database. Runs when the code that builds the request changes,
+# because the first run of December 2026 was refused on every country and
+# nothing said so.
+name: Probe local news search
+
+"on":
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "pythia/tools/local_news_signal.py"
+      - "pythia/web_research/backends/brave_search.py"
+      - ".github/workflows/probe_local_news.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r python_library_requirements.txt "duckdb>=1.4,<2"
+
+      - name: Search once in each language
+        run: |
+          if [ -z "${BRAVE_SEARCH_API_KEY:-}" ]; then
+            echo "::warning::BRAVE_SEARCH_API_KEY is not available here; nothing was checked."
+            exit 0
+          fi
+          python -m pythia.tools.local_news_signal --probe
