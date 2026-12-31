@@ -27,7 +27,7 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
-from pythia.web_research.backends.brave_search import fetch_via_brave_search
+from pythia.web_research.backends.brave_search import fetch_via_brave_search, supported_hints
 from pythia.web_research.types import EvidenceSource
 
 from sibyl import config as _cfg
@@ -146,6 +146,9 @@ def lane_window_days(lane: str) -> int:
 
 def _run_brave(query: str, freshness: str, *, window_days: int = SEARCH_WINDOW_DAYS,
                language: Optional[str] = None, country: Optional[str] = None):
+    # The model writes the hints. Brave refuses a code it does not list (HTTP
+    # 422), and three refusals trip the breaker for every trial.
+    language, country = supported_hints(language, country)
     kwargs = {}
     if language:
         kwargs["search_lang"] = language
