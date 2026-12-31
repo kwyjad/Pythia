@@ -241,7 +241,8 @@ def test_lanes_set_the_window_and_pass_hints(monkeypatch):
     assert seen[0]["freshness_override"].startswith("2026-06")  # 120 days
     assert seen[1]["freshness_override"].startswith("2016-")    # ten years
     assert seen[1]["freshness_override"].endswith("2026-10-03")
-    assert seen[1]["search_lang"] == "fr" and seen[1]["country"] == "ML"
+    # Brave has no region for Mali: sent as ML it answers HTTP 422.
+    assert seen[1]["search_lang"] == "fr" and seen[1]["country"] == "ALL"
     assert "search_lang" not in seen[0]
 
 
@@ -395,3 +396,18 @@ def test_the_prompt_carries_the_card_the_plan_and_no_early_submit(monkeypatch):
 def test_every_eligible_class_has_a_resolver_card(hz, metric):
     card = sibyl_agent.resolver_card(hz, metric)
     assert card.startswith("How this question resolves")
+
+
+@pytest.mark.parametrize("language, country, sent", [
+    ("fa", "IR", {"country": "ALL"}),            # neither is listed
+    ("pt", "BR", {"search_lang": "pt-br", "country": "BR"}),
+    ("fr", "France", {"search_lang": "fr", "country": "ALL"}),  # a name, not a code
+    ("ar", None, {"search_lang": "ar"}),
+    (None, None, {}),
+])
+def test_only_codes_the_search_service_accepts_are_sent(monkeypatch, language, country, sent):
+    """13 December 2026: 19 of 369 searches failed and used 3 of the 5 breaker resets."""
+    seen = {}
+    monkeypatch.setattr(sibyl_tools, "fetch_via_brave_search", lambda q, **kw: seen.update(kw))
+    sibyl_tools._run_brave("q", "2026-01-01to2026-12-31", language=language, country=country)
+    assert {k: v for k, v in seen.items() if k in ("search_lang", "country")} == sent
